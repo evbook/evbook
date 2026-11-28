@@ -174,7 +174,9 @@ export function TyreHistory({
 
   return (
     <Card data-testid="tyre-history">
-      <CardHeader className="flex-row items-center justify-between gap-3 space-y-0">
+      {/* Wraps so the range switch drops under the title on a narrow phone rather
+          than pushing the page wider than the screen. */}
+      <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
         <button
           type="button"
           aria-expanded={open}
