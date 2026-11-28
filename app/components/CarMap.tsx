@@ -29,21 +29,12 @@ const HOVER_DELAY_MS = 450;
  * Read-only location map. Leaflet is driven imperatively so position updates
  * pan the existing map rather than remounting it.
  */
-export function CarMap({
-  latitude,
-  longitude,
-  heading,
-  zoom = 15,
-  className,
-  details,
-}: CarMapProps) {
+export function CarMap({ latitude, longitude, heading, zoom = 15, className, details }: CarMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const marker = useRef<L.Marker | null>(null);
   // The card's DOM lives inside Leaflet's tooltip; React renders into it.
-  const [cardEl] = useState(() =>
-    typeof document === "undefined" ? null : document.createElement("div"),
-  );
+  const [cardEl] = useState(() => (typeof document === "undefined" ? null : document.createElement("div")));
   const interactive = details != null;
   // Open, and pinned so leaving the marker does not close it, until put away.
   const [open, setOpen] = useState(interactive);
@@ -65,8 +56,7 @@ export function CarMap({
     L.control.attribution({ position: "topright" }).addTo(instance);
 
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       maxZoom: 19,
     }).addTo(instance);
 
@@ -166,30 +156,19 @@ export function CarMap({
   // arrives a moment later, so re-anchor whenever the card changes size.
   useEffect(() => {
     if (!cardEl || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() =>
-      marker.current?.getTooltip()?.update(),
-    );
+    const observer = new ResizeObserver(() => marker.current?.getTooltip()?.update());
     observer.observe(cardEl);
     return () => observer.disconnect();
   }, [cardEl]);
 
   return (
     <>
-      <div
-        ref={container}
-        className={className}
-        aria-label="Vehicle location"
-      />
+      <div ref={container} className={className} aria-label="Vehicle location" />
       {interactive &&
         cardEl &&
         open &&
         createPortal(
-          <PlaceCard
-            latitude={latitude}
-            longitude={longitude}
-            speedKmh={details.speedKmh}
-            units={details.units}
-          />,
+          <PlaceCard latitude={latitude} longitude={longitude} speedKmh={details.speedKmh} units={details.units} />,
           cardEl,
         )}
     </>
@@ -198,6 +177,23 @@ export function CarMap({
 
 /** Rounded to about ten metres: enough to name a place, few enough to cache. */
 const round = (value: number) => Math.round(value * 1e4) / 1e4;
+
+/**
+ * What is at a spot: its address, or the geofence it is inside. Shared by the
+ * marker's card and the car card's place row, which ask about the same spot and
+ * so share one request.
+ */
+export function usePlaceAt(latitude: number | null, longitude: number | null, enabled = true) {
+  const lat = latitude == null ? null : round(latitude);
+  const lon = longitude == null ? null : round(longitude);
+  return useQuery({
+    queryKey: ["place", lat, lon],
+    queryFn: () => api<PlaceDto>(`/api/v1/place?lat=${lat}&lon=${lon}`),
+    staleTime: Infinity,
+    retry: false,
+    enabled: enabled && lat != null && lon != null,
+  });
+}
 
 function PlaceCard({
   latitude,
@@ -210,14 +206,7 @@ function PlaceCard({
   speedKmh?: number | null;
   units: u.Units;
 }) {
-  const lat = round(latitude);
-  const lon = round(longitude);
-  const place = useQuery({
-    queryKey: ["place", lat, lon],
-    queryFn: () => api<PlaceDto>(`/api/v1/place?lat=${lat}&lon=${lon}`),
-    staleTime: Infinity,
-    retry: false,
-  });
+  const place = usePlaceAt(latitude, longitude);
 
   const moving = speedKmh != null && speedKmh > 0;
   const label = place.data?.label ?? null;
@@ -231,9 +220,7 @@ function PlaceCard({
         ) : label || region ? (
           <>
             <div className="font-medium leading-snug">{label ?? region}</div>
-            {label && region && (
-              <div className="text-muted-foreground">{region}</div>
-            )}
+            {label && region && <div className="text-muted-foreground">{region}</div>}
           </>
         ) : (
           // No address to give: the coordinate is the only name the spot has.
@@ -242,11 +229,7 @@ function PlaceCard({
           </span>
         )}
       </div>
-      {moving && (
-        <div className="border-t border-border pt-1.5">
-          {u.speed(speedKmh, units)}
-        </div>
-      )}
+      {moving && <div className="border-t border-border pt-1.5">{u.speed(speedKmh, units)}</div>}
     </div>
   );
 }

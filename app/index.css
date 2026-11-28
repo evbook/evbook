@@ -272,6 +272,32 @@
   cursor: pointer;
 }
 
+/* The popup a click on a charging place opens: the tooltip's card, with a link in it. */
+.leaflet-popup.evb-place-pop .leaflet-popup-content-wrapper {
+  padding: 0;
+  color: var(--popover-foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  box-shadow: var(--shadow-raised, 0 6px 20px rgb(0 0 0 / 25%));
+}
+
+.leaflet-popup.evb-place-pop .leaflet-popup-content {
+  margin: 8px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.leaflet-popup.evb-place-pop a {
+  /* Over Leaflet's own link blue, which `.leaflet-container a` would otherwise force. */
+  color: var(--primary);
+}
+
+.leaflet-popup.evb-place-pop .leaflet-popup-tip {
+  background: var(--popover);
+  box-shadow: none;
+}
+
 /* Charging-place bubbles: the count sits inside, the size is set per marker. */
 .evbook-charge .evb-charge {
   width: 100%;

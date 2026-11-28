@@ -185,10 +185,17 @@ interface LocationRow {
   count: number;
   energy: number | null;
   cost_cents: number | null;
+  geofence_id: number | null;
 }
 
 function toLocation(row: LocationRow): ChargingLocationDto {
-  return { label: row.label, count: row.count, energyKwh: row.energy ?? null, costCents: row.cost_cents ?? null };
+  return {
+    label: row.label,
+    geofenceId: row.geofence_id ?? null,
+    count: row.count,
+    energyKwh: row.energy ?? null,
+    costCents: row.cost_cents ?? null,
+  };
 }
 
 /**
@@ -215,7 +222,7 @@ export async function chargingStats(
       `SELECT CASE WHEN ${DC_SESSION} THEN 'dc' ELSE 'ac' END AS kind,
               CASE WHEN ${SUPERCHARGER} THEN 1 ELSE 0 END AS supercharger,
               COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents,
-              SUM(cp.duration_min) AS duration_min
+              SUM(cp.duration_min) AS duration_min, SUM(cp.cost_cents IS NULL) AS unpriced
        FROM charging_processes cp
        WHERE ${cpWhere}
        GROUP BY kind, supercharger`,
@@ -228,11 +235,12 @@ export async function chargingStats(
       energy: number | null;
       cost_cents: number | null;
       duration_min: number | null;
+      unpriced: number;
     }>();
 
   const locations = await db
     .prepare(
-      `SELECT ${CHARGE_LOCATION_LABEL} AS label,
+      `SELECT ${CHARGE_LOCATION_LABEL} AS label, MAX(g.id) AS geofence_id,
               COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents
        FROM charging_processes cp ${CHARGE_LOCATION_JOINS}
        WHERE ${cpWhere}
@@ -245,7 +253,7 @@ export async function chargingStats(
   // energy table and a handful of motorway stops top this one.
   const byCost = await db
     .prepare(
-      `SELECT ${CHARGE_LOCATION_LABEL} AS label,
+      `SELECT ${CHARGE_LOCATION_LABEL} AS label, MAX(g.id) AS geofence_id,
               COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents
        FROM charging_processes cp ${CHARGE_LOCATION_JOINS}
        WHERE ${cpWhere} AND cp.cost_cents IS NOT NULL
@@ -361,6 +369,7 @@ export async function chargingStats(
     topByCost: byCost.results.map(toLocation),
     startSocBands: bands.results.map((r) => ({ band: r.band, count: r.count, energyKwh: r.energy ?? null })),
     totalCostCents,
+    unpricedCount: split.results.reduce((total, row) => total + row.unpriced, 0),
     superchargerCostCents,
     distanceKm,
     costPer100kmCents:
@@ -706,16 +715,36 @@ export async function driveStats(
     .bind(...params)
     .all<{ band: number; count: number }>();
 
+  // Each destination carries where its latest drive parked, so the page can offer
+  // to make an unnamed one a geofence with the pin already on the spot.
   const destinations = await db
     .prepare(
-      `SELECT ${DRIVE_END_LABEL} AS label, ${DRIVE_END_REGION} AS region,
-              COUNT(*) AS count, SUM(d.distance) AS distance
-       FROM drives d ${DRIVE_JOINS}
-       WHERE ${window} AND ${DRIVE_END_LABEL} IS NOT NULL
+      `WITH ends AS (
+         SELECT ${DRIVE_END_LABEL} AS label, ${DRIVE_END_REGION} AS region, d.distance AS distance,
+                eg.id AS geofence_id, ep.latitude AS latitude, ep.longitude AS longitude,
+                ROW_NUMBER() OVER (
+                  PARTITION BY ${DRIVE_END_LABEL}, ${DRIVE_END_REGION} ORDER BY d.end_date_at DESC
+                ) AS latest
+         FROM drives d ${DRIVE_JOINS}
+         LEFT JOIN positions ep ON ep.id = d.end_position_id
+         WHERE ${window} AND ${DRIVE_END_LABEL} IS NOT NULL
+       )
+       SELECT label, region, COUNT(*) AS count, SUM(distance) AS distance, MAX(geofence_id) AS geofence_id,
+              MAX(CASE WHEN latest = 1 THEN latitude END) AS latitude,
+              MAX(CASE WHEN latest = 1 THEN longitude END) AS longitude
+       FROM ends
        GROUP BY label, region ORDER BY count DESC, distance DESC LIMIT 10`,
     )
     .bind(...params)
-    .all<{ label: string; region: string | null; count: number; distance: number | null }>();
+    .all<{
+      label: string;
+      region: string | null;
+      count: number;
+      distance: number | null;
+      geofence_id: number | null;
+      latitude: number | null;
+      longitude: number | null;
+    }>();
 
   const distanceKm = totals?.distance ?? null;
   const energyKwh = totals?.energy_kwh ?? null;
@@ -744,6 +773,9 @@ export async function driveStats(
     topDestinations: destinations.results.map((row) => ({
       label: row.label,
       region: row.region,
+      geofenceId: row.geofence_id ?? null,
+      latitude: row.latitude ?? null,
+      longitude: row.longitude ?? null,
       count: row.count,
       distanceKm: row.distance ?? null,
     })),

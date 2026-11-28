@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useNavigate } from "react-router";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { ChargeMapPointDto } from "@shared/api-types";
@@ -6,6 +7,7 @@ import type { CurrencyCode } from "@shared/currency";
 import { cost, rate } from "@/lib/format";
 import * as u from "@/lib/units";
 import { formatDate } from "@/lib/datetime";
+import { editPlaceHref, newPlaceHref } from "@/lib/placeLinks";
 
 interface ChargeMapProps {
   points: ChargeMapPointDto[];
@@ -123,6 +125,48 @@ function tooltipFor(bubble: Bubble, timezone: string, currency: CurrencyCode): H
   return root;
 }
 
+/**
+ * What a click on one place can lead to in Places: naming a spot that is not a
+ * geofence yet, or pricing one that is but has never had a cost. A priced
+ * geofence has nothing to ask, so it gets nothing.
+ */
+function placeAction(point: ChargeMapPointDto): { label: string; href: string } | null {
+  if (point.geofenceId != null) {
+    return point.costCents == null
+      ? { label: "Set what charging here costs", href: editPlaceHref(point.geofenceId) }
+      : null;
+  }
+  const href = newPlaceHref({ latitude: point.latitude, longitude: point.longitude, name: point.label });
+  return href ? { label: "Name this place and set its price", href } : null;
+}
+
+/**
+ * The tooltip's content with the place's action under it, for the popup a click
+ * opens. A tooltip cannot hold a link — it is gone before the pointer reaches
+ * it — so the link lives here, and on a touch screen this is what a tap shows.
+ */
+function popupFor(
+  bubble: Bubble,
+  action: { label: string; href: string },
+  timezone: string,
+  currency: CurrencyCode,
+  go: (href: string) => void,
+): HTMLElement {
+  const root = tooltipFor(bubble, timezone, currency);
+  const link = document.createElement("a");
+  link.href = action.href;
+  link.className = "mt-1.5 block font-medium text-primary hover:underline";
+  link.textContent = `${action.label} →`;
+  link.addEventListener("click", (event) => {
+    // A plain link would reload the whole app; the router only swaps the page.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    go(action.href);
+  });
+  root.append(link);
+  return root;
+}
+
 /** Plain-text summary, for the browser tooltip and screen readers. */
 function summaryOf(bubble: Bubble): string {
   return `${titleOf(bubble)}: ${sessions(bubble.count)}, ${u.energy(bubble.energyKwh)}`;
@@ -135,6 +179,12 @@ function summaryOf(bubble: Bubble): string {
  */
 export function ChargeMap({ points, timezone, currency, className }: ChargeMapProps) {
   const container = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  // Read through a ref so a new navigate function never redraws the markers.
+  const go = useRef(navigate);
+  useEffect(() => {
+    go.current = navigate;
+  }, [navigate]);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
   // Both are set by the marker effect below and replayed by the map's own
@@ -199,7 +249,8 @@ export function ChargeMap({ points, timezone, currency, className }: ChargeMapPr
           iconAnchor: [size / 2, size / 2],
           html: `<div class="evb-charge" style="font-size:${size < 34 ? 11 : 13}px">${bubble.count}</div>`,
         });
-        L.marker([bubble.latitude, bubble.longitude], {
+        const action = bubble.places.length === 1 ? placeAction(bubble.places[0]!) : null;
+        const marker = L.marker([bubble.latitude, bubble.longitude], {
           icon,
           title: summaryOf(bubble),
           // Small bubbles on top. Leaflet would otherwise stack markers by
@@ -207,6 +258,11 @@ export function ChargeMap({ points, timezone, currency, className }: ChargeMapPr
           zIndexOffset: -bubble.count * 1000,
         })
           .on("click", (event: L.LeafletMouseEvent) => {
+            if (action) {
+              // The popup says everything the tooltip did, and offers the link.
+              event.target.closeTooltip();
+              return;
+            }
             // Touch devices get no hover, so a tap opens the same tooltip; a
             // tap on a cluster also zooms far enough in to break it up.
             event.target.openTooltip();
@@ -215,8 +271,18 @@ export function ChargeMap({ points, timezone, currency, className }: ChargeMapPr
               instance.fitBounds(spread, { paddingTopLeft: [40, 100], paddingBottomRight: [40, 40], maxZoom: 17 });
             }
           })
-          .bindTooltip(tooltipFor(bubble, timezone, currency), { direction: "top", offset: [0, -size / 2] })
-          .addTo(group);
+          .bindTooltip(tooltipFor(bubble, timezone, currency), { direction: "top", offset: [0, -size / 2] });
+        if (action) {
+          marker.bindPopup(
+            popupFor(bubble, action, timezone, currency, (href) => void go.current(href)),
+            {
+              className: "evb-place-pop",
+              offset: [0, -size / 2 + 6],
+              closeButton: false,
+            },
+          );
+        }
+        marker.addTo(group);
       }
     };
 

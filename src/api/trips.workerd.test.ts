@@ -197,8 +197,25 @@ describe("trip roll-up", () => {
     expect(stops[0]).toMatchObject({ chargeCount: 1, energyKwh: 30, costCents: 1200, stayedMin: 60 });
     expect(stops[1]).toMatchObject({ chargeCount: 0, energyKwh: null, costCents: null });
     expect(stops[1]!.stayedMin).toBe(21 * 60);
+    // Where each stop parked, so the page can offer to make it a place; neither is one yet.
+    expect(stops[0]).toMatchObject({ latitude: 53, longitude: 13.4, geofenceId: null });
     // The pack on arrival — what each drive ended on, not what the next left with.
     expect(stops.map((stop) => stop.batteryLevel)).toEqual([40, 35]);
+  });
+
+  it("says which stop is already a place", async () => {
+    const cookie = await login();
+    const { services } = await seedRoadTrip();
+    const fence = await env.DB.prepare(
+      "INSERT INTO geofences (name, latitude, longitude, radius, inserted_at, updated_at) " +
+        "VALUES ('Services', 53, 13.4, 200, 0, 0) RETURNING id",
+    ).first<{ id: number }>();
+    await env.DB.prepare("UPDATE drives SET end_geofence_id = ? WHERE end_address_id = ?")
+      .bind(fence!.id, services)
+      .run();
+
+    const stops = (await fetchTrips(cookie)).trips[0]!.stops;
+    expect(stops.map((stop) => stop.geofenceId)).toEqual([fence!.id, null]);
   });
 
   it("carries one leg per drive, so the itinerary can interleave them with the stops", async () => {

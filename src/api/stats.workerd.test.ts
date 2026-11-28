@@ -266,7 +266,33 @@ describe("charging statistics", () => {
     const body = (await (
       await authed(cookie, `/api/v1/stats/charging?from=${from}&to=${to}`)
     ).json()) as ChargingStatsDto;
-    expect(body.topLocations[0]).toMatchObject({ label: "Home", count: 1 });
+    expect(body.topLocations[0]).toMatchObject({ label: "Home", geofenceId: 1, count: 1 });
+  });
+
+  it("says which locations are places and how many sessions nobody priced", async () => {
+    const cookie = await login();
+    await env.DB.prepare(
+      "INSERT INTO geofences (id, name, latitude, longitude, radius, inserted_at, updated_at) VALUES (4, 'Home', 52.52, 13.4, 500, 0, 0)",
+    ).run();
+    // Two at a place with no price yet, one priced elsewhere.
+    for (const day of [10, 11]) {
+      const id = await addCharge(berlin(2026, 6, day), 20, null);
+      await env.DB.prepare("UPDATE charging_processes SET geofence_id = 4 WHERE id = ?").bind(id).run();
+    }
+    await addCharge(berlin(2026, 6, 12), 30, 900);
+
+    const from = berlin(2026, 6, 1, 0);
+    const to = berlin(2026, 6, 30, 0);
+    const body = (await (
+      await authed(cookie, `/api/v1/stats/charging?from=${from}&to=${to}`)
+    ).json()) as ChargingStatsDto;
+
+    expect(body.unpricedCount).toBe(2);
+    expect(body.topLocations.find((location) => location.label === "Home")).toMatchObject({
+      geofenceId: 4,
+      costCents: null,
+    });
+    expect(body.topLocations.find((location) => location.label !== "Home")).toMatchObject({ geofenceId: null });
   });
 
   it("buckets sessions by starting state of charge", async () => {
@@ -1450,9 +1476,45 @@ describe("drive aggregates", () => {
 
     const body = await fetchStats(cookie);
     expect(body.topDestinations).toEqual([
-      { label: "Home", region: null, count: 3, distanceKm: 30 },
-      { label: "Office", region: null, count: 1, distanceKm: 30 },
+      { label: "Home", region: null, geofenceId: home!.id, latitude: null, longitude: null, count: 3, distanceKm: 30 },
+      {
+        label: "Office",
+        region: null,
+        geofenceId: office!.id,
+        latitude: null,
+        longitude: null,
+        count: 1,
+        distanceKm: 30,
+      },
     ]);
+  });
+
+  it("gives an unnamed destination the spot its latest drive parked on", async () => {
+    const cookie = await login();
+    const address = await env.DB.prepare(
+      "INSERT INTO addresses (road, house_number, city, latitude, longitude, inserted_at, updated_at) " +
+        "VALUES ('Bahnhofstraße', '1', 'Berlin', 52.5, 13.4, 0, 0) RETURNING id",
+    ).first<{ id: number }>();
+    for (const [i, latitude] of [52.501, 52.502].entries()) {
+      const id = await addDrive(day + i * DAY, 10);
+      const end = await env.DB.prepare(
+        "INSERT INTO positions (car_id, drive_id, date_at, latitude, longitude) VALUES (?, ?, ?, ?, 13.401) RETURNING id",
+      )
+        .bind(CAR_ID, id, day + i * DAY + 30 * 60_000, latitude)
+        .first<{ id: number }>();
+      await env.DB.prepare("UPDATE drives SET end_address_id = ?, end_position_id = ? WHERE id = ?")
+        .bind(address!.id, end!.id, id)
+        .run();
+    }
+
+    const body = await fetchStats(cookie);
+    expect(body.topDestinations).toHaveLength(1);
+    expect(body.topDestinations[0]).toMatchObject({
+      geofenceId: null,
+      latitude: 52.502,
+      longitude: 13.401,
+      count: 2,
+    });
   });
 
   it("has nothing to say about a window with no drives", async () => {

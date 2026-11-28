@@ -849,6 +849,8 @@ export interface ChargeDetailDto extends ChargeDto {
   latitude: number | null;
   longitude: number | null;
   addressDisplayName: string | null;
+  /** The geofence the session was matched to, whose tariff prices it; null outside one. */
+  geofenceId: number | null;
   samples: ChargeSampleDto[];
 }
 
@@ -893,6 +895,8 @@ export interface ChargeMapPointDto {
   /** Stable identity of the place, for React keys and marker reuse. */
   key: string;
   label: string | null;
+  /** The geofence the place is, when it is one; null for an address or a parked spot. */
+  geofenceId: number | null;
   latitude: number;
   longitude: number;
   count: number;
@@ -1011,6 +1015,11 @@ export interface ChargingSideDto {
 
 export interface ChargingLocationDto {
   label: string;
+  /**
+   * The geofence the row is, when it is one; null when it is a town or an
+   * address. A named place with no cost is one whose price was never set.
+   */
+  geofenceId: number | null;
   count: number;
   energyKwh: number | null;
   costCents: number | null;
@@ -1024,6 +1033,8 @@ export interface ChargingStatsDto {
   topByCost: ChargingLocationDto[];
   startSocBands: { band: number; count: number; energyKwh: number | null }[];
   totalCostCents: number | null;
+  /** Sessions in the window with no cost: no price at their place, and none entered. */
+  unpricedCount: number;
   /** Of that total, what went to Superchargers. */
   superchargerCostCents: number | null;
   /** Distance driven in the same window, so cost can be put against it. */
@@ -1217,6 +1228,18 @@ export interface PlaceStatsDto {
  * Aggregates over the drives in a window: the typical drive, the rate the car is
  * being used at, and where it keeps going.
  */
+export interface TopDestinationDto {
+  label: string;
+  region: string | null;
+  /** The geofence the drives ended in; null when it is an address not yet named. */
+  geofenceId: number | null;
+  /** Where the latest of those drives parked, to put a new geofence's pin on. */
+  latitude: number | null;
+  longitude: number | null;
+  count: number;
+  distanceKm: number | null;
+}
+
 export interface DriveStatsDto {
   from: number;
   to: number;
@@ -1243,7 +1266,7 @@ export interface DriveStatsDto {
    */
   speedBands: { fromKmh: number; count: number }[];
   /** Where drives ended most often. The on-ramp to naming a place. */
-  topDestinations: { label: string; region: string | null; count: number; distanceKm: number | null }[];
+  topDestinations: TopDestinationDto[];
 }
 
 /**
@@ -1257,6 +1280,10 @@ export interface TripStopDto {
   label: string | null;
   /** The town it sits in, dimmed after the label. See DriveDto. */
   region: string | null;
+  /** Where the car parked, and the geofence that covers it, if one does. */
+  latitude: number | null;
+  longitude: number | null;
+  geofenceId: number | null;
   arrivedAt: number;
   /** Null only for the current stop of a trip still under way. */
   leftAt: number | null;

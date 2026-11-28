@@ -32,7 +32,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CarMap } from "@/components/CarMap";
+import { CarMap, usePlaceAt } from "@/components/CarMap";
+import { AddPlaceLink } from "@/components/PlaceLinks";
 import { Diagnostics, Row } from "@/components/Diagnostics";
 import { Figure, Metric } from "@/components/Figure";
 import { StatusChips } from "@/components/StatusChips";
@@ -360,6 +361,8 @@ export function CarCard({
                   : u.stateLabel(summary.state)
               }
             />
+            {/* Where it is parked, by the owner's name for it — or the offer to give it one. */}
+            {hasLocation && !isDriving && <PlaceRow latitude={summary.latitude!} longitude={summary.longitude!} />}
             {/*
               The supply itself, which the power figure alone does not give you:
               11 kW could be three phases at 16 A or one at 48, and only one of
@@ -541,6 +544,31 @@ function PackBar({ level, limit, charging }: { level: number; limit: number | nu
           style={{ left: `${limit}%` }}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * The place the car is parked at, as a row: its geofence's name when it is inside
+ * one, and otherwise the way to make the spot one. The new-geofence form opens on
+ * the car anyway, so this is mostly a way of saying places exist, from the card
+ * every owner looks at.
+ */
+function PlaceRow({ latitude, longitude }: { latitude: number; longitude: number }) {
+  const place = usePlaceAt(latitude, longitude);
+  if (!place.data) return null;
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-1.5">
+      <dt className="text-sm text-muted-foreground">Place</dt>
+      <dd className="min-w-0 truncate text-sm font-medium">
+        {place.data.geofence ? (
+          place.data.label
+        ) : (
+          <AddPlaceLink latitude={latitude} longitude={longitude} name={place.data.label} className="text-sm">
+            Name this spot
+          </AddPlaceLink>
+        )}
+      </dd>
     </div>
   );
 }

@@ -121,6 +121,9 @@ function stopsOf(run: TripRun, charges: ChargeRow[], now: number): TripStopDto[]
   const stops: {
     label: string | null;
     region: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    geofence: string | null;
     arrivedAt: number;
     leftAt: number | null;
     batteryLevel: number | null;
@@ -130,6 +133,9 @@ function stopsOf(run: TripRun, charges: ChargeRow[], now: number): TripStopDto[]
     stops.push({
       label: run.drives[i]!.endLabel,
       region: run.drives[i]!.endRegion,
+      latitude: run.drives[i]!.endLat,
+      longitude: run.drives[i]!.endLon,
+      geofence: run.drives[i]!.endPlace.geofence,
       arrivedAt: run.drives[i]!.endAt,
       leftAt: run.drives[i + 1]!.startAt,
       batteryLevel: run.drives[i]!.endBatteryLevel,
@@ -140,6 +146,9 @@ function stopsOf(run: TripRun, charges: ChargeRow[], now: number): TripStopDto[]
     stops.push({
       label: last.endLabel,
       region: last.endRegion,
+      latitude: last.endLat,
+      longitude: last.endLon,
+      geofence: last.endPlace.geofence,
       arrivedAt: last.endAt,
       leftAt: null,
       batteryLevel: last.endBatteryLevel,
@@ -152,6 +161,10 @@ function stopsOf(run: TripRun, charges: ChargeRow[], now: number): TripStopDto[]
     return {
       label: stop.label,
       region: stop.region,
+      latitude: stop.latitude,
+      longitude: stop.longitude,
+      // Back from the "g12" identity `place` gave it, which is the only form the run keeps.
+      geofenceId: stop.geofence == null ? null : Number(stop.geofence.slice(1)),
       arrivedAt: stop.arrivedAt,
       leftAt: stop.leftAt,
       // Clamped, because two drives can overlap in a history that was imported

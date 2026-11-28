@@ -358,6 +358,7 @@ interface MapRow {
   energy: number | null;
   cost: number | null;
   last_at: number;
+  geofence_id: number | null;
 }
 
 /** The same sessions the list shows, rolled up by place for the map. */
@@ -374,14 +375,15 @@ export async function listChargeMapPoints(db: SqlDatabase, filters: ChargeQuery)
                 COALESCE(g.latitude, p.latitude, a.latitude) AS lat,
                 COALESCE(g.longitude, p.longitude, a.longitude) AS lng,
                 ${oneLine(LABEL, REGION)} AS label,
-                cp.charge_energy_added AS energy, cp.cost_cents AS cost, cp.start_date_at AS at
+                cp.charge_energy_added AS energy, cp.cost_cents AS cost, cp.start_date_at AS at,
+                cp.geofence_id AS geofence_id
          FROM charging_processes cp ${JOINS}
          LEFT JOIN positions p ON p.id = cp.position_id
          WHERE ${where.sql}
        )
        SELECT CASE WHEN lat IS NULL OR lng IS NULL THEN NULL ELSE place END AS place,
               MIN(label) AS label, AVG(lat) AS lat, AVG(lng) AS lng, COUNT(*) AS count,
-              SUM(energy) AS energy, SUM(cost) AS cost, MAX(at) AS last_at
+              SUM(energy) AS energy, SUM(cost) AS cost, MAX(at) AS last_at, MAX(geofence_id) AS geofence_id
        FROM located
        GROUP BY 1
        ORDER BY place IS NULL DESC, count DESC, last_at DESC
@@ -400,6 +402,7 @@ export async function listChargeMapPoints(db: SqlDatabase, filters: ChargeQuery)
     points.push({
       key: row.place,
       label: row.label,
+      geofenceId: row.geofence_id ?? null,
       latitude: row.lat,
       longitude: row.lng,
       count: row.count,
@@ -471,12 +474,17 @@ export async function getCharge(
 
   const location = await db
     .prepare(
-      "SELECT p.latitude, p.longitude, a.display_name FROM charging_processes cp " +
+      "SELECT p.latitude, p.longitude, a.display_name, cp.geofence_id FROM charging_processes cp " +
         "LEFT JOIN positions p ON p.id = cp.position_id LEFT JOIN addresses a ON a.id = cp.address_id " +
         "WHERE cp.id = ?",
     )
     .bind(id)
-    .first<{ latitude: number | null; longitude: number | null; display_name: string | null }>();
+    .first<{
+      latitude: number | null;
+      longitude: number | null;
+      display_name: string | null;
+      geofence_id: number | null;
+    }>();
 
   const samples = await db
     .prepare(
@@ -530,6 +538,7 @@ export async function getCharge(
     latitude: location?.latitude ?? null,
     longitude: location?.longitude ?? null,
     addressDisplayName: location?.display_name ?? null,
+    geofenceId: location?.geofence_id ?? null,
     samples: trimmed.map((s) => ({
       at: s.date_at,
       batteryLevel: s.battery_level,

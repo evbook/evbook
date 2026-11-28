@@ -21,6 +21,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/PageHeader";
 import { InfoTip } from "@/components/InfoTip";
+import { AddPlaceLink, PlacesLink } from "@/components/PlaceLinks";
+import { editPlaceHref, PLACES_HREF } from "@/lib/placeLinks";
 
 const HOUR = 3_600_000;
 
@@ -425,6 +427,12 @@ export function StatisticsPage() {
                       <TableHead>Destination</TableHead>
                       <TableHead className="text-right">Drives</TableHead>
                       <TableHead className="text-right">Distance</TableHead>
+                      {/* Where a destination that is not a place yet offers to become one.
+                          Its own column from sm up; on a phone, a line under the name, so
+                          the figures are not pushed off the side of the card. */}
+                      <TableHead className="hidden sm:table-cell">
+                        <span className="sr-only">Place</span>
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -436,10 +444,31 @@ export function StatisticsPage() {
                           title={placeText(destination.label, destination.region)}
                         >
                           <Place label={destination.label} region={destination.region} />
+                          {destination.geofenceId == null && (
+                            <AddPlaceLink
+                              latitude={destination.latitude}
+                              longitude={destination.longitude}
+                              name={destination.label}
+                              className="mt-0.5 flex sm:hidden"
+                            >
+                              Name it
+                            </AddPlaceLink>
+                          )}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{destination.count}</TableCell>
                         <TableCell className="text-right tabular-nums">
                           {u.distance(destination.distanceKm, units)}
+                        </TableCell>
+                        <TableCell className="hidden text-right sm:table-cell">
+                          {destination.geofenceId == null && (
+                            <AddPlaceLink
+                              latitude={destination.latitude}
+                              longitude={destination.longitude}
+                              name={destination.label}
+                            >
+                              Name it
+                            </AddPlaceLink>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -502,6 +531,17 @@ export function StatisticsPage() {
               },
             ]}
           />
+          {/* Every figure above leaves out what was never priced, so say how much that is. */}
+          {chargingData != null && chargingData.unpricedCount > 0 && (
+            <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <span>
+                {chargingData.unpricedCount === 1
+                  ? "1 session has no cost and is left out of these figures."
+                  : `${chargingData.unpricedCount.toLocaleString()} sessions have no cost and are left out of these figures.`}
+              </span>
+              <PlacesLink to={PLACES_HREF}>Set what electricity costs in Places</PlacesLink>
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -556,7 +596,17 @@ export function StatisticsPage() {
                       <TableCell className="text-right tabular-nums">{location.count}</TableCell>
                       <TableCell className="text-right tabular-nums">{u.energy(location.energyKwh)}</TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {cost(location.costCents, units.currency)}
+                        {location.costCents != null ? (
+                          cost(location.costCents, units.currency)
+                        ) : (
+                          // No cost means no price where it happened: the dash becomes
+                          // the way to set one — on the place, or by making it one.
+                          <PlacesLink
+                            to={location.geofenceId != null ? editPlaceHref(location.geofenceId) : PLACES_HREF}
+                          >
+                            {location.geofenceId != null ? "Set price" : "Add place"}
+                          </PlacesLink>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -669,7 +719,10 @@ export function StatisticsPage() {
         </CardHeader>
         <CardContent className="p-0">
           {!chargingLoading && (chargingData?.topByCost.length ?? 0) === 0 ? (
-            <p className="px-6 pb-6 text-sm text-muted-foreground">No priced sessions yet.</p>
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-6 pb-6 text-sm text-muted-foreground">
+              No priced sessions yet. A charge is priced by the place it happens at.
+              <PlacesLink to={PLACES_HREF}>Set what electricity costs in Places</PlacesLink>
+            </p>
           ) : (
             <Table>
               <TableHeader>

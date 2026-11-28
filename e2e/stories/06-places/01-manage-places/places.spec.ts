@@ -14,7 +14,7 @@ test("owner adds, edits and removes a place", async ({ page, story }) => {
 
   await step("the places that already exist", async () => {
     await story.goto("/geofences");
-    await expect(page.getByRole("heading", { name: "Geo-fences" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Places", exact: true })).toBeVisible();
     await expect(rows).toHaveCount(4);
     await story.shot("places list");
   });
@@ -33,7 +33,7 @@ test("owner adds, edits and removes a place", async ({ page, story }) => {
     await page.getByLabel("Rate").fill("0.24");
     await story.shot("form filled in");
     await page.getByRole("button", { name: "Save geo-fence" }).click();
-    await expect(page.getByRole("heading", { name: "Geo-fences" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Places", exact: true })).toBeVisible();
     // Scoped to the table, like every other reference to the row below. Naming a
     // place puts that name in a second place on this page: the address roll-up
     // badges the stops that fall inside it, and this radius covers a seeded one

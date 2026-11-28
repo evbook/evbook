@@ -140,6 +140,8 @@ describe("charges API", () => {
     const body = (await (await authed(cookie, `/api/v1/charges/${id}`)).json()) as ChargeDetailDto;
     expect(body.samples).toHaveLength(5);
     expect(body.latitude).toBeCloseTo(52.52, 4);
+    // Outside any geofence, so the page offers to make the spot one.
+    expect(body.geofenceId).toBeNull();
     // The supply and the pack, per sample: what the charge charts are drawn from.
     expect(body.samples[0]).toMatchObject({
       voltage: 230,
@@ -403,12 +405,21 @@ describe("charge map", () => {
   it("groups a geofence's sessions under its name and centre", async () => {
     const cookie = await login();
     const home = await seedGeofence({ name: "Home", latitude: 52.5, longitude: 13.4, radius: 200 });
-    await seedCharge(MAP_CAR, { startAt: T0, geofenceId: home, lat: 52.4998, lng: 13.4008 });
+    const first = await seedCharge(MAP_CAR, { startAt: T0, geofenceId: home, lat: 52.4998, lng: 13.4008 });
     await seedCharge(MAP_CAR, { startAt: T0 + DAY, geofenceId: home, lat: 52.5005, lng: 13.3991 });
 
     const body = await getJson<ChargeMapDto>(cookie, "/api/v1/charges/map");
     expect(body.points).toHaveLength(1);
-    expect(body.points[0]).toMatchObject({ label: "Home", count: 2, latitude: 52.5, longitude: 13.4 });
+    expect(body.points[0]).toMatchObject({
+      label: "Home",
+      geofenceId: home,
+      count: 2,
+      latitude: 52.5,
+      longitude: 13.4,
+    });
+    // The session itself names its geofence too, whose tariff is what prices it.
+    const detail = await getJson<ChargeDetailDto>(cookie, `/api/v1/charges/${first}`);
+    expect(detail.geofenceId).toBe(home);
   });
 
   it("counts sessions with no coordinates instead of drawing them", async () => {
