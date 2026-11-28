@@ -52,7 +52,7 @@ test("owner puts home charging on an off-peak night tariff", async ({ page, stor
 
   await step("save it", async () => {
     await page.getByRole("button", { name: "Save geo-fence" }).click();
-    await expect(page.getByRole("heading", { name: "Geo-fences" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Places", exact: true })).toBeVisible();
     await expect(rows.filter({ hasText: "Home" })).toContainText("1 time window");
     await story.shot("home with a time-of-use price");
   });
@@ -81,7 +81,7 @@ test("owner puts home charging on an off-peak night tariff", async ({ page, stor
       1,
     );
     await page.getByRole("button", { name: "Save geo-fence" }).click();
-    await expect(page.getByRole("heading", { name: "Geo-fences" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Places", exact: true })).toBeVisible();
     await expect(rows.filter({ hasText: "Home" })).not.toContainText("time window");
     await story.shot("home back on its flat price");
   });

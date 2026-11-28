@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { ArrowLeft, Download, Plus } from "lucide-react";
 import type { DriveDetailDto } from "@shared/api-types";
 import { api } from "@/lib/api";
+import { newPlaceHref } from "@/lib/placeLinks";
 import * as u from "@/lib/units";
 import { eventDateline, eventDuration, number } from "@/lib/format";
 import { ReconstructedBadge } from "@/components/Reconstructed";
@@ -72,11 +73,10 @@ function geofenceOffers(drive: DriveDetailDto) {
     },
   ];
   return offers
-    .filter((o) => o.lat != null && o.lon != null && o.fence == null)
-    .map((o) => {
-      const params = new URLSearchParams({ lat: String(o.lat), lon: String(o.lon) });
-      if (o.label && o.label !== "Unknown") params.set("name", o.label);
-      return { key: o.key, where: o.where, label: o.label, href: `/geofences/new?${params.toString()}` };
+    .filter((o) => o.fence == null)
+    .flatMap((o) => {
+      const href = newPlaceHref({ latitude: o.lat, longitude: o.lon, name: o.label });
+      return href ? [{ key: o.key, where: o.where, label: o.label, href }] : [];
     });
 }
 

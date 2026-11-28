@@ -13,6 +13,8 @@ import {
   type RangeContext,
 } from "@/lib/filters";
 import { useGeofences } from "@/hooks/useAppSettings";
+import { PlacesLink } from "@/components/PlaceLinks";
+import { PLACES_HREF } from "@/lib/placeLinks";
 import { DateRangeNav } from "@/components/DateRangeNav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -180,6 +182,18 @@ export function FilterPanel({
                 </Select>
               </div>
             ))}
+          {/* In their place, once the list is in and empty: the reason there is no
+              place picker, and where to make one. This is where most owners first
+              find out that places exist at all. */}
+          {locations.length > 0 && geofences.data != null && places.length === 0 && (
+            <div className="space-y-1.5">
+              <Label>{locations.length === 1 ? locations[0]!.label : "Places"}</Label>
+              <p className="text-xs text-muted-foreground">
+                Name places such as Home or Work, and you can filter by them here.
+              </p>
+              <PlacesLink to={PLACES_HREF}>Name a place</PlacesLink>
+            </div>
+          )}
           {choices.map((choice) => (
             <div key={choice.key} className="space-y-1.5">
               <Label htmlFor={`f-${choice.key}`}>{choice.label}</Label>

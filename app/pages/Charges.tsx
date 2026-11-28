@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import type { ChargeListDto, ChargeMapDto } from "@shared/api-types";
 import { api } from "@/lib/api";
+import { PLACES_HREF } from "@/lib/placeLinks";
+import { PlacesLink } from "@/components/PlaceLinks";
 import * as u from "@/lib/units";
 import { cost, eventDuration, eventTimes, money, rate } from "@/lib/format";
 import { ReconstructedBadge } from "@/components/Reconstructed";
@@ -184,6 +186,21 @@ export function ChargesPage() {
           },
         ]}
       />
+
+      {/* The cost tile only adds up what was priced, and a charge is priced by the
+          place it happened at. Said under the tiles, with the way to fix it, for as
+          long as some sessions in view have no cost. */}
+      {totals && totals.count > totals.costCount && (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span>
+            {totals.costCount === 0
+              ? `None of these ${totals.count.toLocaleString()} sessions has a cost.`
+              : `${(totals.count - totals.costCount).toLocaleString()} of these ${totals.count.toLocaleString()} sessions have no cost.`}{" "}
+            A charge is priced by the place it happens at.
+          </span>
+          <PlacesLink to={PLACES_HREF}>Set what electricity costs in Places</PlacesLink>
+        </p>
+      )}
 
       {/* Drawn while the map is still loading too — almost every log has charges,
           so holding the card back would drop the table by its whole height once

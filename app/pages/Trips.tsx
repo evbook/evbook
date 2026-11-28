@@ -16,6 +16,7 @@ import { CarSwitcher } from "@/components/CarSwitcher";
 import { DateRangeNav } from "@/components/DateRangeNav";
 import { Button } from "@/components/ui/button";
 import { Place, PlacePair } from "@/components/Place";
+import { AddPlaceLink } from "@/components/PlaceLinks";
 import { RouteMap } from "@/components/RouteMap";
 import { StateBand } from "@/components/StateBand";
 import { StatTiles } from "@/components/StatTiles";
@@ -520,6 +521,19 @@ function Itinerary({ trip, units }: { trip: TripDto; units: NonNullable<ReturnTy
                       </span>
                     )}
                   </span>
+                  {/* A stop with no name, or one that charged and was never priced,
+                      is where becoming a place would say something new. */}
+                  {stop.geofenceId == null &&
+                    (stop.label == null || (stop.chargeCount > 0 && stop.costCents == null)) && (
+                      <AddPlaceLink
+                        latitude={stop.latitude}
+                        longitude={stop.longitude}
+                        name={stop.label}
+                        className="basis-full"
+                      >
+                        {stop.label == null ? "Name this place" : "Name it and set its price"}
+                      </AddPlaceLink>
+                    )}
                 </Waypoint>
               ) : (
                 // No stop after the last leg means the journey is over: arriving

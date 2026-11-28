@@ -9,6 +9,7 @@ import { useRangeContext } from "@/hooks/useRangeContext";
 import { AtAGlance } from "@/components/AtAGlance";
 import { CarCard } from "@/components/CarCard";
 import { CarSwitcher } from "@/components/CarSwitcher";
+import { PlacesNudge } from "@/components/PlacesNudge";
 import { InfoTip } from "@/components/InfoTip";
 import { formatDate } from "@/lib/datetime";
 import { StateBand } from "@/components/StateBand";
@@ -160,6 +161,7 @@ export function OverviewPage() {
       )}
 
       <CarCard key={car.id} car={car} summary={summary} settings={settings.data!} />
+      <PlacesNudge />
       <AtAGlance carId={car.id} settings={settings.data!} now={ctx.now} visible={visible} />
       <LastDay car={car} timezone={timezone} now={ctx.now} visible={visible} />
     </div>

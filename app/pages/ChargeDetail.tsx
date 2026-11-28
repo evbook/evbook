@@ -6,6 +6,8 @@ import type { ChargeDetailDto, ChargeSampleDto } from "@shared/api-types";
 import type { CurrencyCode } from "@shared/currency";
 import { api } from "@/lib/api";
 import { explainCost } from "@/lib/tariff";
+import { editPlaceHref } from "@/lib/placeLinks";
+import { AddPlaceLink, PlacesLink } from "@/components/PlaceLinks";
 import * as u from "@/lib/units";
 import { cost, eventDateline, eventDuration, number, rate } from "@/lib/format";
 import { ReconstructedBadge } from "@/components/Reconstructed";
@@ -143,8 +145,39 @@ function CostEditor({ charge, currency }: { charge: ChargeDetailDto; currency: C
             {saved ? "Saved" : save.isPending ? "Saving…" : "Save"}
           </Button>
         </form>
+        <PlacePriceHint charge={charge} />
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * The other way to a cost, under the one-off form: the place's price, which costs
+ * this session and every later one there. Only while the tariff is what would
+ * price it — a figure of the owner's own is not waiting on anything.
+ *
+ * A spot that is not a place yet is offered as one, pin and name filled in; a
+ * place that is one but has no price links to its own form to set it.
+ */
+function PlacePriceHint({ charge }: { charge: ChargeDetailDto }) {
+  if (charge.costSource === "manual") return null;
+  if (charge.geofenceId == null) {
+    if (charge.latitude == null || charge.longitude == null) return null;
+    return (
+      <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span>Charge here often? Make it a place with its price, and sessions here are costed for you.</span>
+        <AddPlaceLink latitude={charge.latitude} longitude={charge.longitude} name={charge.label}>
+          Name this place
+        </AddPlaceLink>
+      </p>
+    );
+  }
+  if (charge.costCents != null) return null;
+  return (
+    <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      <span>{charge.label ?? "This place"} has no price set, so nothing charged here is costed.</span>
+      <PlacesLink to={editPlaceHref(charge.geofenceId)}>Set what charging here costs</PlacesLink>
+    </p>
   );
 }
 

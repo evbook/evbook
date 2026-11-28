@@ -19,6 +19,7 @@ import { SkeletonRows } from "@/components/TableSkeleton";
 import { useAppSettings } from "@/hooks/useAppSettings";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/PageHeader";
+import { newPlaceHref, PLACES_HREF } from "@/lib/placeLinks";
 import { DateTime } from "@/components/DateTime";
 
 const CATEGORY_LABEL: Record<PlaceCategory, string> = {
@@ -48,10 +49,9 @@ function addHref(place: {
   latitude: number | null;
   longitude: number | null;
 }): string {
-  const params = new URLSearchParams({ lat: String(place.latitude), lon: String(place.longitude) });
   const name = place.category === "home" ? "Home" : (place.name ?? place.label);
-  if (name && name !== "Unknown") params.set("name", name);
-  return `/geofences/new?${params.toString()}`;
+  // Only ever called for a row with a position, so the link is never missing.
+  return newPlaceHref({ latitude: place.latitude, longitude: place.longitude, name }) ?? PLACES_HREF;
 }
 
 /**
@@ -131,7 +131,7 @@ export function GeofencesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Geo-fences"
+        title="Places"
         description="Name the places you park and charge, and set what electricity costs there."
         actions={
           <Link
