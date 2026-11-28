@@ -249,7 +249,7 @@ export function StatisticsPage() {
         </Card>
       ) : (
         <>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Distance and energy</CardTitle>
@@ -395,7 +395,7 @@ export function StatisticsPage() {
             ]}
           />
 
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div>
               <p className="mb-2 text-sm font-medium">Time at speed</p>
               {drivesLoading ? (
@@ -506,7 +506,7 @@ export function StatisticsPage() {
         </CardContent>
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">AC vs DC</CardTitle>
@@ -568,7 +568,7 @@ export function StatisticsPage() {
         </Card>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">When charging happens</CardTitle>

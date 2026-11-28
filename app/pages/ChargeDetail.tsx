@@ -223,7 +223,7 @@ export function ChargeDetailPage() {
         {/* Same arithmetic as the drive page's chart card: header row, chip row
             and a 320px panel come to 462px on one line of chips. */}
         <Skeleton className="h-[462px] rounded-xl" />
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {Array.from({ length: 2 }, (_, card) => (
             <Skeleton key={card} className="h-60 rounded-xl" />
           ))}
@@ -534,7 +534,7 @@ export function ChargeDetailPage() {
 
       {/* The place and its price side by side: the map says where the session
           happened, the editor prices it — one look answers both. */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {c.latitude != null && c.longitude != null && (
           <Card className="overflow-hidden">
             <CarMap latitude={c.latitude} longitude={c.longitude} className="h-full min-h-56 w-full" zoom={14} />
