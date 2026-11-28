@@ -32,6 +32,7 @@ interface Bubble {
   count: number;
   energyKwh: number | null;
   costCents: number | null;
+  pricedEnergyKwh: number | null;
   lastAt: number;
 }
 
@@ -63,6 +64,7 @@ function bubblesFor(map: L.Map, points: ChargeMapPointDto[]): Bubble[] {
       count: places.reduce((total, place) => total + place.count, 0),
       energyKwh: sum(places.map((place) => place.energyKwh)),
       costCents: sum(places.map((place) => place.costCents)),
+      pricedEnergyKwh: sum(places.map((place) => place.pricedEnergyKwh)),
       lastAt: Math.max(...places.map((place) => place.lastAt)),
     };
   });
@@ -105,8 +107,8 @@ function tooltipFor(bubble: Bubble, timezone: string, currency: CurrencyCode): H
   const spent =
     bubble.costCents == null
       ? null
-      : bubble.energyKwh
-        ? `${cost(bubble.costCents, currency)} · ${rate(bubble.costCents / bubble.energyKwh, currency)} / kWh`
+      : bubble.pricedEnergyKwh
+        ? `${cost(bubble.costCents, currency)} · ${rate(bubble.costCents / bubble.pricedEnergyKwh, currency)} / kWh`
         : cost(bubble.costCents, currency);
   const lines = [
     `${sessions(bubble.count)} · ${u.energy(bubble.energyKwh)}`,

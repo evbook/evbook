@@ -78,6 +78,9 @@ export function zoneLabel(timezone: string, at: number): string {
   } catch {
     return timezone;
   }
+  // Newer ICU data writes a zero offset as "GMT+0" where older data and most
+  // browsers write "GMT"; one spelling, whichever runtime formats it.
+  if (short === "GMT+0") short = "GMT";
   const slash = timezone.lastIndexOf("/");
   // "UTC", "Etc/GMT+3" and the like have no city worth naming.
   if (slash < 0 || timezone.startsWith("Etc/")) return short;

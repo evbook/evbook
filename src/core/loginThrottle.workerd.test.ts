@@ -178,7 +178,10 @@ describe("POST /api/v1/auth/login", () => {
     expect((await signIn("test-password", "198.51.100.4")).status).toBe(200);
   });
 
-  it("checks no more than five passwords from a burst of parallel requests", async () => {
+  // A generous limit: the suite shares one database that every earlier file leaves
+  // rows in, and late in a full run thirty requests' writes take seconds, not the
+  // milliseconds they take alone. What this checks is the count, not the speed.
+  it("checks no more than five passwords from a burst of parallel requests", { timeout: 30_000 }, async () => {
     const statuses = await Promise.all(Array.from({ length: 30 }, () => signIn("nope", ADDRESS).then((r) => r.status)));
     expect(statuses.filter((s) => s === 401)).toHaveLength(4);
     expect(statuses.filter((s) => s === 429)).toHaveLength(26);

@@ -88,6 +88,22 @@ describe("charges API", () => {
     expect(body.totals).toMatchObject({ count: 2, energyAddedCount: 1, costCount: 1 });
   });
 
+  it("totals the energy of the priced sessions apart, for the cost per kWh", async () => {
+    const cookie = await login();
+    const priced = await seedCharge(DETAIL_CAR, { startAt: T0, energy: 10 });
+    await seedCharge(DETAIL_CAR, { startAt: T0 + DAY, energy: 30 });
+    await env.DB.prepare("UPDATE charging_processes SET cost_cents = 400 WHERE id = ?").bind(priced).run();
+
+    const body = await getJson<ChargeListDto>(cookie, "/api/v1/charges");
+    expect(body.totals.costCents).toBe(400);
+    // The seed draws 11 kWh for 10 added; a session counts the larger, as the list always has.
+    expect(body.totals.pricedEnergyKwh).toBeCloseTo(11, 5);
+
+    // The map counts energy added, so its priced share does too.
+    const map = await getJson<ChargeMapDto>(cookie, "/api/v1/charges/map");
+    expect(map.points[0]).toMatchObject({ energyKwh: 40, costCents: 400, pricedEnergyKwh: 10 });
+  });
+
   it("classifies a session the car said had a fast charger as DC", async () => {
     const cookie = await login();
     await seedCharge(DETAIL_CAR, { startAt: T0, phases: null });
