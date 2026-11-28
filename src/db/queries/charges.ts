@@ -98,6 +98,13 @@ export const SESSION_ENERGY_KWH =
   "CASE WHEN cp.charge_energy_added IS NULL AND cp.charge_energy_used IS NULL THEN NULL " +
   "ELSE max(COALESCE(cp.charge_energy_added, 0), COALESCE(cp.charge_energy_used, 0)) END";
 
+/**
+ * A session's energy, but only when the session carries a cost: the denominator of
+ * any cost per kWh over several sessions. Dividing the summed cost by all the
+ * energy would count every unpriced session as free and pull the rate down.
+ */
+export const PRICED_ENERGY_KWH = `CASE WHEN cp.cost_cents IS NOT NULL THEN ${SESSION_ENERGY_KWH} END`;
+
 const MAX_POWER_SUBQUERY = "(SELECT MAX(charger_power) FROM charges WHERE charging_process_id = cp.id)";
 
 /** Allowlisted sort expressions — never interpolate user input into SQL. */
@@ -272,7 +279,8 @@ export async function listCharges(db: SqlDatabase, filters: ChargeFilters): Prom
               SUM(cp.duration_min) AS duration_min, SUM(cp.cost_cents) AS cost_cents,
               SUM(cp.cost_max_cents IS NOT NULL) AS ranged,
               SUM(COALESCE(cp.cost_max_cents, cp.cost_cents)) AS cost_max_cents,
-              COUNT(cp.charge_energy_added) AS added_count, COUNT(cp.cost_cents) AS cost_count
+              COUNT(cp.charge_energy_added) AS added_count, COUNT(cp.cost_cents) AS cost_count,
+              SUM(${PRICED_ENERGY_KWH}) AS priced_energy
        FROM charging_processes cp ${JOINS}
        WHERE ${where.sql}`,
     )
@@ -287,6 +295,7 @@ export async function listCharges(db: SqlDatabase, filters: ChargeFilters): Prom
       cost_max_cents: number | null;
       added_count: number;
       cost_count: number;
+      priced_energy: number | null;
     }>();
 
   // Bounds drive the range sliders, over everything logged for the selected car
@@ -321,6 +330,7 @@ export async function listCharges(db: SqlDatabase, filters: ChargeFilters): Prom
       costMaxCents: (totals?.ranged ?? 0) > 0 ? (totals?.cost_max_cents ?? null) : null,
       energyAddedCount: totals?.added_count ?? 0,
       costCount: totals?.cost_count ?? 0,
+      pricedEnergyKwh: totals?.priced_energy ?? null,
     },
     bounds: {
       energyKwh: { min: bounds?.min_energy ?? 0, max: bounds?.max_energy ?? 0 },
@@ -357,6 +367,7 @@ interface MapRow {
   count: number;
   energy: number | null;
   cost: number | null;
+  priced_energy: number | null;
   last_at: number;
 }
 
@@ -374,14 +385,16 @@ export async function listChargeMapPoints(db: SqlDatabase, filters: ChargeQuery)
                 COALESCE(g.latitude, p.latitude, a.latitude) AS lat,
                 COALESCE(g.longitude, p.longitude, a.longitude) AS lng,
                 ${oneLine(LABEL, REGION)} AS label,
-                cp.charge_energy_added AS energy, cp.cost_cents AS cost, cp.start_date_at AS at
+                cp.charge_energy_added AS energy, cp.cost_cents AS cost, cp.start_date_at AS at,
+                CASE WHEN cp.cost_cents IS NOT NULL THEN cp.charge_energy_added END AS priced_energy
          FROM charging_processes cp ${JOINS}
          LEFT JOIN positions p ON p.id = cp.position_id
          WHERE ${where.sql}
        )
        SELECT CASE WHEN lat IS NULL OR lng IS NULL THEN NULL ELSE place END AS place,
               MIN(label) AS label, AVG(lat) AS lat, AVG(lng) AS lng, COUNT(*) AS count,
-              SUM(energy) AS energy, SUM(cost) AS cost, MAX(at) AS last_at
+              SUM(energy) AS energy, SUM(cost) AS cost, SUM(priced_energy) AS priced_energy,
+              MAX(at) AS last_at
        FROM located
        GROUP BY 1
        ORDER BY place IS NULL DESC, count DESC, last_at DESC
@@ -405,6 +418,7 @@ export async function listChargeMapPoints(db: SqlDatabase, filters: ChargeQuery)
       count: row.count,
       energyKwh: row.energy,
       costCents: row.cost,
+      pricedEnergyKwh: row.priced_energy,
       lastAt: row.last_at,
     });
   }

@@ -876,6 +876,8 @@ export interface ChargeListDto {
      */
     energyAddedCount: number;
     costCount: number;
+    /** Energy of the sessions that carry a cost: what a cost per kWh divides by. */
+    pricedEnergyKwh: number | null;
   };
   bounds: {
     energyKwh: Bound;
@@ -898,6 +900,8 @@ export interface ChargeMapPointDto {
   count: number;
   energyKwh: number | null;
   costCents: number | null;
+  /** Energy of the sessions that carry a cost: what a cost per kWh divides by. */
+  pricedEnergyKwh: number | null;
   lastAt: number;
 }
 
@@ -992,6 +996,8 @@ interface PeriodBucketDto {
   chargeCount: number;
   energyChargedKwh: number | null;
   costCents: number | null;
+  /** Energy of the sessions that carry a cost: what a cost per kWh divides by. */
+  pricedEnergyKwh: number | null;
   costPerKwhCents: number | null;
   costPer100kmCents: number | null;
 }
@@ -1006,6 +1012,8 @@ export interface ChargingSideDto {
   count: number;
   energyKwh: number | null;
   costCents: number | null;
+  /** Energy of the sessions that carry a cost: what a cost per kWh divides by. */
+  pricedEnergyKwh: number | null;
   durationMin: number | null;
 }
 
@@ -1014,6 +1022,8 @@ export interface ChargingLocationDto {
   count: number;
   energyKwh: number | null;
   costCents: number | null;
+  /** Energy of the sessions that carry a cost: what a cost per kWh divides by. */
+  pricedEnergyKwh: number | null;
 }
 
 export interface ChargingStatsDto {
@@ -1119,10 +1129,11 @@ export interface EfficiencyStatsDto {
    * What the wall delivered per 100 km, so charging losses are inside it. Charges
    * and drives in one window do not correspond one-to-one — you can charge more than
    * you drove — so this only means anything over a window long enough for the two to
-   * even out. A year does; a day does not.
+   * even out. A year does; a day does not. A session that reported only the energy
+   * added counts at the loss the sessions reporting both ends measured.
    */
   grossKwhPer100km: number | null;
-  /** Share of wall energy that never reached the pack, 0..1. */
+  /** Share of wall energy that never reached the pack, 0..1, over sessions that report both ends. */
   chargingLossShare: number | null;
   /** Consumption per 5 °C band of average outside temperature during the drive. */
   bands: {

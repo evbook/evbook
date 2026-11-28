@@ -140,6 +140,22 @@ describe("period statistics", () => {
     expect(june.costPer100kmCents).toBeCloseTo(600, 5);
   });
 
+  // An unpriced session is unknown, not free: its energy must not dilute the rate.
+  it("divides cost per kWh by the priced sessions' energy only", async () => {
+    const cookie = await login();
+    await addCharge(berlin(2026, 6, 10), 50, 3000);
+    await addCharge(berlin(2026, 6, 11), 50, null);
+    const from = berlin(2026, 6, 1, 0);
+    const to = berlin(2026, 6, 30, 0);
+    const body = (await (
+      await authed(cookie, `/api/v1/stats?period=month&from=${from}&to=${to}`)
+    ).json()) as PeriodStatsDto;
+    const june = body.buckets.find((b) => b.key === "2026-06")!;
+    expect(june.energyChargedKwh).toBeCloseTo(100, 5);
+    expect(june.pricedEnergyKwh).toBeCloseTo(50, 5);
+    expect(june.costPerKwhCents).toBeCloseTo(60, 5);
+  });
+
   /*
     Weekly grouping has to slice weeks the same way the date range picker does, or a
     week selected there covers parts of two buckets here. The picker follows the
@@ -244,6 +260,22 @@ describe("charging statistics", () => {
     expect(body.ac.energyKwh).toBeCloseTo(20, 5);
     expect(body.dc.count).toBe(1);
     expect(body.dc.energyKwh).toBeCloseTo(40, 5);
+  });
+
+  it("sums the priced energy on each side and at each place apart from the rest", async () => {
+    const cookie = await login();
+    await addCharge(berlin(2026, 6, 10), 20, 500, 3);
+    await addCharge(berlin(2026, 6, 11), 30, null, 3);
+
+    const from = berlin(2026, 6, 1, 0);
+    const to = berlin(2026, 6, 30, 0);
+    const body = (await (
+      await authed(cookie, `/api/v1/stats/charging?from=${from}&to=${to}`)
+    ).json()) as ChargingStatsDto;
+
+    expect(body.ac).toMatchObject({ energyKwh: 50, pricedEnergyKwh: 20, costCents: 500 });
+    expect(body.dc.pricedEnergyKwh).toBeNull();
+    expect(body.topLocations[0]).toMatchObject({ energyKwh: 50, pricedEnergyKwh: 20 });
   });
 
   it("ranks locations by energy", async () => {
@@ -1078,6 +1110,42 @@ describe("efficiency versus temperature", () => {
     expect(body.grossKwhPer100km).toBeCloseTo(22, 5);
     expect(body.grossKwhPer100km!).toBeGreaterThan(body.netKwhPer100km!);
     expect(body.chargingLossShare).toBeCloseTo(1 - 40 / 44, 5);
+  });
+
+  it("divides a band's energy by the distance of the drives that have one", async () => {
+    const cookie = await login();
+    await driveAt(day, 10, 100, 20);
+    const blind = await driveAt(day + 86_400_000, 10, 100, 20);
+    await env.DB.prepare("UPDATE drives SET start_rated_range_km = NULL WHERE id = ?").bind(blind).run();
+
+    const body = await fetchEfficiency(cookie);
+    expect(body.bands[0]!.distanceKm).toBeCloseTo(200, 5);
+    // 20 km of range at 0.15 = 3 kWh over the 100 km that were metered, not 200.
+    expect(body.bands[0]!.consumptionKwhPer100km).toBeCloseTo(3, 5);
+  });
+
+  it("reads charging losses only off sessions that report both ends", async () => {
+    const cookie = await login();
+    await driveAt(day, 10, 200, 30);
+    const charge = (added: number | null, used: number | null, at: number) =>
+      env.DB.prepare(
+        "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, charge_energy_added, " +
+          "charge_energy_used, duration_min, start_battery_level, end_battery_level, " +
+          "start_rated_range_km, end_rated_range_km) VALUES (?, ?, ?, ?, ?, 60, 30, 80, 100, 280)",
+      )
+        .bind(CAR_ID, at, at + 3_600_000, added, used)
+        .run();
+    await charge(40, 50, day);
+    // Only the pack side. A plain ratio of all the sums put 60 kWh added against
+    // 60 drawn, no loss at all, and the wall total left these 20 kWh out.
+    await charge(20, null, day + 86_400_000);
+    // Only the wall side: counts towards the wall, not towards the loss.
+    await charge(null, 10, day + 2 * 86_400_000);
+
+    const body = await fetchEfficiency(cookie);
+    expect(body.chargingLossShare).toBeCloseTo(0.2, 5);
+    // 50 + 10 measured, plus 20 added at the paired 50/40 = 25 drawn: 85 kWh over 200 km.
+    expect(body.grossKwhPer100km).toBeCloseTo(42.5, 5);
   });
 
   it("leaves out drives with no temperature reading", async () => {

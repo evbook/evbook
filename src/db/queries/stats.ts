@@ -26,7 +26,7 @@ import {
   JOINS as DRIVE_JOINS,
   energyExpr,
 } from "./drives";
-import { DC_SESSION, HAS_ENERGY, SESSION_ENERGY_KWH } from "./charges";
+import { DC_SESSION, HAS_ENERGY, PRICED_ENERGY_KWH, SESSION_ENERGY_KWH } from "./charges";
 import type { SqlDatabase } from "../../platform/ports";
 
 /** Analytics queries — the replacements for TeslaMate's Grafana dashboards. */
@@ -116,7 +116,7 @@ export async function periodStats(
       .prepare(
         `${BUCKET_CTE}
          SELECT b.idx AS idx, COUNT(cp.id) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy,
-                SUM(cp.cost_cents) AS cost_cents
+                SUM(cp.cost_cents) AS cost_cents, SUM(${PRICED_ENERGY_KWH}) AS priced_energy
          FROM b
          LEFT JOIN charging_processes cp
            ON cp.start_date_at >= b.lo AND cp.start_date_at < b.hi
@@ -124,7 +124,13 @@ export async function periodStats(
          GROUP BY b.idx`,
       )
       .bind(bounds, ...carParams)
-      .all<{ idx: number; count: number; energy: number | null; cost_cents: number | null }>(),
+      .all<{
+        idx: number;
+        count: number;
+        energy: number | null;
+        cost_cents: number | null;
+        priced_energy: number | null;
+      }>(),
   ]);
 
   const drivesByIdx = new Map(drives.results.map((r) => [r.idx, r]));
@@ -141,6 +147,7 @@ export async function periodStats(
     // LEFT JOIN's phantom row — which is a gap, not a 0 kWh charge.
     const chargedKwh = (charge?.energy ?? 0) || null;
     const costCents = charge?.cost_cents ?? null;
+    const pricedKwh = charge?.priced_energy ?? null;
 
     return {
       key: bucket.key,
@@ -154,9 +161,11 @@ export async function periodStats(
       chargeCount: charge?.count ?? 0,
       energyChargedKwh: chargedKwh,
       costCents,
+      pricedEnergyKwh: pricedKwh,
       // Ratios are always recomputed from the summed numerator and denominator.
-      // Averaging per-bucket ratios would be the average-of-averages bug.
-      costPerKwhCents: costCents != null && chargedKwh ? costCents / chargedKwh : null,
+      // Averaging per-bucket ratios would be the average-of-averages bug. Per kWh
+      // divides by the priced sessions' energy only: an unpriced one is not free.
+      costPerKwhCents: costCents != null && pricedKwh ? costCents / pricedKwh : null,
       costPer100kmCents: costCents != null && distanceKm ? (costCents / distanceKm) * 100 : null,
     };
   });
@@ -185,10 +194,17 @@ interface LocationRow {
   count: number;
   energy: number | null;
   cost_cents: number | null;
+  priced_energy: number | null;
 }
 
 function toLocation(row: LocationRow): ChargingLocationDto {
-  return { label: row.label, count: row.count, energyKwh: row.energy ?? null, costCents: row.cost_cents ?? null };
+  return {
+    label: row.label,
+    count: row.count,
+    energyKwh: row.energy ?? null,
+    costCents: row.cost_cents ?? null,
+    pricedEnergyKwh: row.priced_energy ?? null,
+  };
 }
 
 /**
@@ -215,7 +231,7 @@ export async function chargingStats(
       `SELECT CASE WHEN ${DC_SESSION} THEN 'dc' ELSE 'ac' END AS kind,
               CASE WHEN ${SUPERCHARGER} THEN 1 ELSE 0 END AS supercharger,
               COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents,
-              SUM(cp.duration_min) AS duration_min
+              SUM(${PRICED_ENERGY_KWH}) AS priced_energy, SUM(cp.duration_min) AS duration_min
        FROM charging_processes cp
        WHERE ${cpWhere}
        GROUP BY kind, supercharger`,
@@ -227,13 +243,15 @@ export async function chargingStats(
       count: number;
       energy: number | null;
       cost_cents: number | null;
+      priced_energy: number | null;
       duration_min: number | null;
     }>();
 
   const locations = await db
     .prepare(
       `SELECT ${CHARGE_LOCATION_LABEL} AS label,
-              COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents
+              COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents,
+              SUM(${PRICED_ENERGY_KWH}) AS priced_energy
        FROM charging_processes cp ${CHARGE_LOCATION_JOINS}
        WHERE ${cpWhere}
        GROUP BY label ORDER BY energy DESC LIMIT 10`,
@@ -246,7 +264,8 @@ export async function chargingStats(
   const byCost = await db
     .prepare(
       `SELECT ${CHARGE_LOCATION_LABEL} AS label,
-              COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents
+              COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents,
+              SUM(${PRICED_ENERGY_KWH}) AS priced_energy
        FROM charging_processes cp ${CHARGE_LOCATION_JOINS}
        WHERE ${cpWhere} AND cp.cost_cents IS NOT NULL
        GROUP BY label ORDER BY cost_cents DESC LIMIT 10`,
@@ -315,7 +334,7 @@ export async function chargingStats(
 
   const sumOf = (
     rows: typeof split.results,
-    field: "count" | "energy" | "cost_cents" | "duration_min",
+    field: "count" | "energy" | "cost_cents" | "priced_energy" | "duration_min",
   ): number | null => {
     const present = rows.filter((row) => row[field] != null);
     if (present.length === 0) return null;
@@ -328,6 +347,7 @@ export async function chargingStats(
       count: rows.reduce((total, row) => total + row.count, 0),
       energyKwh: sumOf(rows, "energy"),
       costCents: sumOf(rows, "cost_cents"),
+      pricedEnergyKwh: sumOf(rows, "priced_energy"),
       durationMin: sumOf(rows, "duration_min"),
     };
   };
@@ -403,12 +423,22 @@ export async function efficiencyStats(
 
   const charged = await db
     .prepare(
-      `SELECT SUM(charge_energy_added) AS added, SUM(charge_energy_used) AS used
+      // Losses are read only off sessions that report both ends, so a car that
+      // reports one of them for some sessions does not skew the ratio either way.
+      `SELECT SUM(charge_energy_used) AS used,
+              SUM(CASE WHEN charge_energy_used IS NOT NULL THEN charge_energy_added END) AS paired_added,
+              SUM(CASE WHEN charge_energy_added IS NOT NULL THEN charge_energy_used END) AS paired_used,
+              SUM(CASE WHEN charge_energy_used IS NULL THEN charge_energy_added END) AS unpaired_added
        FROM charging_processes
        WHERE end_date_at IS NOT NULL AND start_date_at >= ? AND start_date_at < ?${car.sql}`,
     )
     .bind(...params)
-    .first<{ added: number | null; used: number | null }>();
+    .first<{
+      used: number | null;
+      paired_added: number | null;
+      paired_used: number | null;
+      unpaired_added: number | null;
+    }>();
 
   /*
     Banded with FLOOR rather than integer division, which truncates towards zero: a
@@ -418,32 +448,48 @@ export async function efficiencyStats(
   const bands = await db
     .prepare(
       `SELECT CAST(FLOOR(d.outside_temp_avg / ${TEMP_BAND_C}.0) AS INTEGER) * ${TEMP_BAND_C} AS band,
-              COUNT(*) AS drives, SUM(d.distance) AS distance, SUM(${energy}) AS energy_kwh
+              COUNT(*) AS drives, SUM(d.distance) AS distance, SUM(${energy}) AS energy_kwh,
+              ${METERED_DISTANCE(energy)} AS metered_distance
        FROM drives d LEFT JOIN cars c ON c.id = d.car_id
        WHERE ${window} AND d.outside_temp_avg IS NOT NULL AND d.distance > 0
        GROUP BY band ORDER BY band`,
     )
     .bind(...params)
-    .all<{ band: number; drives: number; distance: number | null; energy_kwh: number | null }>();
+    .all<{
+      band: number;
+      drives: number;
+      distance: number | null;
+      energy_kwh: number | null;
+      metered_distance: number | null;
+    }>();
 
   const distanceKm = driven?.distance ?? null;
   const per100 = (kwh: number | null) => consumptionPer100km(kwh, distanceKm);
 
-  const added = charged?.added ?? null;
-  const used = charged?.used ?? null;
+  const pairedAdded = charged?.paired_added ?? null;
+  const pairedUsed = charged?.paired_used ?? null;
+  const ratio = pairedAdded != null && pairedUsed != null && pairedAdded > 0 ? pairedUsed / pairedAdded : null;
+  // A session that reported only what reached the pack still drew from the wall:
+  // its share is estimated from the loss the paired sessions measured, not left at
+  // zero, which would make the wall look cheaper than it is. With nothing paired to
+  // estimate it from, the wall total is unknown.
+  const unpairedAdded = charged?.unpaired_added ?? 0;
+  const wallKwh =
+    unpairedAdded > 0 ? (ratio != null ? (charged?.used ?? 0) + unpairedAdded * ratio : null) : (charged?.used ?? null);
 
   return {
     from: opts.from,
     to: opts.to,
     distanceKm,
     netKwhPer100km: consumptionPer100km(driven?.energy_kwh ?? null, driven?.metered_distance ?? null),
-    grossKwhPer100km: per100(used),
-    chargingLossShare: added != null && used != null && used > 0 ? 1 - added / used : null,
+    grossKwhPer100km: per100(wallKwh),
+    chargingLossShare: ratio != null && ratio > 0 ? 1 - 1 / ratio : null,
     bands: bands.results.map((row) => ({
       fromCelsius: row.band,
       drives: row.drives,
       distanceKm: row.distance ?? null,
-      consumptionKwhPer100km: consumptionPer100km(row.energy_kwh, row.distance),
+      // Over the drives that have an energy figure, as the overall net is.
+      consumptionKwhPer100km: consumptionPer100km(row.energy_kwh, row.metered_distance),
     })),
   };
 }
