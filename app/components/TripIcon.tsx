@@ -12,10 +12,14 @@ import { cn } from "@/lib/utils";
  * strokes about a font stem, whatever the size it sits in. `align-middle` centres
  * it on the x-height. It is coloured as metadata, in the same grey as a date, so
  * the place names either side carry the weight.
+ *
+ * The wrapper is `relative` so it, not some ancestor far up the page, is what the
+ * absolutely positioned "to" is placed against. Otherwise, inside a truncated
+ * line, the "to" escaped the truncation and made the page wider than a phone.
  */
 export function TripIcon({ className }: { className?: string }) {
   return (
-    <>
+    <span className="relative">
       <svg
         viewBox="0 0 32 20"
         className={cn(
@@ -33,6 +37,6 @@ export function TripIcon({ className }: { className?: string }) {
         <circle cx="28" cy="10" r="3.3" fill="currentColor" stroke="none" />
       </svg>
       <span className="sr-only">to</span>
-    </>
+    </span>
   );
 }

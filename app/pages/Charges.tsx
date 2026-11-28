@@ -97,11 +97,6 @@ export function ChargesPage() {
   const loadingRows = !ready || charges.isLoading;
   const points = (ready && places.data?.points) || [];
   const loadingMap = !ready || places.isLoading;
-  const energyTotal =
-    totals?.energyAddedKwh != null || totals?.energyUsedKwh != null
-      ? Math.max(totals?.energyAddedKwh ?? 0, totals?.energyUsedKwh ?? 0)
-      : null;
-
   // Each sum over the sessions that actually carry that figure, not over all of
   // them — the counts come from the API for exactly this.
   const avgEnergyKwh = perItem(totals?.energyAddedKwh, totals?.energyAddedCount);
@@ -185,7 +180,9 @@ export function ChargesPage() {
           {
             label: "Ø cost / kWh",
             value:
-              totals?.costCents != null && energyTotal ? rate(totals.costCents / energyTotal, units.currency) : "–",
+              totals?.costCents != null && totals.pricedEnergyKwh
+                ? rate(totals.costCents / totals.pricedEnergyKwh, units.currency)
+                : "–",
           },
         ]}
       />

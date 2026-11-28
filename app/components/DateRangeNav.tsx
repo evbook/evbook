@@ -194,7 +194,7 @@ function RangeDates({
       <Input
         type="date"
         aria-label="From"
-        className="h-8 w-auto min-w-0 text-xs"
+        className="h-8 w-auto min-w-0 text-base md:text-xs"
         value={shownFrom}
         disabled={disabled}
         onChange={(e) => edit({ from: e.target.value })}
@@ -203,7 +203,7 @@ function RangeDates({
       <Input
         type="date"
         aria-label="To"
-        className="h-8 w-auto min-w-0 text-xs"
+        className="h-8 w-auto min-w-0 text-base md:text-xs"
         value={shownTo}
         disabled={disabled}
         onChange={(e) => edit({ to: e.target.value })}

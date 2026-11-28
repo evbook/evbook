@@ -135,6 +135,7 @@ export function StatisticsPage() {
     distanceKm: sumKnown(withData.map((b) => b.distanceKm)),
     energyChargedKwh: sumKnown(withData.map((b) => b.energyChargedKwh)),
     costCents: sumKnown(withData.map((b) => b.costCents)),
+    pricedEnergyKwh: sumKnown(withData.map((b) => b.pricedEnergyKwh)),
     durationMin: sumKnown(withData.map((b) => b.durationMin)),
   };
 
@@ -160,9 +161,12 @@ export function StatisticsPage() {
   const ac = chargingData?.ac;
   const dc = chargingData?.dc;
 
-  /** Cost per kWh for one side of the split, in cents, recomputed from its own two sums. */
+  /**
+   * Cost per kWh for one side of the split, in cents, recomputed from its own two
+   * sums — over the priced sessions' energy, so an unpriced session is not free.
+   */
   const perKwh = (side: typeof ac) =>
-    side?.costCents != null && side.energyKwh ? side.costCents / side.energyKwh : null;
+    side?.costCents != null && side.pricedEnergyKwh ? side.costCents / side.pricedEnergyKwh : null;
 
   const superchargerShare =
     chargingData?.superchargerCostCents != null && chargingData.totalCostCents
@@ -230,11 +234,8 @@ export function StatisticsPage() {
             label: "Cost",
             value: statsLoading ? "–" : cost(totals.costCents, units.currency),
             hint:
-              !statsLoading &&
-              totals.costCents != null &&
-              totals.energyChargedKwh != null &&
-              totals.energyChargedKwh > 0
-                ? `${rate(totals.costCents / totals.energyChargedKwh, units.currency)} per kWh`
+              !statsLoading && totals.costCents != null && totals.pricedEnergyKwh != null && totals.pricedEnergyKwh > 0
+                ? `${rate(totals.costCents / totals.pricedEnergyKwh, units.currency)} per kWh`
                 : null,
           },
         ]}
@@ -250,7 +251,7 @@ export function StatisticsPage() {
         </Card>
       ) : (
         <>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Distance and energy</CardTitle>
@@ -396,7 +397,7 @@ export function StatisticsPage() {
             ]}
           />
 
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div>
               <p className="mb-2 text-sm font-medium">Time at speed</p>
               {drivesLoading ? (
@@ -545,7 +546,7 @@ export function StatisticsPage() {
         </CardContent>
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">AC vs DC</CardTitle>
@@ -617,7 +618,7 @@ export function StatisticsPage() {
         </Card>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">When charging happens</CardTitle>
@@ -745,8 +746,8 @@ export function StatisticsPage() {
                       {cost(location.costCents, units.currency)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {location.costCents != null && location.energyKwh
-                        ? rate(location.costCents / location.energyKwh, units.currency)
+                      {location.costCents != null && location.pricedEnergyKwh
+                        ? rate(location.costCents / location.pricedEnergyKwh, units.currency)
                         : "–"}
                     </TableCell>
                   </TableRow>
