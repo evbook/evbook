@@ -1,3 +1,5 @@
+import { budgetWaitMs as rollingWaitMs } from "../provider/quota";
+
 /**
  * How often a Škoda is read, inside a quota of 20 requests an hour.
  *
@@ -15,7 +17,6 @@
  */
 
 const MIN = 60_000;
-const HOUR = 60 * MIN;
 
 export type Mode = "parked" | "driving" | "charging";
 
@@ -25,17 +26,9 @@ export const SETTLE_READS = 3;
 /** Requests EVBook allows itself per rolling hour. Škoda allows 20. */
 export const HOURLY_CAP = 18;
 
-/** The send times still inside the last hour, oldest first. */
-export function prune(sent: readonly number[], now: number): number[] {
-  return sent.filter((t) => t > now - HOUR && t <= now).sort((a, b) => a - b);
-}
-
 /** How long until another request fits under the cap: 0 when one does now. */
 export function budgetWaitMs(sent: readonly number[], now: number): number {
-  const recent = prune(sent, now);
-  if (recent.length < HOURLY_CAP) return 0;
-  // The oldest of the last HOURLY_CAP leaves the window first.
-  return recent[recent.length - HOURLY_CAP]! + HOUR - now;
+  return rollingWaitMs(sent, now, HOURLY_CAP);
 }
 
 export function intervalFor(mode: Mode, settleLeft: number): number {

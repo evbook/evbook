@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
 import type { Bound } from "@shared/api-types";
 import { cn } from "@/lib/utils";
 import {
   EMPTY_RANGE,
   emptyFilters,
+  type Range,
   hasActiveFilters,
   stepFor,
   type FilterPatch,
@@ -13,6 +14,7 @@ import {
   type RangeContext,
 } from "@/lib/filters";
 import { useGeofences } from "@/hooks/useAppSettings";
+import { useDebouncedInput } from "@/hooks/useDebouncedInput";
 import { PlacesLink } from "@/components/PlaceLinks";
 import { PLACES_HREF } from "@/lib/placeLinks";
 import { DateRangeNav } from "@/components/DateRangeNav";
@@ -146,11 +148,11 @@ export function FilterPanel({
         <div className="flex items-center gap-2 lg:ml-auto">
           <div className="relative flex-1 lg:flex-none">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
+            <SearchInput
               className="w-full pl-8 lg:w-48"
               placeholder="Search locations"
               value={state.search}
-              onChange={(e) => set({ search: e.target.value })}
+              onChange={(search) => set({ search })}
             />
           </div>
           <Button variant="outline" size="sm" onClick={() => setExpanded((e) => !e)} aria-expanded={expanded}>
@@ -211,13 +213,10 @@ export function FilterPanel({
             </div>
           ))}
           {ranges.map((range) => (
-            <RangeSlider
+            <RangeFilter
               key={range.key}
-              label={range.label}
-              bound={range.bound}
-              step={stepFor(range.bound)}
+              range={range}
               value={state.ranges[range.key] ?? EMPTY_RANGE}
-              format={range.format}
               onChange={(value) => set((current) => ({ ranges: { ...current.ranges, [range.key]: value } }))}
             />
           ))}
@@ -249,6 +248,47 @@ export function FilterPanel({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A search box that redraws on every keystroke but applies the search once the
+ * typing pauses: each applied search is a new query.
+ */
+export function SearchInput({
+  value,
+  onChange,
+  ...props
+}: Omit<ComponentProps<typeof Input>, "value" | "onChange"> & {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [draft, setDraft] = useDebouncedInput(value, onChange);
+  return <Input {...props} value={draft} onChange={(e) => setDraft(e.target.value)} />;
+}
+
+const sameRange = (a: Range, b: Range) => a.min === b.min && a.max === b.max;
+
+/** A range filter that follows the drag, and applies it once the drag pauses. */
+function RangeFilter({
+  range,
+  value,
+  onChange,
+}: {
+  range: RangeConfig;
+  value: Range;
+  onChange: (value: Range) => void;
+}) {
+  const [draft, setDraft] = useDebouncedInput(value, onChange, sameRange);
+  return (
+    <RangeSlider
+      label={range.label}
+      bound={range.bound}
+      step={stepFor(range.bound)}
+      value={draft}
+      format={range.format}
+      onChange={setDraft}
+    />
   );
 }
 

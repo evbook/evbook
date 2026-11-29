@@ -9,6 +9,7 @@ import type {
 import { encodePolyline, type LatLng } from "@shared/polyline";
 import { consumptionPer100km, consumptionSql, METERED_DISTANCE } from "../../core/derive/consumption";
 import { placeRegion, placeSpot } from "./address";
+import { rangeColumns } from "./clauses";
 import { uncertainty, uncertaintyColumns, type UncertaintyRow } from "./uncertainty";
 import type { SqlDatabase } from "../../platform/ports";
 
@@ -100,15 +101,9 @@ export const END_REGION = `CASE WHEN eg.name IS NULL THEN ${placeRegion("ea")} E
 export const SEARCH_START = "COALESCE(sg.name, sa.display_name, '')";
 export const SEARCH_END = "COALESCE(eg.name, ea.display_name, '')";
 
-function rangeColumns(preferred: PreferredRange): { start: string; end: string } {
-  return preferred === "ideal"
-    ? { start: "d.start_ideal_range_km", end: "d.end_ideal_range_km" }
-    : { start: "d.start_rated_range_km", end: "d.end_rated_range_km" };
-}
-
 /** Energy used, derived from range delta times the car's measured efficiency. */
 export function energyExpr(preferred: PreferredRange): string {
-  const { start, end } = rangeColumns(preferred);
+  const { start, end } = rangeColumns(preferred, "d");
   return `((${start} - ${end}) * c.efficiency)`;
 }
 
@@ -129,8 +124,9 @@ function orderBy(sort: DriveSort, dir: "asc" | "desc", preferred: PreferredRange
     // The derived reading listDrives selects, not a column: drives has none by that name.
     battery: START_BATTERY,
   };
-  // Nulls last regardless of direction, then a stable tiebreak on id.
-  return `${columns[sort]} IS NULL, ${columns[sort]} ${direction}, d.id ${direction}`;
+  // Nulls last regardless of direction, then a stable tiebreak on id. `NULLS LAST`
+  // rather than a leading `IS NULL` term, which would evaluate a derived sort twice.
+  return `${columns[sort]} ${direction} NULLS LAST, d.id ${direction}`;
 }
 
 function buildWhere(filters: DriveFilters): { sql: string; params: (string | number)[] } {
@@ -146,7 +142,7 @@ function buildWhere(filters: DriveFilters): { sql: string; params: (string | num
 
   add("d.car_id = ?", filters.carId);
   add("d.start_date_at >= ?", filters.from);
-  // Half-open, like the bucketed queries in stats.ts: the picker resolves a preset
+  // Half-open, like the bucketed queries in stats/period.ts: the picker resolves a preset
   // to one calendar period, so adjacent windows share a boundary instant. An
   // inclusive end would put a drive that started exactly at midnight in both the
   // month before and the month after, and the months would not sum to the total.
@@ -207,7 +203,7 @@ function toDto(row: DriveRow): DriveDto {
 }
 
 export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promise<DriveListDto> {
-  const { start, end } = rangeColumns(filters.preferredRange);
+  const { start, end } = rangeColumns(filters.preferredRange, "d");
   const where = buildWhere(filters);
 
   const rows = await db
@@ -444,7 +440,7 @@ export async function getDrive(
   preferredRange: PreferredRange,
   maxPoints = 500,
 ): Promise<DriveDetailDto | null> {
-  const { start, end } = rangeColumns(preferredRange);
+  const { start, end } = rangeColumns(preferredRange, "d");
 
   const row = await db
     .prepare(

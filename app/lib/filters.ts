@@ -170,6 +170,18 @@ export function resolveWindow(state: FilterState, ctx: RangeContext): { from?: n
   return { ...window, to: clampedEnd(window.from, window.to, ctx.now) };
 }
 
+/**
+ * The window, plus whether it is one a chart or list can be asked for. A calendar
+ * preset always resolves to both bounds; a custom range is only half-entered until
+ * both dates are, and can be entered backwards.
+ */
+export function resolveRange(state: FilterState, ctx: RangeContext): { from: number; to: number; valid: boolean } {
+  const window = resolveWindow(state, ctx);
+  const from = window.from ?? NaN;
+  const to = window.to ?? NaN;
+  return { from, to, valid: Number.isFinite(from) && Number.isFinite(to) && to > from };
+}
+
 const MINUTE = 60_000;
 const DAY_MS = 86_400_000;
 

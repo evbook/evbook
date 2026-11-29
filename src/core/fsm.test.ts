@@ -71,7 +71,7 @@ function run(initial: FsmData, event: FsmEvent, now = T0): { state: FsmState; ef
 describe("cold start", () => {
   it("opens an asleep state row and polls again shortly", () => {
     const decision = handle(data({ name: "start" }), { type: "probe", state: "asleep" }, SETTINGS, T0);
-    expect(decision.next).toEqual({ name: "asleep", interval: INTERVALS.asleep });
+    expect(decision.next).toEqual({ name: "asleep" });
     expect(effectTypes(decision)).toContain("start_state");
     expect(decision.scheduleS).toBe(INTERVALS.fallback);
   });
@@ -88,18 +88,13 @@ describe("cold start", () => {
 
 describe("fake-wake guard", () => {
   it("probes only until the car has looked online twice", () => {
-    const asleep = data({ name: "asleep", interval: INTERVALS.asleep });
+    const asleep = data({ name: "asleep" });
     expect(fetchPlan(asleep)).toBe("probe_only");
     expect(fetchPlan({ ...asleep, onlineProbeStreak: 1 })).toBe("probe_then_data");
   });
 
   it("stays asleep on a single online probe", () => {
-    const decision = handle(
-      data({ name: "asleep", interval: INTERVALS.asleep }),
-      { type: "probe", state: "online" },
-      SETTINGS,
-      T0,
-    );
+    const decision = handle(data({ name: "asleep" }), { type: "probe", state: "online" }, SETTINGS, T0);
     expect(decision.next.name).toBe("asleep");
     expect(decision.effects).toEqual([]);
   });
@@ -115,31 +110,15 @@ describe("fake-wake guard", () => {
   });
 });
 
-describe("asleep backoff ramp", () => {
+describe("asleep and offline", () => {
   it("holds steady at the asleep interval", () => {
-    const decision = handle(
-      data({ name: "asleep", interval: INTERVALS.asleep }),
-      { type: "probe", state: "asleep" },
-      SETTINGS,
-      T0,
-    );
+    const decision = handle(data({ name: "asleep" }), { type: "probe", state: "asleep" }, SETTINGS, T0);
     expect(decision.scheduleS).toBe(INTERVALS.asleep);
-    expect(decision.next).toEqual({ name: "asleep", interval: INTERVALS.asleep });
-  });
-
-  it("doubles a short interval after a manual resume", () => {
-    const decision = handle(data({ name: "asleep", interval: 4 }), { type: "probe", state: "asleep" }, SETTINGS, T0);
-    expect(decision.scheduleS).toBe(4);
-    expect(decision.next).toEqual({ name: "asleep", interval: 8 });
+    expect(decision.next).toEqual({ name: "asleep" });
   });
 
   it("routes asleep -> offline through start so a new state row opens", () => {
-    const decision = handle(
-      data({ name: "asleep", interval: INTERVALS.asleep }),
-      { type: "probe", state: "offline" },
-      SETTINGS,
-      T0,
-    );
+    const decision = handle(data({ name: "asleep" }), { type: "probe", state: "offline" }, SETTINGS, T0);
     expect(decision.next).toEqual({ name: "start" });
   });
 });
@@ -348,7 +327,6 @@ describe("sleep preservation", () => {
     );
     expect(decision.next).toEqual({ name: "online" });
     expect(decision.stateChanged).toBe(true);
-    expect(decision.suspendBlocker).toBe("user_present");
     expect(fetchPlan(data(decision.next))).toBe("data_with_fallback");
   });
 
@@ -368,7 +346,6 @@ describe("sleep preservation", () => {
       idle(20),
     );
     expect(decision.next).toEqual({ name: "online" });
-    expect(decision.suspendBlocker).toBeTruthy();
     expect(decision.scheduleS).toBe(scheduleS);
   });
 

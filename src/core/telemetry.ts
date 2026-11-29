@@ -6,7 +6,7 @@ import { decodeVin } from "@shared/vin";
 import type { AppConfig } from "../platform/env";
 import type { SqlDatabase } from "../platform/ports";
 import { COUNTED_TABLES } from "../db/queries/dataHealth";
-import { batteryHealth } from "../db/queries/stats";
+import { batteryHealth } from "../db/queries/stats/battery";
 
 /**
  * Opt-in telemetry, exported the way the update check asks GitHub: by the

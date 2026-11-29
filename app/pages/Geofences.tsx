@@ -4,10 +4,10 @@ import { Link, useNavigate } from "react-router";
 import { Plus } from "lucide-react";
 import type { GeofenceDto, PlaceCategory, PlaceStatsDto } from "@shared/api-types";
 import { api } from "@/lib/api";
-import { DEFAULT_CURRENCY, type CurrencyCode } from "@shared/currency";
+import type { CurrencyCode } from "@shared/currency";
 
 import { describePrice, priceOnDay } from "@/lib/tariff";
-import { localDate } from "../../src/core/zone";
+import { localDate } from "@shared/zone";
 import { GeofenceOverviewMap } from "@/components/GeofenceOverviewMap";
 import { Place } from "@/components/Place";
 import { StatTiles } from "@/components/StatTiles";
@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SkeletonRows } from "@/components/TableSkeleton";
-import { useAppSettings } from "@/hooks/useAppSettings";
+import { useSettings } from "@/hooks/useAppSettings";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/PageHeader";
 import { newPlaceHref, PLACES_HREF } from "@/lib/placeLinks";
@@ -94,7 +94,7 @@ export function GeofencesPage() {
     // Loading more keeps the rows already shown instead of blanking the table.
     placeholderData: keepPreviousData,
   });
-  const settings = useAppSettings();
+  const { timezone, currency } = useSettings();
 
   const remove = useMutation({
     mutationFn: (id: number) => api(`/api/v1/geofences/${id}`, { method: "DELETE" }),
@@ -115,8 +115,6 @@ export function GeofencesPage() {
     the rows fill in.
   */
   const rows = geofences.data ?? [];
-  const timezone = settings.data?.timezone ?? "UTC";
-  const currency = settings.data?.currency ?? DEFAULT_CURRENCY;
 
   const topPlaces = places.data?.topPlaces ?? [];
   // The call to action: places the tags leave little doubt about, not yet named.

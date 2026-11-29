@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
-import { queryNumber } from "./query";
+import { queryNumber, routeId } from "./query";
 import {
   drivesDensity,
   drivesRoute,
@@ -72,16 +72,16 @@ export const driveRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   .get("/drives/:id", async (c) => {
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
     const settings = await readGlobalSettings(c.env.DB);
     const drive = await getDrive(c.env.DB, id, settings.preferredRange);
     return drive ? c.json(drive) : c.json({ error: "not_found" }, 404);
   })
 
   .get("/drives/:id/gpx", async (c) => {
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
     const track = await getDriveTrack(c.env.DB, id);
     if (!track) return c.json({ error: "not_found" }, 404);
 

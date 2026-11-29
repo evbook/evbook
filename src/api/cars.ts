@@ -1,12 +1,13 @@
 import { Hono } from "hono";
-import { carProviderOf, type CarDto, type CarSummaryDto, type VehicleDetailsDto } from "@shared/api-types";
-import { normalizeDetails } from "../core/volvo/normalize";
+import { carProviderOf, type CarDto, type VehicleDetailsDto } from "@shared/api-types";
+import { DETAILS } from "../actors/pollers";
 import { OwnerApi } from "../core/tesla/ownerapi";
 import { decodeVin, lfpFromVin } from "../../shared/vin";
 import { recordEvent } from "../core/telemetry";
 import type { AppEnv } from "../platform/env";
 import { carsNeedingTyreAttention } from "../db/queries/tyres";
 import { DEMO_REFUSAL, demoSummaries, demoSummary, isDemo } from "./demo";
+import { routeId } from "./query";
 
 export async function listCars(env: AppEnv): Promise<CarDto[]> {
   // Left joined and coalesced rather than joined: a car whose settings row is
@@ -42,39 +43,27 @@ export async function listCars(env: AppEnv): Promise<CarDto[]> {
   }));
 }
 
-/**
- * What a Volvo's own `details` say about it, from the latest answer kept in
- * `provider_snapshots` — read from the raw answer rather than copied into `cars`,
- * so a field added to the mapping later shows for answers already kept.
- */
+/** What each car's maker says about it, from the latest answer kept (providerPoll.ts `DetailsSource`). */
 async function providerDetails(env: AppEnv): Promise<Map<number, VehicleDetailsDto>> {
-  const rows = await env.DB.prepare(
-    "SELECT s.car_id, s.payload FROM provider_snapshots s " +
-      "WHERE s.provider = 'volvo' AND s.endpoint = 'details' AND s.fetched_at = " +
-      "(SELECT MAX(fetched_at) FROM provider_snapshots " +
-      "WHERE car_id = s.car_id AND provider = 'volvo' AND endpoint = 'details')",
-  ).all<{ car_id: number; payload: string }>();
   const out = new Map<number, VehicleDetailsDto>();
-  for (const row of rows.results) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(row.payload);
-    } catch {
-      continue;
+  for (const [provider, source] of Object.entries(DETAILS)) {
+    const rows = await env.DB.prepare(
+      "SELECT s.car_id, s.payload FROM provider_snapshots s " +
+        "WHERE s.provider = ?1 AND s.endpoint = ?2 AND s.fetched_at = " +
+        "(SELECT MAX(fetched_at) FROM provider_snapshots WHERE car_id = s.car_id AND provider = ?1 AND endpoint = ?2)",
+    )
+      .bind(provider, source.endpoint)
+      .all<{ car_id: number; payload: string }>();
+    for (const row of rows.results) {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(row.payload);
+      } catch {
+        continue;
+      }
+      const details = source.read(raw);
+      if (details) out.set(row.car_id, details);
     }
-    const d = normalizeDetails(raw).details;
-    if (!d) continue;
-    out.set(row.car_id, {
-      modelYear: d.modelYear,
-      driveType: d.driveType,
-      enginePowerKw: d.enginePowerKw,
-      batteryCapacityKwh: d.batteryCapacityKwh,
-      firstRegistration: d.firstRegistration,
-      colour: d.colour,
-      seats: d.seats,
-      curbWeightKg: d.curbWeightKg,
-      grossWeightKg: d.grossWeightKg,
-    });
   }
   return out;
 }
@@ -84,10 +73,10 @@ async function providerDetails(env: AppEnv): Promise<Map<number, VehicleDetailsD
  * already known through another account moves to this one: whichever account
  * last listed it is the one that can read it.
  */
-export async function discoverCars(env: AppEnv, account = "default"): Promise<CarDto[]> {
+export async function discoverCars(env: AppEnv, account = "default"): Promise<void> {
   const auth = env.actors.auth(account);
   const token = await auth.getAccessToken();
-  if (!token) return listCars(env);
+  if (!token) return;
 
   const api = new OwnerApi(await auth.getApiHost());
   const result = await api.listVehicles(token);
@@ -123,12 +112,15 @@ export async function discoverCars(env: AppEnv, account = "default"): Promise<Ca
         });
       }
     }
+    // This account's cars: another account's, and another make's, are already
+    // on their clocks, and waking each actor to say so costs a call apiece.
     const cars = await env.DB.prepare(
-      "SELECT c.id FROM cars c JOIN car_settings s ON s.car_id = c.id WHERE s.enabled = 1",
-    ).all<{ id: number }>();
+      "SELECT c.id FROM cars c JOIN car_settings s ON s.car_id = c.id WHERE s.enabled = 1 AND c.account = ?",
+    )
+      .bind(account)
+      .all<{ id: number }>();
     for (const row of cars.results) await env.actors.vehicle(row.id).ensureRunning(row.id);
   }
-  return listCars(env);
 }
 
 /**
@@ -158,17 +150,13 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
     // is the freshest state there is.
     if (isDemo(c.env)) return c.json(await demoSummaries(c.env.DB));
     const cars = await c.env.DB.prepare("SELECT id FROM cars ORDER BY id").all<{ id: number }>();
-    const summaries: CarSummaryDto[] = [];
-    for (const row of cars.results) {
-      const summary = await c.env.actors.vehicle(row.id).getSummary();
-      if (summary) summaries.push(summary);
-    }
-    return c.json(summaries);
+    const summaries = await Promise.all(cars.results.map((row) => c.env.actors.vehicle(row.id).getSummary()));
+    return c.json(summaries.filter((summary) => summary !== null));
   })
 
   .get("/cars/:id/summary", async (c) => {
-    const carId = Number(c.req.param("id"));
-    if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    const carId = routeId(c.req.param("id"));
+    if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     const summary = isDemo(c.env) ? await demoSummary(c.env.DB, carId) : await c.env.actors.vehicle(carId).getSummary();
     return summary ? c.json(summary) : c.json({ error: "not_found" }, 404);
@@ -176,8 +164,8 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
 
   .put("/cars/:id/logging/suspend", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const carId = Number(c.req.param("id"));
-    if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    const carId = routeId(c.req.param("id"));
+    if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     const result = await c.env.actors.vehicle(carId).suspendLogging();
     return result.ok ? c.body(null, 204) : c.json({ error: "suspend_refused", message: result.reason }, 412);
@@ -185,8 +173,8 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
 
   .put("/cars/:id/logging/resume", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const carId = Number(c.req.param("id"));
-    if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    const carId = routeId(c.req.param("id"));
+    if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     await c.env.actors.vehicle(carId).resumeLogging();
     return c.body(null, 204);
@@ -194,8 +182,8 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
 
   .post("/cars/:id/wake", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const carId = Number(c.req.param("id"));
-    if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    const carId = routeId(c.req.param("id"));
+    if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     const result = await c.env.actors.vehicle(carId).wake();
     return result.ok ? c.body(null, 204) : c.json({ error: "wake_failed", message: result.reason }, 412);
@@ -203,8 +191,8 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
 
   .post("/cars/:id/navigation", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const carId = Number(c.req.param("id"));
-    if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    const carId = routeId(c.req.param("id"));
+    if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     const body = await c.req.json<{ destination?: unknown }>().catch(() => null);
     const destination = typeof body?.destination === "string" ? body.destination.trim() : "";

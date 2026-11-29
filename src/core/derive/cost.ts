@@ -36,18 +36,21 @@
  */
 
 import type { CostDetailDto, CostPartDto, NumberRange, TariffPriceDto } from "@shared/api-types";
-import { BASE, priceOn, rateSlices, type RateSlice } from "../tariff";
-import { localDate } from "../zone";
-
-/** Default share of grid energy that reaches the battery. */
-export const DEFAULT_AC_EFFICIENCY = 0.88;
-export const DEFAULT_DC_EFFICIENCY = 0.95;
+import {
+  BASE,
+  DEFAULT_AC_EFFICIENCY,
+  DEFAULT_DC_EFFICIENCY,
+  priceOn,
+  rateSlices,
+  type RateSlice,
+} from "@shared/tariff";
+import { localDate } from "@shared/zone";
 
 /**
  * Samples further apart than this no longer say when the energy between them
  * flowed — the logger was napping, not watching a steady charge.
  */
-export const MAX_SAMPLE_GAP_MS = 15 * 60_000;
+const MAX_SAMPLE_GAP_MS = 15 * 60_000;
 
 /** What a place's settings say about pricing a session there. */
 export interface PlacePricing {

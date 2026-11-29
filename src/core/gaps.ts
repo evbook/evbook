@@ -56,12 +56,12 @@ export type HiddenEvent = HiddenDrive | HiddenCharge;
  * Less than this is odometer rounding (imports carry tenths of a mile), a car
  * nudged in its spot, or the residue a drive's two ends leave between them.
  */
-export const MIN_HIDDEN_KM = 0.5;
+const MIN_HIDDEN_KM = 0.5;
 /**
  * A state of charge moves a point or two with temperature and BMS rebalancing
  * while parked; three is a charge.
  */
-export const MIN_HIDDEN_SOC = 3;
+const MIN_HIDDEN_SOC = 3;
 /**
  * A gap longer than this is not an event but a hiatus — logging switched off for
  * weeks, or the seam between an imported history and live logging begun later.

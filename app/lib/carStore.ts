@@ -15,6 +15,8 @@
  * reach the others in the same render rather than on the next navigation.
  */
 
+import { browserStorage } from "./storage";
+
 const KEY = "evbook.car";
 
 /**
@@ -43,9 +45,9 @@ export function carFromStored(raw: string | null): string | null {
 }
 
 /** The remembered car, or null to open on the first one. */
-export function readCar(): string | null {
+function readCar(): string | null {
   try {
-    return carFromStored(localStorage.getItem(KEY));
+    return carFromStored(browserStorage.getItem(KEY));
   } catch {
     // Storage can be missing or throw outright — Safari's private mode does.
     return null;
@@ -68,7 +70,7 @@ export function currentCar(): string | null {
 export function saveCar(carId: string): void {
   unsaved = null;
   try {
-    localStorage.setItem(KEY, JSON.stringify({ carId }));
+    browserStorage.setItem(KEY, JSON.stringify({ carId }));
   } catch {
     // Remembering the car across visits is a convenience; this visit still follows the pick.
     unsaved = carId;

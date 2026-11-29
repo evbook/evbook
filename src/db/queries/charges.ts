@@ -9,6 +9,7 @@ import type {
   PreferredRange,
 } from "@shared/api-types";
 import { oneLine, placeRegion, placeSpot } from "./address";
+import { rangeColumns } from "./clauses";
 import { uncertainty, uncertaintyColumns, type UncertaintyRow } from "./uncertainty";
 import type { SqlDatabase } from "../../platform/ports";
 
@@ -118,7 +119,10 @@ function orderBy(sort: ChargeSort, dir: "asc" | "desc"): string {
     power: MAX_POWER_SUBQUERY,
     battery: "cp.start_battery_level",
   };
-  return `${columns[sort]} IS NULL, ${columns[sort]} ${direction}, cp.id ${direction}`;
+  // Nulls last regardless of direction, then a stable tiebreak on id. `NULLS LAST`
+  // rather than a leading `IS NULL` term, which would evaluate a subquery sort
+  // (power) twice for every matching session.
+  return `${columns[sort]} ${direction} NULLS LAST, cp.id ${direction}`;
 }
 
 interface ChargeRow extends UncertaintyRow {
@@ -180,7 +184,7 @@ function buildWhere(filters: ChargeQuery): { sql: string; params: (string | numb
 
   add("cp.car_id = ?", filters.carId);
   add("cp.start_date_at >= ?", filters.from);
-  // Exclusive end, matching drives and the bucketed queries in stats.ts.
+  // Exclusive end, matching drives and the bucketed queries in stats/period.ts.
   add("cp.start_date_at < ?", filters.to);
   // An energy nobody measured is not 0 kWh: it matches no energy range at all.
   add("cp.charge_energy_added >= ?", filters.minEnergyKwh);
@@ -203,12 +207,6 @@ function buildWhere(filters: ChargeQuery): { sql: string; params: (string | numb
   if (filters.recorded === "reconstructed") clauses.push("cp.reconstructed = 1");
 
   return { sql: clauses.join(" AND "), params };
-}
-
-function rangeColumns(preferred: PreferredRange): { start: string; end: string } {
-  return preferred === "ideal"
-    ? { start: "cp.start_ideal_range_km", end: "cp.end_ideal_range_km" }
-    : { start: "cp.start_rated_range_km", end: "cp.end_rated_range_km" };
 }
 
 function toDto(row: ChargeRow): ChargeDto {
@@ -242,7 +240,7 @@ function toDto(row: ChargeRow): ChargeDto {
 }
 
 export async function listCharges(db: SqlDatabase, filters: ChargeFilters): Promise<ChargeListDto> {
-  const { start, end } = rangeColumns(filters.preferredRange);
+  const { start, end } = rangeColumns(filters.preferredRange, "cp");
   const where = buildWhere(filters);
 
   // The page's ids are chosen first, and only then are the per-session
@@ -470,7 +468,7 @@ export async function getCharge(
   id: number,
   preferredRange: PreferredRange,
 ): Promise<ChargeDetailDto | null> {
-  const { start, end } = rangeColumns(preferredRange);
+  const { start, end } = rangeColumns(preferredRange, "cp");
 
   const row = await db
     .prepare(
@@ -478,28 +476,26 @@ export async function getCharge(
               cp.duration_min, cp.start_battery_level, cp.end_battery_level, cp.outside_temp_avg, cp.cost_cents,
               cp.cost_max_cents, cp.cost_source, ${uncertaintyColumns("cp")},
               cp.cost_detail, cp.cost_billed_kwh, cp.cost_note,
+              lp.latitude, lp.longitude, a.display_name, cp.geofence_id,
               ${start} AS start_range_km, ${end} AS end_range_km,
               ${LABEL} AS label, ${REGION} AS region, ${AGGREGATES}
        FROM charging_processes cp ${JOINS}
+       LEFT JOIN positions lp ON lp.id = cp.position_id
        WHERE cp.id = ?`,
     )
     .bind(id)
-    .first<ChargeRow & { cost_detail: string | null; cost_billed_kwh: number | null; cost_note: string | null }>();
+    .first<
+      ChargeRow & {
+        cost_detail: string | null;
+        cost_billed_kwh: number | null;
+        cost_note: string | null;
+        latitude: number | null;
+        longitude: number | null;
+        display_name: string | null;
+        geofence_id: number | null;
+      }
+    >();
   if (!row) return null;
-
-  const location = await db
-    .prepare(
-      "SELECT p.latitude, p.longitude, a.display_name, cp.geofence_id FROM charging_processes cp " +
-        "LEFT JOIN positions p ON p.id = cp.position_id LEFT JOIN addresses a ON a.id = cp.address_id " +
-        "WHERE cp.id = ?",
-    )
-    .bind(id)
-    .first<{
-      latitude: number | null;
-      longitude: number | null;
-      display_name: string | null;
-      geofence_id: number | null;
-    }>();
 
   const samples = await db
     .prepare(
@@ -550,10 +546,10 @@ export async function getCharge(
     costDetail: row.cost_source === "tariff" && row.cost_detail ? (JSON.parse(row.cost_detail) as CostDetailDto) : null,
     costBilledKwh: row.cost_billed_kwh,
     costNote: row.cost_note,
-    latitude: location?.latitude ?? null,
-    longitude: location?.longitude ?? null,
-    addressDisplayName: location?.display_name ?? null,
-    geofenceId: location?.geofence_id ?? null,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    addressDisplayName: row.display_name,
+    geofenceId: row.geofence_id,
     samples: trimmed.map((s) => ({
       at: s.date_at,
       batteryLevel: s.battery_level,

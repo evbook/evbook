@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { ioniq5, readResponse, type FakePleosCar } from "../../../test/fake-pleos";
+import { mergeView } from "../provider/reading";
 import { READS } from "./api";
-import { mergeView, MOTION_STALE_MS, normalize, type PleosView } from "./normalize";
+import { MOTION_STALE_MS, normalize, type PleosView } from "./normalize";
 import { toVehicleData } from "./vehicleData";
 
 const T = Date.UTC(2026, 10, 18, 10, 0, 0);

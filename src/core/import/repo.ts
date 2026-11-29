@@ -1,5 +1,5 @@
 import { Repo } from "../../db/repo";
-import { boundingBox, haversineMeters } from "../geo/geofence";
+import { boundingBox, haversineMeters } from "@shared/geofence";
 import type { SqlDatabase } from "../../platform/ports";
 
 /**

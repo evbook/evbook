@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { AuthActor } from "../../actors/auth";
 import { PLEOS_ACCOUNT_PREFIX, PleosAuthActor } from "../../actors/pleosAuth";
 import { VOLVO_ACCOUNT, VolvoAuthActor } from "../../actors/volvoAuth";
@@ -72,48 +72,64 @@ export function createNodeActors(
   sqlite.exec(BOOTSTRAP);
   const runtime = new Runtime(sqlite, env, options.createActor);
   return {
-    auth: (account = "default") => runtime.handle(`auth:${account}`, AUTH_METHODS) as AuthHandle,
-    volvo: () => runtime.handle(`auth:${VOLVO_ACCOUNT}`, VOLVO_METHODS) as VolvoHandle,
-    pleos: (account: string) => runtime.handle(`auth:${account}`, PLEOS_METHODS) as PleosHandle,
-    vehicle: (carId: number) => runtime.handle(`vehicle:car:${carId}`, VEHICLE_METHODS) as VehicleHandle,
-    importer: () => runtime.handle("import:default", IMPORT_METHODS) as ImportHandle,
+    auth: (account = "default") => runtime.handle(`auth:${account}`, AUTH_METHODS),
+    volvo: () => runtime.handle(`auth:${VOLVO_ACCOUNT}`, VOLVO_METHODS),
+    pleos: (account: string) => runtime.handle(`auth:${account}`, PLEOS_METHODS),
+    vehicle: (carId: number) => runtime.handle(`vehicle:car:${carId}`, VEHICLE_METHODS),
+    importer: () => runtime.handle("import:default", IMPORT_METHODS),
     recoverAlarms: () => runtime.recoverAlarms(),
     shutdown: () => runtime.shutdown(),
   };
 }
 
-const AUTH_METHODS = [
-  "signIn",
-  "signOut",
-  "status",
-  "getAccessToken",
-  "getAccessContext",
-  "getApiHost",
-  "forceRefresh",
-] as const;
-const VOLVO_METHODS = [
-  "status",
-  "setCredentials",
-  "clearCredentials",
-  "beginAuthorization",
-  "completeAuthorization",
-  "getAccessContext",
-  "forceRefresh",
-  "disconnect",
-] as const;
-const PLEOS_METHODS = ["token", "adopt", "forget"] as const;
-const VEHICLE_METHODS = [
-  "ensureRunning",
-  "restartPolling",
-  "pollDue",
-  "stop",
-  "getSummary",
-  "suspendLogging",
-  "resumeLogging",
-  "wake",
-  "sendDestination",
-] as const;
-const IMPORT_METHODS = ["begin", "append", "uploadedBytes", "start", "status", "cancel", "resume", "discard"] as const;
+/**
+ * Every method of a handle (ports.ts), by name. A `Record` over the handle's
+ * keys, so a method added to the port and not listed here fails to compile
+ * instead of being missing from the handle at run time.
+ */
+type Methods<H> = Record<keyof H, true>;
+
+const AUTH_METHODS: Methods<AuthHandle> = {
+  signIn: true,
+  signOut: true,
+  status: true,
+  getAccessToken: true,
+  getAccessContext: true,
+  getApiHost: true,
+  forceRefresh: true,
+};
+const VOLVO_METHODS: Methods<VolvoHandle> = {
+  status: true,
+  setCredentials: true,
+  clearCredentials: true,
+  beginAuthorization: true,
+  completeAuthorization: true,
+  getAccessContext: true,
+  forceRefresh: true,
+  disconnect: true,
+};
+const PLEOS_METHODS: Methods<PleosHandle> = { token: true, adopt: true, forget: true };
+const VEHICLE_METHODS: Methods<VehicleHandle> = {
+  ensureRunning: true,
+  restartPolling: true,
+  pollDue: true,
+  stop: true,
+  getSummary: true,
+  suspendLogging: true,
+  resumeLogging: true,
+  wake: true,
+  sendDestination: true,
+};
+const IMPORT_METHODS: Methods<ImportHandle> = {
+  begin: true,
+  append: true,
+  uploadedBytes: true,
+  start: true,
+  status: true,
+  cancel: true,
+  resume: true,
+  discard: true,
+};
 
 function defaultActor(key: string, storage: ActorStorage, env: AppEnv): { alarm(): Promise<void> } {
   if (key === `auth:${VOLVO_ACCOUNT}`) return new VolvoAuthActor(storage, env);
@@ -159,6 +175,8 @@ class Host {
 class Runtime {
   private readonly hosts = new Map<string, Host>();
   private readonly handles = new Map<string, object>();
+  /** Every statement this runtime runs, prepared once: a handful of fixed SQL strings, run on every storage call. */
+  private readonly statements = new Map<string, StatementSync>();
   private draining = false;
 
   constructor(
@@ -166,6 +184,15 @@ class Runtime {
     readonly env: AppEnv,
     readonly createActor?: ActorFactory,
   ) {}
+
+  prepare(sql: string): StatementSync {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.sqlite.prepare(sql);
+      this.statements.set(sql, statement);
+    }
+    return statement;
+  }
 
   host(key: string): Host {
     let host = this.hosts.get(key);
@@ -176,20 +203,24 @@ class Runtime {
     return host;
   }
 
-  /** One memoized handle per actor: each method call runs through the mutex. */
-  handle(key: string, methods: readonly string[]): object {
+  /**
+   * One memoized handle per actor: each method call runs through the mutex.
+   * Only the cast is unchecked: that the actor behind `key` has the methods,
+   * which `defaultActor` decides by the same key.
+   */
+  handle<H>(key: string, methods: Methods<H>): H {
     let handle = this.handles.get(key);
     if (!handle) {
       const host = this.host(key);
       const actor = host.actor as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
       const wrapped: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
-      for (const method of methods) {
+      for (const method of Object.keys(methods)) {
         wrapped[method] = (...args: unknown[]) => host.enqueue(() => actor[method]!(...args));
       }
       handle = wrapped;
       this.handles.set(key, handle);
     }
-    return handle;
+    return handle as H;
   }
 
   armTimer(host: Host, scheduledAt: number): void {
@@ -205,7 +236,7 @@ class Runtime {
   private fire(host: Host): void {
     host.timer = null;
     void host.enqueue(async () => {
-      const row = this.sqlite.prepare("SELECT scheduled_at FROM actor_alarms WHERE actor = ?").get(host.key) as
+      const row = this.prepare("SELECT scheduled_at FROM actor_alarms WHERE actor = ?").get(host.key) as
         { scheduled_at: number } | undefined;
       if (!row) return; // deleted while this was queued behind another call
       if (row.scheduled_at > Date.now()) {
@@ -227,7 +258,7 @@ class Runtime {
       try {
         await host.actor.alarm();
         if (host.alarmWrites === writes) {
-          this.sqlite.prepare("DELETE FROM actor_alarms WHERE actor = ?").run(host.key);
+          this.prepare("DELETE FROM actor_alarms WHERE actor = ?").run(host.key);
         }
       } catch (error) {
         console.error(`[actors] ${host.key} alarm failed:`, error);
@@ -287,21 +318,24 @@ class SqliteActorStorage implements ActorStorage {
     return this.runtime.sqlite;
   }
 
+  private prepare(sql: string): StatementSync {
+    return this.runtime.prepare(sql);
+  }
+
   async get<T = unknown>(key: string): Promise<T | undefined> {
-    const row = this.sqlite
-      .prepare("SELECT kind, value FROM actor_kv WHERE actor = ? AND key = ?")
-      .get(this.key, key) as { kind: string; value: unknown } | undefined;
+    const row = this.prepare("SELECT kind, value FROM actor_kv WHERE actor = ? AND key = ?").get(this.key, key) as
+      { kind: string; value: unknown } | undefined;
     return row === undefined ? undefined : (decode(row) as T);
   }
 
   put<T>(key: string, value: T): Promise<void>;
   put(entries: Record<string, unknown>): Promise<void>;
   async put(keyOrEntries: string | Record<string, unknown>, value?: unknown): Promise<void> {
-    const upsert = this.sqlite.prepare(
+    const upsert = this.prepare(
       "INSERT INTO actor_kv (actor, key, kind, value) VALUES (?, ?, ?, ?) " +
         "ON CONFLICT (actor, key) DO UPDATE SET kind = excluded.kind, value = excluded.value",
     );
-    const remove = this.sqlite.prepare("DELETE FROM actor_kv WHERE actor = ? AND key = ?");
+    const remove = this.prepare("DELETE FROM actor_kv WHERE actor = ? AND key = ?");
     const entries = typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
     this.atomically(() => {
       for (const [key, entry] of Object.entries(entries)) {
@@ -317,7 +351,7 @@ class SqliteActorStorage implements ActorStorage {
   delete(key: string): Promise<boolean>;
   delete(keys: string[]): Promise<number>;
   async delete(keyOrKeys: string | string[]): Promise<boolean | number> {
-    const remove = this.sqlite.prepare("DELETE FROM actor_kv WHERE actor = ? AND key = ?");
+    const remove = this.prepare("DELETE FROM actor_kv WHERE actor = ? AND key = ?");
     if (typeof keyOrKeys === "string") return remove.run(this.key, keyOrKeys).changes > 0;
     let removed = 0;
     this.atomically(() => {
@@ -339,35 +373,33 @@ class SqliteActorStorage implements ActorStorage {
 
   /** Key-value pairs only — like Cloudflare's, this does NOT clear the alarm. */
   async deleteAll(): Promise<void> {
-    this.sqlite.prepare("DELETE FROM actor_kv WHERE actor = ?").run(this.key);
+    this.prepare("DELETE FROM actor_kv WHERE actor = ?").run(this.key);
   }
 
   async list<T = unknown>(options: { prefix: string }): Promise<Map<string, T>> {
-    const rows = this.sqlite
-      .prepare("SELECT key, kind, value FROM actor_kv WHERE actor = ? AND substr(key, 1, length(?)) = ? ORDER BY key")
-      .all(this.key, options.prefix, options.prefix) as { key: string; kind: string; value: unknown }[];
+    const rows = this.prepare(
+      "SELECT key, kind, value FROM actor_kv WHERE actor = ? AND substr(key, 1, length(?)) = ? ORDER BY key",
+    ).all(this.key, options.prefix, options.prefix) as { key: string; kind: string; value: unknown }[];
     return new Map(rows.map((row) => [row.key, decode(row) as T]));
   }
 
   async getAlarm(): Promise<number | null> {
-    const row = this.sqlite.prepare("SELECT scheduled_at FROM actor_alarms WHERE actor = ?").get(this.key) as
+    const row = this.prepare("SELECT scheduled_at FROM actor_alarms WHERE actor = ?").get(this.key) as
       { scheduled_at: number } | undefined;
     return row?.scheduled_at ?? null;
   }
 
   async setAlarm(scheduledTime: number): Promise<void> {
-    this.sqlite
-      .prepare(
-        "INSERT INTO actor_alarms (actor, scheduled_at) VALUES (?, ?) " +
-          "ON CONFLICT (actor) DO UPDATE SET scheduled_at = excluded.scheduled_at",
-      )
-      .run(this.key, scheduledTime);
+    this.prepare(
+      "INSERT INTO actor_alarms (actor, scheduled_at) VALUES (?, ?) " +
+        "ON CONFLICT (actor) DO UPDATE SET scheduled_at = excluded.scheduled_at",
+    ).run(this.key, scheduledTime);
     this.host.alarmWrites++;
     this.runtime.armTimer(this.host, scheduledTime);
   }
 
   async deleteAlarm(): Promise<void> {
-    this.sqlite.prepare("DELETE FROM actor_alarms WHERE actor = ?").run(this.key);
+    this.prepare("DELETE FROM actor_alarms WHERE actor = ?").run(this.key);
     this.host.alarmWrites++;
     if (this.host.timer) {
       clearTimeout(this.host.timer);

@@ -13,17 +13,25 @@ export interface SessionInfo {
   authenticated: boolean;
   setupRequired: boolean; // APP_PASSWORD secret not configured yet
   tesla: TeslaAuthStatus | null; // null unless authenticated
-  /** The Volvo ID connection; null unless authenticated. */
-  volvo?: VolvoStatusDto | null;
   /**
-   * Whether any vehicle account is connected — the default Tesla account, a
-   * further Tesla account, or Volvo. Without one the app shows the connect screen.
+   * Whether any vehicle account is connected, of any make (a Volvo whose
+   * connection is still being finished counts). Without one the app shows the
+   * connect screen.
    */
   connected?: boolean;
+  /** An account that has stopped reading its cars, one line each; empty unless authenticated. */
+  notices?: AccountNotice[];
   /** Fixture data, no real car behind it — the shell shows a Demo badge. */
   demo?: boolean;
   /** What the first-run screen needs to say; present only while `setupRequired`. */
   setup?: SetupInfo;
+}
+
+/** What the app shell says on every page about an account, and where it is put right. */
+export interface AccountNotice {
+  text: string;
+  /** The app path that fixes it. */
+  to: string;
 }
 
 /** Why the instance is not ready, in enough detail to give the one instruction that fixes it. */

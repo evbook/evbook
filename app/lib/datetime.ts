@@ -67,3 +67,7 @@ export function formatDate(at: number | null | undefined, format: DateFormat, ti
   if (at == null) return "–";
   return formatter(format, timezone).format(at);
 }
+
+/** Every zone the browser knows, for a time zone picker; empty where it cannot list them. */
+export const TIME_ZONES: readonly string[] =
+  typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];

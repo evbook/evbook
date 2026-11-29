@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { eventDuration, eventTimeEnds, number } from "@/lib/format";
 import { ReconstructedBadge } from "@/components/Reconstructed";
 import { hasActiveFilters, toQuery, type RangeParamMap } from "@/lib/filters";
-import { PENDING_SETTINGS, useAppSettings } from "@/hooks/useAppSettings";
+import { useSettings } from "@/hooks/useAppSettings";
 import { useCar } from "@/hooks/useCar";
 import { useRangeContext } from "@/hooks/useRangeContext";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
@@ -38,7 +38,6 @@ import { DateTime } from "@/components/DateTime";
 
 const PAGE_SIZE = 50;
 const RANGE_KEYS = ["distance", "duration", "consumption"];
-const MILES_PER_KM = 0.62137119223733;
 
 /**
  * The distance slider works in the user's units, but the API stores kilometres,
@@ -49,14 +48,14 @@ function rangeParams(unitOfLength: "km" | "mi"): RangeParamMap {
     distance: {
       min: "minDistanceKm",
       max: "maxDistanceKm",
-      scale: unitOfLength === "mi" ? 1 / MILES_PER_KM : 1,
+      scale: unitOfLength === "mi" ? 1 / u.MILES_PER_KM : 1,
     },
     duration: { min: "minDurationMin", max: "maxDurationMin" },
     consumption: {
       min: "minConsumption",
       max: "maxConsumption",
       // The handles read in Wh per unit of distance; the API takes kWh per 100 km.
-      scale: (unitOfLength === "mi" ? MILES_PER_KM : 1) / 10,
+      scale: (unitOfLength === "mi" ? u.MILES_PER_KM : 1) / 10,
     },
   };
 }
@@ -98,11 +97,11 @@ function DriveTimes({ drive, timezone }: { drive: Parameters<typeof eventTimeEnd
 export function DrivesPage() {
   const [filters, setFilters] = useUrlFilters("date", RANGE_KEYS);
   const [showMap, setShowMap] = useState(false);
-  const settings = useAppSettings();
+  const units = useSettings();
   const { carId, cars, choose, query: carsQuery } = useCar();
-  const range = useRangeContext(settings.data?.timezone);
+  const range = useRangeContext(units.timezone);
 
-  const query = `carId=${carId}&${toQuery(filters, rangeParams(settings.data?.unitOfLength ?? "km"), PAGE_SIZE, range)}`;
+  const query = `carId=${carId}&${toQuery(filters, rangeParams(units.unitOfLength), PAGE_SIZE, range)}`;
 
   const drives = useQuery({
     queryKey: ["drives", query],
@@ -125,11 +124,9 @@ export function DrivesPage() {
   /*
     The frame — heading, filter row, tiles, table header — is drawn before any
     request answers, so the page opens at its final shape and only the figures
-    fill in. Until settings are in, everything below is a placeholder, so the
-    pending units can never label a real number with the wrong unit.
+    fill in. Until the car list is in, everything below is a placeholder.
   */
-  const ready = settings.data != null && carsQuery.data != null;
-  const units = settings.data ?? PENDING_SETTINGS;
+  const ready = carsQuery.data != null;
 
   const totals = ready ? drives.data?.totals : undefined;
   const bounds = ready ? drives.data?.bounds : undefined;
@@ -148,7 +145,7 @@ export function DrivesPage() {
   const avgEnergyKwh = perItem(totals?.energyKwh, totals?.count);
 
   // Sliders work in the user's units, so km bounds are converted for display.
-  const toDisplay = (km: number) => (units.unitOfLength === "mi" ? km * MILES_PER_KM : km);
+  const toDisplay = (km: number) => u.distanceValue(km, units);
   const rangeConfigs: RangeConfig[] = bounds
     ? [
         {

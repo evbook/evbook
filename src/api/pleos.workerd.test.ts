@@ -1,6 +1,6 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AccountDto, PleosAccountDto, PleosConnectResult } from "@shared/api-types";
+import type { AccountDto, PleosAccountDto, PleosConnectResult, SessionInfo } from "@shared/api-types";
 import { decryptString } from "../core/crypto";
 import type { VehicleDO } from "../do/vehicle";
 import { clearDurableObject, clearTables } from "../../test/db";
@@ -176,6 +176,8 @@ describe("Pleos connection", () => {
     await env.DB.prepare("UPDATE pleos_keys SET refused_at = 1, refused_reason = 'key_refused'").run();
     const refused = await getJson<AccountDto[]>(cookie, "/api/v1/accounts");
     expect(refused.find((a) => a.name === account)).toMatchObject({ signedIn: false });
+    const session = await getJson<SessionInfo>(cookie, "/api/v1/session");
+    expect(session.notices).toEqual([{ text: expect.stringContaining("Pleos"), to: "/settings#accounts" }]);
 
     // The owner reissues the key after adding a second car.
     const newId = "pleos-client-0002";

@@ -21,7 +21,6 @@ describe("dueEndpoints", () => {
       "engine-status",
       "odometer",
       "location",
-      "statistics",
       "doors",
       "windows",
       "tyres",

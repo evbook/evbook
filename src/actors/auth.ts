@@ -73,13 +73,7 @@ export class AuthActor {
 
   /** Current access token, refreshing first if it is (nearly) expired. */
   async getAccessToken(): Promise<string | null> {
-    let auth = await this.storage.get<StoredAuth>("auth");
-    if (!auth) return null;
-    if (auth.expiresAt - Date.now() < 60_000) {
-      auth = (await this.refresh(auth)) ?? undefined;
-      if (!auth) return null;
-    }
-    return decryptString(this.env.ENCRYPTION_KEY, auth.accessEnc);
+    return (await this.access())?.token ?? null;
   }
 
   /**
@@ -89,18 +83,30 @@ export class AuthActor {
    * approaches.
    */
   async getAccessContext(): Promise<{ token: string; apiHost: string; expiresAt: number } | null> {
-    const token = await this.getAccessToken();
-    if (token === null) return null;
-    const auth = await this.storage.get<StoredAuth>("auth");
-    if (!auth) return null;
-    return { token, apiHost: await this.getApiHost(), expiresAt: auth.expiresAt };
+    const access = await this.access();
+    if (!access) return null;
+    return { token: access.token, apiHost: this.apiHostOf(access.auth), expiresAt: access.auth.expiresAt };
   }
 
   /** Owner API host for this account's region. */
   async getApiHost(): Promise<string> {
     if (this.env.TESLA_API_HOST) return this.env.TESLA_API_HOST;
-    const auth = await this.storage.get<StoredAuth>("auth");
-    return apiHostFromIssuer(auth?.issuer ?? "");
+    return this.apiHostOf(await this.storage.get<StoredAuth>("auth"));
+  }
+
+  /** The stored pair, refreshed first if its access token is (nearly) expired, and that token in the clear. */
+  private async access(): Promise<{ token: string; auth: StoredAuth } | null> {
+    let auth = await this.storage.get<StoredAuth>("auth");
+    if (!auth) return null;
+    if (auth.expiresAt - Date.now() < 60_000) {
+      auth = (await this.refresh(auth)) ?? undefined;
+      if (!auth) return null;
+    }
+    return { token: await decryptString(this.env.ENCRYPTION_KEY, auth.accessEnc), auth };
+  }
+
+  private apiHostOf(auth: StoredAuth | undefined): string {
+    return this.env.TESLA_API_HOST || apiHostFromIssuer(auth?.issuer ?? "");
   }
 
   /** Called by a route after a Tesla 401: force one refresh attempt. */

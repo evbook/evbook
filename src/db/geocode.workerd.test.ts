@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Repo } from "./repo";
-import { repairMissingPois } from "./repair";
+import { geocodePacing, repairMissingPois } from "./repair";
 import { placeRegion, placeSpot } from "./queries/address";
 
 /**
@@ -241,6 +241,15 @@ describe("closing a drive", () => {
 });
 
 describe("repairMissingPois", () => {
+  // The sweep's spacing between requests is repair.workerd.test.ts's subject, not this one's.
+  const throttleMs = geocodePacing.throttleMs;
+  beforeAll(() => {
+    geocodePacing.throttleMs = 0;
+  });
+  afterAll(() => {
+    geocodePacing.throttleMs = throttleMs;
+  });
+
   /** A drive that ends at the forecourt, already pinned to the nameless road. */
   async function driveEndingAtTheEsso(): Promise<{ driveId: number; roadId: number }> {
     const roadId = (await env.DB.prepare(

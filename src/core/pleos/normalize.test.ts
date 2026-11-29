@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { ioniq5, readResponse } from "../../../test/fake-pleos";
+import { mergeView } from "../provider/reading";
 import {
   CHARGE_STALE_MS,
   FUTURE_TOLERANCE_MS,
@@ -9,7 +10,6 @@ import {
   chargeLimit,
   isCharging,
   isDriving,
-  mergeView,
   normalize,
   type PleosView,
 } from "./normalize";

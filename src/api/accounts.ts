@@ -1,9 +1,15 @@
 import { Hono } from "hono";
-import { VOLVO_ACCOUNT } from "../actors/volvoAuth";
 import { randomToken } from "../core/crypto";
 import type { AppEnv } from "../platform/env";
-import { PROVIDERS, isProvider, type AccountDto, type Provider, type TeslaAccountInput } from "@shared/api-types";
-import type { AccountAdapter, AccountRow } from "./accountAdapter";
+import {
+  PROVIDERS,
+  isProvider,
+  type AccountDto,
+  type AccountNotice,
+  type Provider,
+  type TeslaAccountInput,
+} from "@shared/api-types";
+import { ACCOUNTS_PAGE, type AccountAdapter, type AccountRow } from "./accountAdapter";
 import { discoverCars, listCars } from "./cars";
 import { DEMO_REFUSAL, isDemo } from "./demo";
 import { jsonObject, stringField } from "./jsonBody";
@@ -32,23 +38,36 @@ async function carCounts(env: AppEnv): Promise<Map<string, number>> {
 const teslaAccounts: AccountAdapter = {
   async list(env, rows, cars) {
     const all = [{ name: "default", provider: "tesla", label: null }, ...rows];
-    const accounts: AccountDto[] = [];
-    for (const row of all) {
-      const status = await env.actors.auth(row.name === "default" ? undefined : row.name).status();
-      accounts.push({
-        name: row.name,
-        provider: "tesla",
-        label: row.label,
-        signedIn: status.signedIn,
-        pending: false,
-        lastError: status.lastError,
-        cars: cars.get(row.name) ?? 0,
-      });
-    }
-    return accounts;
+    return Promise.all(
+      all.map(async (row): Promise<AccountDto> => {
+        const status = await env.actors.auth(row.name).status();
+        return {
+          name: row.name,
+          provider: "tesla",
+          label: row.label,
+          signedIn: status.signedIn,
+          pending: false,
+          lastError: status.lastError,
+          cars: cars.get(row.name) ?? 0,
+        };
+      }),
+    );
   },
   async remove(env, name) {
     await env.actors.auth(name).signOut();
+  },
+  builtIn: ["default"],
+  async shell(env) {
+    const added = await env.DB.prepare("SELECT name FROM accounts WHERE provider = 'tesla'").all<{ name: string }>();
+    const names = ["default", ...added.results.map((row) => row.name)];
+    const statuses = await Promise.all(names.map((name) => env.actors.auth(name).status()));
+    return {
+      // The original account has no row: signed in is what connects it.
+      connected: statuses[0]!.signedIn,
+      notices: statuses.flatMap((status) =>
+        status.lastError ? [{ text: `Tesla API: ${status.lastError}`, to: ACCOUNTS_PAGE }] : [],
+      ),
+    };
   },
 };
 
@@ -74,14 +93,22 @@ export async function listAccounts(env: AppEnv): Promise<AccountDto[]> {
   return accounts;
 }
 
-/** Whether any account can read a car — what decides between the app and the connect screen. */
-export async function anyAccountConnected(env: AppEnv, teslaSignedIn: boolean): Promise<boolean> {
-  if (teslaSignedIn) return true;
-  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts").first<{ n: number }>();
-  if ((row?.n ?? 0) > 0) return true;
-  // Credentials saved but no consent yet still counts: the owner is mid-way
-  // through connecting a Volvo, and the app's Settings is where that finishes.
-  return (await env.actors.volvo().status()).configured;
+/**
+ * What the app shell needs on every page: whether any account can read a car
+ * (which decides between the app and the connect screen), and a line for each
+ * that has stopped reading.
+ */
+export async function accountsForShell(env: AppEnv): Promise<{ connected: boolean; notices: AccountNotice[] }> {
+  const [shells, rows] = await Promise.all([
+    Promise.all(PROVIDERS.map((provider) => ACCOUNT_ADAPTERS[provider].shell(env))),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM accounts").first<{ n: number }>(),
+  ]);
+  // Two keys refused alike would say the same line twice.
+  const seen = new Set<string>();
+  const notices = shells
+    .flatMap((shell) => shell.notices)
+    .filter((notice) => !seen.has(notice.text) && seen.add(notice.text));
+  return { connected: (rows?.n ?? 0) > 0 || shells.some((shell) => shell.connected), notices };
 }
 
 export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
@@ -141,7 +168,7 @@ export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
   .delete("/accounts/:name", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
     const name = c.req.param("name");
-    if (name === "default" || name === VOLVO_ACCOUNT) {
+    if (PROVIDERS.some((provider) => ACCOUNT_ADAPTERS[provider].builtIn?.includes(name))) {
       return c.json({ error: "invalid_account", message: "Disconnect this account from its own card" }, 400);
     }
     const row = await c.env.DB.prepare("SELECT provider FROM accounts WHERE name = ?")

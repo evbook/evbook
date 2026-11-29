@@ -17,7 +17,7 @@ import {
   type DriveChartSeriesKey,
 } from "@/lib/driveChartStore";
 import { cn } from "@/lib/utils";
-import { useAppSettings } from "@/hooks/useAppSettings";
+import { useSettings } from "@/hooks/useAppSettings";
 import { PlacePair } from "@/components/Place";
 import { RouteMap, type RouteCursorHandle } from "@/components/RouteMap";
 import {
@@ -28,6 +28,7 @@ import {
   type Series,
 } from "@/components/SeriesChart";
 import { StatTiles } from "@/components/StatTiles";
+import { Segmented } from "@/components/ui/segmented";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/datetime";
@@ -80,12 +81,17 @@ function geofenceOffers(drive: DriveDetailDto) {
     });
 }
 
+const X_AXES = [
+  { value: "time", label: "Time" },
+  { value: "distance", label: "Distance" },
+] as const;
+
 /** The second row of tiles, in the skeleton and the loaded page alike. */
 const EXTREME_TILE_LABELS = ["Max speed", "Max power", "Ø outside temperature", "Ø inside temperature"] as const;
 
 export function DriveDetailPage() {
   const { id } = useParams();
-  const settings = useAppSettings();
+  const units = useSettings();
   const drive = useQuery({
     queryKey: ["drive", id],
     queryFn: () => api<DriveDetailDto>(`/api/v1/drives/${id}`),
@@ -111,7 +117,7 @@ export function DriveDetailPage() {
       series: DRIVE_CHART_SERIES.filter((k) => (k === key ? !chart.series.includes(k) : chart.series.includes(k))),
     });
 
-  if (!settings.data || drive.isLoading) {
+  if (drive.isLoading) {
     /*
       The loaded page's own frame: back link, tile labels, the map card, and the
       full-width chart card, each at its final size. Only the words and lines are
@@ -151,7 +157,6 @@ export function DriveDetailPage() {
     return <p className="text-sm text-destructive">Drive not found.</p>;
   }
 
-  const units = settings.data;
   const d = drive.data;
   const offers = geofenceOffers(d);
   const mapPoints = d.reconstructed ? endpoints(d) : d.positions;
@@ -168,12 +173,7 @@ export function DriveDetailPage() {
       );
 
   // Convert once for the charts so the axes match the user's units.
-  const toDistance = (km: number | null) =>
-    km == null
-      ? null
-      : units.unitOfLength === "mi"
-        ? Math.round(km * 0.62137119223733 * 10) / 10
-        : Math.round(km * 10) / 10;
+  const toDistance = (km: number | null) => (km == null ? null : Math.round(u.distanceValue(km, units) * 10) / 10);
   const toTemp = (c: number | null) =>
     c == null ? null : units.unitOfTemperature === "F" ? Math.round(((c * 9) / 5 + 32) * 10) / 10 : c;
 
@@ -182,9 +182,7 @@ export function DriveDetailPage() {
     // Unrounded, unlike the y-values: this is an x-coordinate, and rounding to a
     // tenth would stack a town's worth of samples onto one vertical line.
     distance:
-      p.odometerKm != null && d.startKm != null
-        ? Math.max(0, p.odometerKm - d.startKm) * (units.unitOfLength === "mi" ? 0.62137119223733 : 1)
-        : null,
+      p.odometerKm != null && d.startKm != null ? u.distanceValue(Math.max(0, p.odometerKm - d.startKm), units) : null,
     speed: toDistance(p.speedKmh),
     power: p.powerKw,
     battery: p.batteryLevel,
@@ -418,29 +416,13 @@ export function DriveDetailPage() {
         <Card>
           <CardHeader className="flex-row items-center justify-between space-y-0">
             <CardTitle className="text-base">Telemetry</CardTitle>
-            <div className="inline-flex rounded-lg border bg-muted/60 p-0.5">
-              {(
-                [
-                  ["time", "Time"],
-                  ["distance", "Distance"],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={chart.xAxis === mode}
-                  onClick={() => updateChart({ ...chart, xAxis: mode })}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
-                    chart.xAxis === mode
-                      ? "bg-card text-foreground shadow-card"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label="Telemetry against"
+              className="gap-0"
+              value={chart.xAxis}
+              options={X_AXES}
+              onChange={(xAxis) => updateChart({ ...chart, xAxis })}
+            />
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex flex-wrap gap-1.5">

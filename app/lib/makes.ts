@@ -1,4 +1,5 @@
 import type { AccountDto, Provider } from "@shared/api-types";
+import { releaseNotesUrl } from "./firmware";
 
 /**
  * A make EVBook can read, as the owner meets it: a row on the picker, the title
@@ -28,6 +29,15 @@ export interface Make {
   /** What Settings calls connecting a lapsed account again; else "Sign in again". */
   reconnect?: string;
   /**
+   * Where an account is looked after. "connect": on its connect page, which its
+   * row in Settings leads to — a make with a connection of its own to look after
+   * (a consent that ages, a key that can be changed). "row": on the row itself,
+   * for an account that is nothing but its tokens: disconnect, remove, sign in again.
+   */
+  manage: "connect" | "row";
+  /** A page about a firmware version the car reports, or undefined when there is none to link to. */
+  releaseNotes?: (version: string | null | undefined) => string | undefined;
+  /**
    * Built against the maker's published contract but not yet proven on enough
    * real cars: marked "Beta" wherever the make is named in the app.
    */
@@ -42,6 +52,8 @@ export const MAKES: readonly Make[] = [
     needs: "Two tokens, from a browser extension or a phone app.",
     intro: "Paste a token pair from a token app you trust. It is checked at once and stored encrypted.",
     multiple: true,
+    manage: "row",
+    releaseNotes: releaseNotesUrl,
   },
   {
     id: "volvo",
@@ -50,6 +62,7 @@ export const MAKES: readonly Make[] = [
     needs: "A free API key from Volvo, then your Volvo ID.",
     intro: "Read-only, through Volvo's own API: EVBook sends the car no commands.",
     multiple: false,
+    manage: "connect",
   },
   {
     id: "skoda",
@@ -61,6 +74,7 @@ export const MAKES: readonly Make[] = [
     reconnect: "Replace key",
     intro: "Read-only, through Škoda's own API for owners: EVBook sends the car no commands.",
     multiple: true,
+    manage: "connect",
     beta: true,
   },
   {
@@ -74,11 +88,12 @@ export const MAKES: readonly Make[] = [
     intro:
       "Read-only, through the makers' own Vehicle Data API (Pleos), in Europe: EVBook sends the car no commands and never wakes it.",
     multiple: true,
+    manage: "connect",
     beta: true,
   },
 ];
 
-export function makeOf(id: string | undefined): Make | undefined {
+export function makeOf(id: string | null | undefined): Make | undefined {
   return MAKES.find((make) => make.id === id);
 }
 

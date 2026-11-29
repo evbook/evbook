@@ -1,7 +1,7 @@
 /**
  * The place form's tariff as it is typed, and the words the app uses for a
- * tariff and for what it made of a session. The matching itself is the
- * server's (src/core/tariff.ts), imported here only for the preview strip.
+ * tariff and for what it made of a session. The matching itself is shared
+ * with the server (shared/tariff.ts); the app uses it only for the preview strip.
  */
 
 import type { CostDetailDto, TariffPriceDto, TariffWindowDto } from "@shared/api-types";

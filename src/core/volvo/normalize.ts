@@ -1,3 +1,4 @@
+import { obj, position, time, type Json } from "../provider/reading";
 import type { Endpoint } from "./api";
 
 /**
@@ -31,17 +32,13 @@ export type CableStatus = "connected" | "disconnected" | "fault";
 export type ChargeType = "AC" | "DC" | "none";
 export type Opening = "open" | "ajar" | "closed";
 export type TyreWarning = "ok" | "low" | "very-low" | "high" | "fault";
-export type Powertrain = "electric" | "plug-in-hybrid" | "other";
 
 export interface VolvoDetails {
   model: string | null;
   modelYear: number | null;
   /** As Volvo reports it — gross, by most accounts. */
   batteryCapacityKwh: number | null;
-  powertrain: Powertrain | null;
   colour: string | null;
-  /** The picture Volvo renders of the car (needs a browser-like UA to fetch). */
-  imageUrl: string | null;
   // From `specifications` (Connected Vehicle 2.1); each is omitted where the car
   // does not report it.
   /** "AWD", "FWD", "RWD" as Volvo writes it. */
@@ -66,9 +63,7 @@ export interface VolvoView {
   minutesToTarget?: Reading<number> | null;
   engineRunning?: Reading<boolean> | null;
   odometerKm?: Reading<number> | null;
-  tripMeterKm?: Reading<number> | null;
-  consumptionKwhPer100Km?: Reading<number> | null;
-  position?: Reading<{ lat: number; lon: number; alt: number | null }> | null;
+  position?: Reading<{ lat: number; lon: number }> | null;
   doors?: Reading<
     Record<"frontLeft" | "frontRight" | "rearLeft" | "rearRight" | "hood" | "tailgate", Opening | null>
   > | null;
@@ -105,18 +100,8 @@ export interface VolvoService {
 
 // ---- value readers ----
 
-type Json = Record<string, unknown>;
-
-function obj(x: unknown): Json | null {
-  return x && typeof x === "object" && !Array.isArray(x) ? (x as Json) : null;
-}
-
-export function timestamp(x: unknown): number | null {
-  if (typeof x !== "string" || !x) return null;
-  const t = Date.parse(x);
-  return Number.isFinite(t) ? t : null;
-}
-
+// Looser than core/provider/reading.ts's `num` and `str`: these take a number
+// written as a string, and trim text.
 function num(x: unknown): number | null {
   if (typeof x === "number" && Number.isFinite(x)) return x;
   if (typeof x === "string" && x.trim() !== "" && Number.isFinite(Number(x))) return Number(x);
@@ -134,7 +119,6 @@ const PERCENT: Units = { percentage: 1, "%": 1, percent: 1 };
 const POWER_KW: Units = { kw: 1, watts: 0.001, w: 0.001 };
 const CURRENT: Units = { ampere: 1, a: 1 };
 const MINUTES: Units = { minutes: 1, min: 1 };
-const CONSUMPTION: Units = { "kwh/100km": 1 };
 const MONTHS: Units = { months: 1, month: 1, weeks: 7 / 30.4375, days: 1 / 30.4375 };
 const HOURS: Units = { h: 1, hours: 1 };
 
@@ -150,14 +134,14 @@ function cvNumber(field: unknown, units: Units): Reading<number> | null {
   const f = obj(field);
   if (!f) return null;
   const v = convert(f.value, f.unit, units);
-  return v === null ? null : { v, at: timestamp(f.timestamp) };
+  return v === null ? null : { v, at: time(f.timestamp) };
 }
 
 function cvEnum<T>(field: unknown, map: Record<string, T>): Reading<T> | null {
   const f = obj(field);
   if (!f || typeof f.value !== "string") return null;
   const v = map[f.value];
-  return v === undefined ? null : { v, at: timestamp(f.timestamp) };
+  return v === undefined ? null : { v, at: time(f.timestamp) };
 }
 
 /** Energy v2: usable only when `status` is "OK". */
@@ -170,14 +154,14 @@ function energyNumber(field: unknown, units: Units): Reading<number> | null {
   const f = energyOk(field);
   if (!f) return null;
   const v = convert(f.value, f.unit, units);
-  return v === null ? null : { v, at: timestamp(f.updatedAt) };
+  return v === null ? null : { v, at: time(f.updatedAt) };
 }
 
 function energyEnum<T>(field: unknown, map: Record<string, T>): Reading<T> | null {
   const f = energyOk(field);
   if (!f || typeof f.value !== "string") return null;
   const v = map[f.value];
-  return v === undefined ? null : { v, at: timestamp(f.updatedAt) };
+  return v === undefined ? null : { v, at: time(f.updatedAt) };
 }
 
 const CHARGING: Record<string, ChargingStatus> = {
@@ -251,28 +235,14 @@ export function normalizeOdometer(raw: unknown): VolvoView {
   return { odometerKm: cvNumber(dataOf(raw).odometer, DISTANCE) };
 }
 
-export function normalizeStatistics(raw: unknown): VolvoView {
-  const d = dataOf(raw);
-  return {
-    tripMeterKm: cvNumber(d.tripMeterAutomatic, DISTANCE),
-    consumptionKwhPer100Km: cvNumber(d.averageEnergyConsumptionAutomatic, CONSUMPTION),
-  };
-}
-
 export function normalizeLocation(raw: unknown): VolvoView {
   const d = dataOf(raw);
   const coords = obj(d.geometry)?.coordinates;
-  const at = timestamp(obj(d.properties)?.timestamp);
+  const at = time(obj(d.properties)?.timestamp);
   if (!Array.isArray(coords) || coords.length < 2) return { position: null };
-  const lon = num(coords[0]);
-  const lat = num(coords[1]);
-  // (0, 0) is in the Gulf of Guinea; a car "there" is a car that sent nothing.
-  if (lon === null || lat === null || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) {
-    return { position: null };
-  }
-  // An EX30 sends 0.0 for altitude: that is "not measured", not sea level.
-  const alt = num(coords[2]);
-  return { position: { v: { lat, lon, alt: alt ? alt : null }, at } };
+  // GeoJSON: longitude first.
+  const place = position(num(coords[1]), num(coords[0]));
+  return { position: place ? { v: place, at } : null };
 }
 
 export function normalizeDoors(raw: unknown): VolvoView {
@@ -320,7 +290,7 @@ const NO_WARNING = new Set(["NO_WARNING", "NORMAL"]);
 function cvWarning(field: unknown): Reading<boolean> | null {
   const f = obj(field);
   if (!f || typeof f.value !== "string" || f.value === "UNSPECIFIED") return null;
-  return { v: !NO_WARNING.has(f.value), at: timestamp(f.timestamp) };
+  return { v: !NO_WARNING.has(f.value), at: time(f.timestamp) };
 }
 
 /**
@@ -402,18 +372,10 @@ export function normalizeTyres(raw: unknown): VolvoView {
       (field) => {
         const f = obj(field);
         if (!f || typeof f.value !== "string" || f.value === "UNSPECIFIED") return null;
-        return { v: TYRE[f.value] ?? "fault", at: timestamp(f.timestamp) };
+        return { v: TYRE[f.value] ?? "fault", at: time(f.timestamp) };
       },
     ),
   };
-}
-
-/** `fuelType` → powertrain. An EX30 reports NONE; a PHEV reports PETROL/ELECTRIC. */
-export function powertrainOf(fuelType: unknown): Powertrain | null {
-  if (typeof fuelType !== "string" || !fuelType) return null;
-  if (fuelType === "ELECTRIC" || fuelType === "NONE") return "electric";
-  if (fuelType.includes("/") && fuelType.split("/").includes("ELECTRIC")) return "plug-in-hybrid";
-  return "other";
 }
 
 /** A positive number, or null: a 0 here means "none", like an electric car's engine capacity. */
@@ -441,9 +403,7 @@ export function normalizeDetails(raw: unknown): VolvoView {
       model: text(descriptions.model),
       modelYear: year !== null && year > 0 ? Math.round(year) : null,
       batteryCapacityKwh: capacity !== null && capacity > 0 ? capacity : null,
-      powertrain: powertrainOf(d.fuelType),
       colour: text(d.externalColour),
-      imageUrl: text(obj(d.images)?.exteriorImageUrl),
       driveType: text(spec.driveType),
       enginePowerKw: positive(spec.enginePowerKw),
       firstRegistration: registered && /^\d{4}-\d{2}-\d{2}/.test(registered) ? registered.slice(0, 10) : null,
@@ -462,8 +422,6 @@ export function normalize(endpoint: Endpoint, raw: unknown): VolvoView {
       return normalizeEngineStatus(raw);
     case "odometer":
       return normalizeOdometer(raw);
-    case "statistics":
-      return normalizeStatistics(raw);
     case "location":
       return normalizeLocation(raw);
     case "doors":
@@ -486,11 +444,6 @@ export function normalize(endpoint: Endpoint, raw: unknown): VolvoView {
       // Stored raw; nothing EVBook maps yet.
       return {};
   }
-}
-
-/** Apply a patch: covered keys replace (null clears), uncovered keys stay. */
-export function mergeView(view: VolvoView, patch: VolvoView): VolvoView {
-  return { ...view, ...patch };
 }
 
 /** The keys that change on every poll without the car changing (core/provider/snapshot.ts). */

@@ -13,6 +13,7 @@ import { Link } from "react-router";
 import { MapPin, Plus, X } from "lucide-react";
 import type { PlaceStatsDto } from "@shared/api-types";
 import { api } from "@/lib/api";
+import { browserStorage } from "@/lib/storage";
 import { newPlaceHref, PLACES_HREF } from "@/lib/placeLinks";
 import { useGeofences } from "@/hooks/useAppSettings";
 import { Card } from "@/components/ui/card";
@@ -21,7 +22,7 @@ const DISMISSED_KEY = "evbook.placesNudge";
 
 function readDismissed(): boolean {
   try {
-    return localStorage.getItem(DISMISSED_KEY) === "dismissed";
+    return browserStorage.getItem(DISMISSED_KEY) === "dismissed";
   } catch {
     return false;
   }
@@ -46,7 +47,7 @@ export function PlacesNudge() {
   const dismiss = () => {
     setDismissed(true);
     try {
-      localStorage.setItem(DISMISSED_KEY, "dismissed");
+      browserStorage.setItem(DISMISSED_KEY, "dismissed");
     } catch {
       // Private mode: it stays away for this visit, which is all that can be done.
     }

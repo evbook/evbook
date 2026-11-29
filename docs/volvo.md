@@ -141,12 +141,12 @@ spends quota: **10 000 calls a day per API per application key**, the three APIs
 
 | Mode | Every minute | Every 10 minutes | Hourly | Daily |
 |---|---|---|---|---|
-| Parked | | battery, engine | odometer, position, statistics, doors, windows, tyres, diagnostics, engine diagnostics, brakes, lamp warnings | details |
+| Parked | | battery, engine | odometer, position, doors, windows, tyres, diagnostics, engine diagnostics, brakes, lamp warnings | details |
 | Driving | battery, engine, odometer, position | | the rest | details |
 | Charging | battery | engine | the rest | details |
 
-When a drive or a charge starts or ends, odometer, position and statistics are
-read in the same pass, so a drive's end is not an hour stale. A minute is
+When a drive or a charge starts or ends, odometer and position are read in the
+same pass, so a drive's end is not an hour stale. A minute is
 exactly the cron's period, so a Volvo never keeps a Durable Object alarm armed:
 it lives entirely on the minute cron and costs nothing between polls.
 

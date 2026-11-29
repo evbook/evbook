@@ -2,9 +2,9 @@ import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
 import type { GeofenceDto, TariffPriceDto } from "@shared/api-types";
-import { findGeofence, type GeofenceLike } from "../core/geo/geofence";
-import { dayStart, sortPrices, tariffProblem } from "../core/tariff";
-import { isValidTimeZone, localDate } from "../core/zone";
+import { findGeofence, type GeofenceLike } from "@shared/geofence";
+import { dayStart, sortPrices, tariffProblem } from "@shared/tariff";
+import { isValidTimeZone, localDate } from "@shared/zone";
 import {
   accountTimeZone,
   BUDGET_ON_EDIT,
@@ -12,11 +12,11 @@ import {
   PLACE_COLUMNS,
   repriceScope,
   repriceStale,
-  staleCount,
   tariffOf,
   type PlaceRow,
 } from "../db/pricing";
 import type { SqlDatabase, SqlStatement } from "../platform/ports";
+import { routeId } from "./query";
 
 const Time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/, "a time as HH:MM");
 
@@ -82,18 +82,45 @@ interface Row extends PlaceRow {
 
 const ROW_COLUMNS = `${PLACE_COLUMNS}, name, latitude, longitude, radius`;
 
-async function toDto(db: SqlDatabase, row: Row, accountZone: string): Promise<GeofenceDto> {
+/** What a place's card says about its sessions: when the first began, and how many await repricing. */
+interface PlaceSessions {
+  firstAt: number | null;
+  stale: number;
+}
+
+/**
+ * Every place's sessions summarised in one pass, rather than two queries per
+ * place; `id` narrows it to one place.
+ */
+async function sessionsByPlace(db: SqlDatabase, id?: number): Promise<Map<number, PlaceSessions>> {
+  const rows = await db
+    .prepare(
+      "SELECT geofence_id AS id, MIN(start_date_at) AS first_at, SUM(cost_stale = 1) AS stale " +
+        "FROM charging_processes WHERE geofence_id IS NOT NULL AND (?1 IS NULL OR geofence_id = ?1) " +
+        "GROUP BY geofence_id",
+    )
+    .bind(id ?? null)
+    .all<{ id: number; first_at: number | null; stale: number }>();
+  return new Map(rows.results.map((r) => [r.id, { firstAt: r.first_at, stale: r.stale }]));
+}
+
+async function toDto(
+  db: SqlDatabase,
+  row: Row,
+  accountZone: string,
+  sessions: PlaceSessions | undefined,
+): Promise<GeofenceDto> {
   const zone = row.timezone ?? accountZone;
   const tariff = sortPrices(await tariffOf(db, row, zone));
-  const first = await db
-    .prepare("SELECT MIN(start_date_at) AS at FROM charging_processes WHERE geofence_id = ?")
-    .bind(row.id)
-    .first<{ at: number | null }>();
+  const firstAt = sessions?.firstAt ?? null;
   let before = 0;
-  if (first?.at != null && tariff.length > 0) {
+  // Nothing can precede the tariff when the first session does not, which is the
+  // usual case, so the count is only asked for when it can be more than zero.
+  const tariffStart = tariff.length > 0 ? dayStart(tariff[0]!.validFrom, zone) : null;
+  if (firstAt != null && tariffStart != null && firstAt < tariffStart) {
     const counted = await db
       .prepare("SELECT COUNT(*) AS n FROM charging_processes WHERE geofence_id = ? AND start_date_at < ?")
-      .bind(row.id, dayStart(tariff[0]!.validFrom, zone))
+      .bind(row.id, tariffStart)
       .first<{ n: number }>();
     before = counted?.n ?? 0;
   }
@@ -108,10 +135,10 @@ async function toDto(db: SqlDatabase, row: Row, accountZone: string): Promise<Ge
     acEfficiency: row.ac_efficiency,
     dcEfficiency: row.dc_efficiency,
     tariff,
-    firstChargeAt: first?.at ?? null,
-    firstChargeDate: first?.at != null ? localDate(first.at, zone) : null,
+    firstChargeAt: firstAt,
+    firstChargeDate: firstAt != null ? localDate(firstAt, zone) : null,
     chargesBeforeTariff: before,
-    repricing: await staleCount(db, row.id),
+    repricing: sessions?.stale ?? 0,
   };
 }
 
@@ -123,7 +150,8 @@ async function allGeofences(db: SqlDatabase): Promise<GeofenceLike[]> {
 /**
  * Re-match every drive endpoint and charging session against the current set of
  * geofences. TeslaMate does this with raw SQL per affected circle; recomputing
- * the affected rows in TypeScript is clearer and geofence counts are tiny.
+ * the affected rows in TypeScript is clearer and geofence counts are tiny. Only
+ * the rows whose match changed are written.
  *
  * A session that lands in a different place (or none) is queued for repricing:
  * it now falls under another tariff.
@@ -133,16 +161,26 @@ async function reapplyGeofences(db: SqlDatabase): Promise<void> {
 
   const drives = await db
     .prepare(
-      "SELECT d.id, sp.latitude AS s_lat, sp.longitude AS s_lon, ep.latitude AS e_lat, ep.longitude AS e_lon " +
+      "SELECT d.id, d.start_geofence_id, d.end_geofence_id, sp.latitude AS s_lat, sp.longitude AS s_lon, " +
+        "ep.latitude AS e_lat, ep.longitude AS e_lon " +
         "FROM drives d LEFT JOIN positions sp ON sp.id = d.start_position_id " +
         "LEFT JOIN positions ep ON ep.id = d.end_position_id",
     )
-    .all<{ id: number; s_lat: number | null; s_lon: number | null; e_lat: number | null; e_lon: number | null }>();
+    .all<{
+      id: number;
+      start_geofence_id: number | null;
+      end_geofence_id: number | null;
+      s_lat: number | null;
+      s_lon: number | null;
+      e_lat: number | null;
+      e_lon: number | null;
+    }>();
 
   const statements: SqlStatement[] = [];
   for (const drive of drives.results) {
     const start = findGeofence({ latitude: drive.s_lat, longitude: drive.s_lon }, geofences)?.id ?? null;
     const end = findGeofence({ latitude: drive.e_lat, longitude: drive.e_lon }, geofences)?.id ?? null;
+    if (start === drive.start_geofence_id && end === drive.end_geofence_id) continue;
     statements.push(
       db
         .prepare("UPDATE drives SET start_geofence_id = ?, end_geofence_id = ? WHERE id = ?")
@@ -199,17 +237,19 @@ export const geofenceRoutes = new Hono<{ Bindings: AppEnv }>()
     const db = c.env.DB;
     const rows = await db.prepare(`SELECT ${ROW_COLUMNS} FROM geofences ORDER BY name`).all<Row>();
     const zone = await accountTimeZone(db);
+    const sessions = await sessionsByPlace(db);
     const out: GeofenceDto[] = [];
-    for (const row of rows.results) out.push(await toDto(db, row, zone));
+    for (const row of rows.results) out.push(await toDto(db, row, zone, sessions.get(row.id)));
     return c.json(out);
   })
 
   .get("/geofences/:id", async (c) => {
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
     const row = await readRow(c.env.DB, id);
     if (!row) return c.json({ error: "not_found" }, 404);
-    return c.json(await toDto(c.env.DB, row, await accountTimeZone(c.env.DB)));
+    const sessions = await sessionsByPlace(c.env.DB, id);
+    return c.json(await toDto(c.env.DB, row, await accountTimeZone(c.env.DB), sessions.get(id)));
   })
 
   .post("/geofences", async (c) => {
@@ -231,8 +271,8 @@ export const geofenceRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   .put("/geofences/:id", async (c) => {
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
     const parsed = GeofenceBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
     const g = parsed.data;
@@ -273,14 +313,17 @@ export const geofenceRoutes = new Hono<{ Bindings: AppEnv }>()
     // Read in the zone each range's days were billed in: a zone change is
     // always "all", so the two only differ when no range is given.
     await markPlaceStale(db, id, scope, afterZone);
-    await reapplyGeofences(db);
+    // Which place a point falls in depends on the circles alone; a new name,
+    // zone, tariff or efficiency moves nothing.
+    const moved = before.latitude !== g.latitude || before.longitude !== g.longitude || before.radius !== g.radius;
+    if (moved) await reapplyGeofences(db);
     const repricing = await repriceStale(db, BUDGET_ON_EDIT);
     return c.json({ id, repricing: repricing.remaining });
   })
 
   .delete("/geofences/:id", async (c) => {
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
     const db = c.env.DB;
     // Its sessions lose their place, and with it their tariff.
     await db

@@ -9,6 +9,10 @@
  * picked and a chart bucketed inside it would disagree at the edges.
  */
 
+// The zone arithmetic is zone.ts's, whose formatter is built once per zone:
+// bucketing a decade by day asks it a few thousand times.
+import { localParts, offsetMs } from "./zone";
+
 export type Period = "day" | "week" | "month" | "year";
 
 /**
@@ -53,36 +57,6 @@ interface Parts {
   second: number;
 }
 
-function partsInZone(at: number, timeZone: string): Parts {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  const parts = formatter.formatToParts(new Date(at));
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
-  return {
-    year: get("year"),
-    month: get("month"),
-    day: get("day"),
-    hour: get("hour"),
-    minute: get("minute"),
-    second: get("second"),
-  };
-}
-
-/** Offset of a zone from UTC, in milliseconds, at a given instant. */
-function zoneOffsetMs(at: number, timeZone: string): number {
-  const p = partsInZone(at, timeZone);
-  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
-  return asUtc - Math.floor(at / 1000) * 1000;
-}
-
 /**
  * The UTC instant for a wall-clock time in a zone. Resolved iteratively because
  * the offset itself depends on the instant — which is exactly what makes DST
@@ -90,14 +64,14 @@ function zoneOffsetMs(at: number, timeZone: string): number {
  */
 export function zonedTimeToUtc(timeZone: string, year: number, month: number, day: number, hour = 0): number {
   const naive = Date.UTC(year, month - 1, day, hour);
-  const first = naive - zoneOffsetMs(naive, timeZone);
+  const first = naive - offsetMs(naive, timeZone);
   // One correction pass is enough for every real zone offset.
-  const guess = naive - zoneOffsetMs(first, timeZone);
+  const guess = naive - offsetMs(first, timeZone);
   // A wall time inside a spring-forward gap does not exist, and neither guess
   // reads back as it: take the later, where the clock jumps to. In a zone that
   // springs forward at midnight (Havana, Santiago) the day then begins at 01:00,
   // not at 23:00 the evening before.
-  if (zoneOffsetMs(guess, timeZone) !== naive - guess) return Math.max(first, guess);
+  if (offsetMs(guess, timeZone) !== naive - guess) return Math.max(first, guess);
   return guess;
 }
 
@@ -107,7 +81,7 @@ function startOfPeriod(
   timeZone: string,
   firstDay: FirstDay = ISO_FIRST_DAY,
 ): { parts: Parts; key: string } {
-  const p = partsInZone(at, timeZone);
+  const p = localParts(at, timeZone);
   switch (period) {
     case "day":
       return { parts: { ...p, hour: 0 }, key: `${p.year}-${pad(p.month)}-${pad(p.day)}` };
@@ -187,9 +161,26 @@ function retreat(parts: Parts, period: Period): Parts {
   }
 }
 
+const LABEL_FORMATS = {
+  shortDate: { day: "2-digit", month: "short", year: "numeric" },
+  month: { month: "long", year: "numeric" },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+const labelFormats = new Map<string, Intl.DateTimeFormat>();
+
+function labelFormat(kind: keyof typeof LABEL_FORMATS, timeZone: string): Intl.DateTimeFormat {
+  const key = `${kind}|${timeZone}`;
+  let cached = labelFormats.get(key);
+  if (!cached) {
+    cached = new Intl.DateTimeFormat("en-GB", { timeZone, ...LABEL_FORMATS[kind] });
+    labelFormats.set(key, cached);
+  }
+  return cached;
+}
+
 // The API's own name for a bucket, in one fixed locale so that it is the same
 // answer whoever asks. The app does not show it: it names buckets itself, in
-// the reader's locale (app/pages/Statistics.tsx).
+// the reader's locale (`bucketLabel` in app/lib/statsPrep.ts).
 function labelFor(
   from: number,
   period: Period,
@@ -197,9 +188,7 @@ function labelFor(
   key: string,
   firstDay: FirstDay = ISO_FIRST_DAY,
 ): string {
-  const date = new Date(from);
-  const shortDate = () =>
-    date.toLocaleDateString("en-GB", { timeZone, day: "2-digit", month: "short", year: "numeric" });
+  const shortDate = () => labelFormat("shortDate", timeZone).format(from);
   switch (period) {
     case "day":
       return shortDate();
@@ -209,9 +198,9 @@ function labelFor(
       // unambiguous and still reads as a series seven days apart on an axis.
       return firstDay === ISO_FIRST_DAY ? key : shortDate();
     case "month":
-      return date.toLocaleDateString("en-GB", { timeZone, month: "long", year: "numeric" });
+      return labelFormat("month", timeZone).format(from);
     case "year":
-      return String(partsInZone(from, timeZone).year);
+      return String(localParts(from, timeZone).year);
   }
 }
 
@@ -223,11 +212,10 @@ function labelFor(
  * ISO numbering for the day, 1 = Monday … 7 = Sunday, matching `FirstDay`.
  */
 export function zonedWeekdayHour(at: number, timeZone: string): { weekday: FirstDay; hour: number } {
-  const p = partsInZone(at, timeZone);
-  // The weekday of the local calendar date rather than of the instant: reading it
-  // back out of a UTC date built from the local parts sidesteps the offset entirely.
-  const day = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
-  return { weekday: (day === 0 ? 7 : day) as FirstDay, hour: p.hour };
+  // The weekday of the local calendar date rather than of the instant, which
+  // sidesteps the offset entirely.
+  const p = localParts(at, timeZone);
+  return { weekday: p.weekday as FirstDay, hour: p.hour };
 }
 
 /**

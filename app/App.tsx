@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, Route, Routes } from "react-router";
 import type { SessionInfo } from "@shared/api-types";
 import { api } from "@/lib/api";
-import { Shell, type ShellNotice } from "@/components/Shell";
+import { Shell } from "@/components/Shell";
 import { Button } from "@/components/ui/button";
 import { SignInPage } from "@/pages/SignIn";
 import { ConnectPage } from "@/pages/Connect";
@@ -90,24 +90,6 @@ function Unreachable() {
   );
 }
 
-/**
- * What is wrong with an account, said on every page: a car that has stopped
- * being read is not something to find out about on the Settings page. One line
- * per account, each leading to where it is put right.
- */
-function accountNotices(session: SessionInfo): ShellNotice[] {
-  const notices: ShellNotice[] = [];
-  if (session.tesla?.lastError)
-    notices.push({ text: `Tesla API: ${session.tesla.lastError}`, to: "/settings#accounts" });
-  if (session.volvo?.reauthReason) {
-    notices.push({
-      text: "Volvo: the Volvo ID sign-in has lapsed. Sign in again to keep logging.",
-      to: "/connect/volvo",
-    });
-  }
-  return notices;
-}
-
 export function App() {
   const { data: session, isLoading } = useSession();
 
@@ -122,7 +104,7 @@ export function App() {
   if (!session) return <Unreachable />;
   if (session.setupRequired) return <SetupPage setup={session.setup} />;
   if (!session.authenticated) return <SignInPage />;
-  if (!session.tesla?.signedIn && !session.connected) {
+  if (!session.connected) {
     // Importing a history is the one thing worth doing before connecting a car
     // — people arriving from another logger have the export in hand and no
     // reason to link an account first.
@@ -135,8 +117,11 @@ export function App() {
     );
   }
 
+  // What is wrong with an account is said on every page (each provider's
+  // account adapter words it): a car that has stopped being read is not
+  // something to find out about on the Settings page.
   return (
-    <Shell notices={accountNotices(session)} demo={session.demo}>
+    <Shell notices={session.notices} demo={session.demo}>
       <Routes>
         <Route path="/" element={<OverviewPage />} />
         <Route path="/drives" element={<DrivesPage />} />

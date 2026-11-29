@@ -42,7 +42,7 @@ export const COUNTED_TABLES = [
  *
  * Exported because three places have to agree on it: this card, the sweep that
  * closes what it finds (`db/repair`), and the History band, which must not let a
- * row this old go on painting itself over the present (`queries/stats`).
+ * row this old go on painting itself over the present (`queries/stats/states`).
  */
 export const STALE_MS = 24 * 3_600_000;
 
@@ -50,7 +50,7 @@ export const STALE_MS = 24 * 3_600_000;
  * When an open span last heard from the car: its newest sample, or its start if
  * it has none. An install has no samples of its own, so it is its start.
  */
-export function lastHeard(table: string, alias: string): string {
+function lastHeard(table: string, alias: string): string {
   if (table === "drives") {
     return `COALESCE((SELECT MAX(date_at) FROM positions WHERE drive_id = ${alias}.id), ${alias}.start_date_at)`;
   }
@@ -58,6 +58,23 @@ export function lastHeard(table: string, alias: string): string {
     return `COALESCE((SELECT MAX(date_at) FROM charges WHERE charging_process_id = ${alias}.id), ${alias}.start_date_at)`;
   }
   return `${alias}.start_date_at`;
+}
+
+/** Something newer has started in the same table for the same car. */
+function superseded(table: string, alias: string): string {
+  return `EXISTS (SELECT 1 FROM ${table} n
+        WHERE n.car_id = ${alias}.car_id AND n.start_date_at > ${alias}.start_date_at)`;
+}
+
+/**
+ * The rule for an abandoned span — shared by this card and the sweep that closes
+ * what it finds (`db/repair`), which must never disagree: open, and either
+ * superseded in its own table or, with `staleAfter`, silent since before the
+ * cutoff bound as `?1`. See `branch` below for why both tests exist.
+ */
+export function abandoned(table: string, alias: string, staleAfter = true): string {
+  const stale = staleAfter ? ` OR ${lastHeard(table, alias)} < ?1` : "";
+  return `${alias}.end_date_at IS NULL AND (${superseded(table, alias)}${stale})`;
 }
 
 /** At most this many listed; the count says how many there really are. */
@@ -97,15 +114,11 @@ function branch(opts: {
   staleAfter: boolean;
 }): string {
   const { alias } = opts;
-  const newer = `EXISTS (SELECT 1 FROM ${opts.table} n
-        WHERE n.car_id = ${alias}.car_id AND n.start_date_at > ${alias}.start_date_at)`;
-  const stale = opts.staleAfter ? ` OR ${lastHeard(opts.table, alias)} < ?1` : "";
-
   return `SELECT '${opts.kind}' AS kind, ${alias}.id AS id, ${alias}.car_id AS car_id,
                  ${alias}.start_date_at AS start_at, ${opts.label} AS label,
-                 CASE WHEN ${newer} THEN 0 ELSE 1 END AS is_last
+                 CASE WHEN ${superseded(opts.table, alias)} THEN 0 ELSE 1 END AS is_last
           FROM ${opts.table} ${alias} ${opts.joins ?? ""}
-          WHERE ${alias}.end_date_at IS NULL AND (${newer}${stale})`;
+          WHERE ${abandoned(opts.table, alias, opts.staleAfter)}`;
 }
 
 /** `AND car_id = ?` for each branch, or nothing when every car is wanted. */

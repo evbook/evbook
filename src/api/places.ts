@@ -5,7 +5,7 @@ import {
   findGeofence,
   haversineMeters,
   type GeofenceLike,
-} from "../core/geo/geofence";
+} from "@shared/geofence";
 import { oneLine, placeRegion, placeSpot } from "../db/queries/address";
 import { Repo } from "../db/repo";
 import type { AppEnv } from "../platform/env";
@@ -28,7 +28,7 @@ const NOTHING: PlaceDto = { label: null, region: null, geofence: false };
  * Inside a geofence the owner's name is the label and the street address goes
  * under it, so "Home" still says where home is.
  */
-export async function placeAt(
+async function placeAt(
   env: AppEnv,
   latitude: number,
   longitude: number,

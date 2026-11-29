@@ -5,7 +5,7 @@ import { authRoutes, isDevAutoLogin, SESSION_COOKIE } from "./api/auth";
 import { rejectCrossSiteWrites } from "./api/crossSite";
 import { isDemo } from "./api/demo";
 import { securityHeaders } from "./api/securityHeaders";
-import { accountRoutes, anyAccountConnected } from "./api/accounts";
+import { accountRoutes, accountsForShell } from "./api/accounts";
 import { carRoutes } from "./api/cars";
 import { chargeRoutes } from "./api/charges";
 import { documentRoutes } from "./api/documents";
@@ -56,11 +56,6 @@ async function isAuthenticated(env: AppEnv, req: Request): Promise<boolean> {
 
 app.get("/health_check", (c) => c.json({ ok: true }));
 
-/** How the runtime names itself. Workers says "Cloudflare-Workers"; Bun and Node say their own. */
-function userAgent(): string | undefined {
-  return (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent;
-}
-
 /** Unauthenticated: tells the SPA which screen to show. */
 app.get("/api/v1/session", async (c) => {
   if (isDemo(c.env)) {
@@ -70,8 +65,8 @@ app.get("/api/v1/session", async (c) => {
       authenticated: true,
       setupRequired: false,
       tesla: { signedIn: true, expiresAt: null, lastRefreshAt: null, lastError: null },
-      volvo: null,
       connected: true,
+      notices: [],
       demo: true,
     };
     return c.json(info);
@@ -79,19 +74,22 @@ app.get("/api/v1/session", async (c) => {
   const missing = (["APP_PASSWORD", "ENCRYPTION_KEY"] as const).filter((name) => !c.env[name]);
   const setupRequired = missing.length > 0;
   const authenticated = await isAuthenticated(c.env, c.req.raw);
-  const tesla = authenticated ? await c.env.actors.auth().status() : null;
+  // `tesla` is the original account's status, which docs/api.md promises here.
+  const [tesla, accounts] = authenticated
+    ? await Promise.all([c.env.actors.auth().status(), accountsForShell(c.env)])
+    : [null, { connected: false, notices: [] }];
   const info: SessionInfo = {
     authenticated,
     setupRequired,
     tesla,
-    volvo: authenticated ? await c.env.actors.volvo().status() : null,
-    connected: authenticated ? await anyAccountConnected(c.env, tesla?.signedIn === true) : false,
+    connected: accounts.connected,
+    notices: accounts.notices,
     // Names only, and only while there is nothing to protect yet: the screen
     // can then give the one command for this runtime instead of both.
     ...(setupRequired && {
       setup: {
         missing,
-        runtime: userAgent() === "Cloudflare-Workers" ? "cloudflare" : "server",
+        runtime: c.env.platform === "cloudflare" ? "cloudflare" : "server",
       },
     }),
   };

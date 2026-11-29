@@ -1,4 +1,5 @@
 import { decryptString, encryptString, randomToken } from "../core/crypto";
+import { jwtClaims } from "../core/provider/jwt";
 import { DEFAULT_API_HOST } from "../core/volvo/api";
 import {
   DEFAULT_ISSUER,
@@ -430,16 +431,12 @@ const LOGGED_CLAIMS = ["azp", "market", "client_region", "client_type", "acr", "
  */
 export function describeToken(tokens: Pick<TokenSet, "accessToken" | "expiresInS" | "refreshExpiresInS">): string {
   const parts = [`expires_in=${tokens.expiresInS}`, `refresh_expires_in=${tokens.refreshExpiresInS ?? "none"}`];
-  try {
-    const payload = tokens.accessToken.split(".")[1];
-    if (payload) {
-      const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((payload.length + 3) % 4));
-      const claims = JSON.parse(json) as Record<string, unknown>;
-      for (const name of LOGGED_CLAIMS) {
-        if (claims[name] !== undefined) parts.push(`${name}=${JSON.stringify(claims[name])}`);
-      }
+  const claims = jwtClaims(tokens.accessToken);
+  if (claims) {
+    for (const name of LOGGED_CLAIMS) {
+      if (claims[name] !== undefined) parts.push(`${name}=${JSON.stringify(claims[name])}`);
     }
-  } catch {
+  } else if (tokens.accessToken.split(".")[1]) {
     parts.push("claims=unreadable");
   }
   return parts.join(" ");

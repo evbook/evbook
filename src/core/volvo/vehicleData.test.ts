@@ -13,7 +13,7 @@ describe("toVehicleData", () => {
       soc: r(61.6),
       rangeKm: r(250),
       odometerKm: r(12_345.6),
-      position: r({ lat: 52.52, lon: 13.405, alt: 34 }),
+      position: r({ lat: 52.52, lon: 13.405 }),
     };
     const v = toVehicleData(view, { vin: "V", at: AT, sessionEnergyKwh: null });
     expect(parseVehicleData(v)).not.toBeNull();

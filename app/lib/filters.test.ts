@@ -6,6 +6,7 @@ import {
   fromUrlParams,
   isAtPresent,
   rangeLabel,
+  resolveRange,
   resolveWindow,
   selectedWindow,
   steppedFrom,
@@ -185,6 +186,27 @@ describe("custom ranges", () => {
   it("ignores a date that is not a real one", () => {
     expect(resolveWindow(withPreset("custom", { from: "2026-13-99", to: "" }), ctx()).from).toBeUndefined();
     expect(resolveWindow(withPreset("custom", { from: "not-a-date", to: "" }), ctx()).from).toBeUndefined();
+  });
+});
+
+describe("whether a window can be asked for", () => {
+  it("takes a calendar preset as it resolves", () => {
+    const range = resolveRange(withPreset("1m"), ctx());
+    expect(range.valid).toBe(true);
+    expect(range.from).toBe(resolveWindow(withPreset("1m"), ctx()).from!);
+    expect(range.to).toBe(resolveWindow(withPreset("1m"), ctx()).to!);
+  });
+
+  it("waits for both ends of a custom range", () => {
+    expect(resolveRange(withPreset("custom", { from: "2026-06-01", to: "" }), ctx()).valid).toBe(false);
+  });
+
+  it("refuses a custom range entered backwards", () => {
+    expect(resolveRange(withPreset("custom", { from: "2026-06-30", to: "2026-06-01" }), ctx()).valid).toBe(false);
+  });
+
+  it("has no bounds to give for all time", () => {
+    expect(resolveRange(withPreset("all"), ctx()).valid).toBe(false);
   });
 });
 

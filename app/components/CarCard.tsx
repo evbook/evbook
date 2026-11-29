@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   BatteryCharging,
@@ -20,7 +20,6 @@ import { decodeVin } from "@shared/vin";
 import { vehicleSubtitle } from "@shared/vehicleDetails";
 import { trimMarketingName } from "@shared/trim";
 import { api, ApiRequestError } from "@/lib/api";
-import { releaseNotesUrl } from "@/lib/firmware";
 import { boostLiveRefresh } from "@/lib/liveRefresh";
 import { serviceFigure } from "@/lib/maintenance";
 import { makeOf } from "@/lib/makes";
@@ -183,7 +182,8 @@ export function CarCard({
   const title = car.name ?? `VIN …${car.vin.slice(-6)}`;
   // The VIN carries the model year and names the Cybertruck and Semi, which
   // `cars.model` only has a letter for.
-  const vin = decodeVin(car.vin);
+  // The card redraws on every live poll; the VIN never changes under it.
+  const vin = useMemo(() => decodeVin(car.vin), [car.vin]);
   const trim = trimMarketingName({
     model: car.model ?? vin.model,
     trimBadging: car.trimBadging,
@@ -382,11 +382,15 @@ export function CarCard({
             )}
             {!inMetrics.has("odometer") && <Row label="Odometer" value={u.distance(summary.odometerKm, settings)} />}
             {/*
-              The version links to its release notes on notateslaapp, which is where
-              you go anyway once you notice the car is on something new. No link when
-              the string does not parse as a release — see `releaseNotesUrl`.
+              The version links to its release notes where the make has somewhere
+              to read them (a Tesla: notateslaapp), which is where you go anyway once
+              you notice the car is on something new.
             */}
-            <Row label="Firmware" value={summary.version} href={releaseNotesUrl(summary.version)} />
+            <Row
+              label="Firmware"
+              value={summary.version}
+              href={makeOf(car.provider)?.releaseNotes?.(summary.version)}
+            />
           </dl>
 
           <div className="space-y-4 border-t pt-4">

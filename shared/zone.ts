@@ -1,5 +1,5 @@
 /**
- * Wall-clock arithmetic in an IANA time zone, for the tariffs (core/tariff.ts):
+ * Wall-clock arithmetic in an IANA time zone, for the tariffs (tariff.ts):
  * which local day and minute an instant falls on, and which instants a local
  * time names.
  *

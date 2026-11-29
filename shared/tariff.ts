@@ -26,13 +26,17 @@ import {
   startOfLocalDay,
 } from "./zone";
 
+/** Default share of grid energy that reaches the battery, when a place sets none. */
+export const DEFAULT_AC_EFFICIENCY = 0.88;
+export const DEFAULT_DC_EFFICIENCY = 0.95;
+
 /** The window index that means "no window": the base rate. */
 export const BASE = -1;
 
 const DAY_MINUTES = 24 * 60;
 
 /** "HH:MM" to minutes after midnight; "24:00" is accepted as the day's end. */
-export function parseTime(time: string): number {
+function parseTime(time: string): number {
   const match = /^(\d{1,2}):(\d{2})$/.exec(time);
   if (!match) throw new Error(`not a time: ${time}`);
   const minutes = Number(match[1]) * 60 + Number(match[2]);
@@ -188,7 +192,7 @@ export function weekGrid(price: TariffPriceDto, month = 1): number[][] {
 }
 
 /** Two prices bill alike — the same rates, windows and fee, whatever day they start on. */
-export function samePrice(a: TariffPriceDto | null, b: TariffPriceDto | null): boolean {
+function samePrice(a: TariffPriceDto | null, b: TariffPriceDto | null): boolean {
   if (a == null || b == null) return a === b;
   const strip = ({ validFrom: _validFrom, ...rest }: TariffPriceDto) => rest;
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));

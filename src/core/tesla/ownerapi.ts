@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isTimeout, withDeadline } from "../deadline";
+import { retryAfterMs } from "../provider/http";
 
 /**
  * Tesla Owner API client (port of TeslaMate's lib/tesla_api).
@@ -85,10 +86,10 @@ async function mapError(res: Response): Promise<TeslaError> {
     case 408:
       return { kind: "vehicle_unavailable" };
     case 429: {
-      const retryAfter = Number(res.headers.get("retry-after"));
+      const retryAfter = retryAfterMs(res.headers.get("retry-after"));
       return {
         kind: "too_many_requests",
-        retryAfterS: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 300,
+        retryAfterS: retryAfter !== null && retryAfter > 0 ? Math.ceil(retryAfter / 1000) : 300,
       };
     }
     case 403:

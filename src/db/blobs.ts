@@ -13,7 +13,7 @@ import type { BlobStore, SqlDatabase } from "../platform/ports";
  * short blob behind, but documents.ts writes the bytes before the row that
  * points at them, so nothing ever reads one.
  */
-export const PART_BYTES = 1024 * 1024;
+const PART_BYTES = 1024 * 1024;
 
 export function sqlBlobs(db: SqlDatabase): BlobStore {
   return {

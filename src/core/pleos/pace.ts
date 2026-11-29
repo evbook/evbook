@@ -1,3 +1,4 @@
+import { budgetWaitMs as rollingWaitMs } from "../provider/quota";
 import { READS, type Endpoint } from "./api";
 
 /**
@@ -27,7 +28,6 @@ import { READS, type Endpoint } from "./api";
  */
 
 const MIN = 60_000;
-const HOUR = 60 * MIN;
 
 export type Mode = "parked" | "driving" | "charging";
 
@@ -48,19 +48,9 @@ export const MIN_DELAY_MS = MIN;
 
 export type Due = Partial<Record<Endpoint, number>>;
 
-/** The send times still inside the last hour, oldest first. */
-export function prune(sent: readonly number[], now: number): number[] {
-  return sent.filter((t) => t > now - HOUR && t <= now).sort((a, b) => a - b);
-}
-
 /** How long until `count` more requests fit under the cap: 0 when they do now. */
 export function budgetWaitMs(sent: readonly number[], now: number, count = 1): number {
-  const recent = prune(sent, now);
-  const over = recent.length + count - HOURLY_CAP;
-  if (over <= 0) return 0;
-  // The oldest `over` requests have to leave the window first.
-  const leaving = recent[Math.min(over, recent.length) - 1];
-  return leaving === undefined ? HOUR : leaving + HOUR - now;
+  return rollingWaitMs(sent, now, HOURLY_CAP, count);
 }
 
 /** The reads due now: those whose time has come, or comes within `COALESCE_MS`. A read never made is due. */

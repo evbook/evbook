@@ -134,6 +134,25 @@ const MAX_DIGITS = 4;
  * and four digits are as far as a tick goes before it turns compact.
  */
 function axisFormat(locale: string | undefined, compact: boolean, digits: number, padded = false): Intl.NumberFormat {
+  const key = `${locale ?? ""}|${compact}|${digits}|${padded}`;
+  let cached = axisFormats.get(key);
+  if (!cached) {
+    cached = buildAxisFormat(locale, compact, digits, padded);
+    axisFormats.set(key, cached);
+  }
+  return cached;
+}
+
+// Kept, as the date formatters are: every axis of every chart asks for a few of
+// these on each draw, and building one is the expensive part of formatting.
+const axisFormats = new Map<string, Intl.NumberFormat>();
+
+function buildAxisFormat(
+  locale: string | undefined,
+  compact: boolean,
+  digits: number,
+  padded: boolean,
+): Intl.NumberFormat {
   const options: Intl.NumberFormatOptions = {
     maximumFractionDigits: digits,
     ...(padded ? { minimumFractionDigits: digits } : {}),

@@ -85,7 +85,7 @@ One module per concern, each with its spec beside it.
 
 | Module | Holds | Rules |
 |---|---|---|
-| `api.ts` | The client: one function per read, nothing else. `fetch` is injected for the fake. | No function that could send a command. Bound the body size and the time (`core/deadline.ts`). Return `{ ok, value, raw }` or `{ ok: false, error }`; never throw for an HTTP failure. |
+| `api.ts` | The client: one function per read, nothing else. `fetch` is injected for the fake. | No function that could send a command. Bound the body size and the time: send every request through `fetchJson` (`core/provider/http.ts`). Return `{ ok, value, raw }` or `{ ok: false, error }`; never throw for an HTTP failure. |
 | `errors.ts` | `classify(status, body, retryAfter)` → an error *kind*, and the words shown for each kind. | The maker's own message is for logs only: it can carry the VIN. What the owner reads is built from the kind. |
 | `normalize.ts` | Wire JSON → a patch of `Reading`s on the provider's view, and `VOLATILE_KEYS`. | **Absent is not zero**: a missing field, an unknown enum value or a wrong type is unknown, never `0`, `""` or `false`. **Coverage is explicit**: a section that answered clears the fields it omits; one that did not answer leaves the previous values standing. |
 | `pace.ts` | When to read next, by mode (parked, driving, charging), under the quota. | Keep an own cap below the maker's limit, with room for a connect check and a retry. The maker's rate-limit headers can only make it wait longer. |
@@ -99,6 +99,14 @@ Shared code lives in `src/core/provider/` and is **used, not copied**:
   no energy figure. Never state of charge times a guessed capacity.
 - [`snapshot.ts`](../src/core/provider/snapshot.ts) — `fingerprint`: what makes
   two raw answers the same. The provider supplies only `VOLATILE_KEYS`.
+- [`http.ts`](../src/core/provider/http.ts) — `fetchJson`, one request bounded
+  in time and size that never throws, and `retryAfterMs` (seconds or a date).
+- [`reading.ts`](../src/core/provider/reading.ts) — `Reading`, the JSON
+  readers, `position` (a plausible WGS84 point or null) and `mergeView`.
+- [`quota.ts`](../src/core/provider/quota.ts) — the rolling-hour guard under a
+  pace's own cap.
+- [`jwt.ts`](../src/core/provider/jwt.ts) — a token's claims, read without
+  trusting them (its expiry, its issuer).
 
 A provider's directory imports from `core/provider/`, `core/tesla/payload.ts`
 and the general helpers (`core/crypto.ts`, `core/convert.ts`,
@@ -131,7 +139,9 @@ Implements `ProviderPoller` ([`providerPoll.ts`](../src/actors/providerPoll.ts))
 Owner API, but it is the oldest and least typical poller (no snapshots, no
 pacing of its own, commands): read Škoda's or Pleos' as the example.
 
-Then add one line to `POLLERS`. **Do not edit `src/actors/vehicle.ts`**: if a
+Then add one line to `POLLERS`, and one to `DETAILS` beside it if a kept
+answer describes the car (model year, power, weights: what Settings shows).
+**Do not edit `src/actors/vehicle.ts`**: if a
 provider seems to need a branch there, the interface is what should grow.
 
 Rules that have each cost a bug or a quota:
@@ -159,6 +169,10 @@ Rules that have each cost a bug or a quota:
   `list` gives the provider's rows for Settings → Car accounts, `remove`
   forgets one. Removing must leave nothing waking for a car that can no longer
   be read (Škoda's switches the car's logging off and stops its actor).
+  `shell` says, for every page, whether the provider is connected outside the
+  `accounts` table and which of its accounts have stopped reading, worded for
+  the owner; `builtIn` names an account that has no row and is disconnected
+  from its own card.
   Register it in `ACCOUNT_ADAPTERS`. **Do not edit the body of `accounts.ts`.**
   A provider whose account is a pasted key kept in `<id>_keys` (Škoda, Pleos)
   gets both from `keyAccounts` in the same file, rather than writing them again.
@@ -176,8 +190,10 @@ release is never edited; a new one is added.
 
 - One entry in `MAKES` (`app/lib/makes.ts`). **Every word specific to the make
   lives there** (`needs`, `intro`, `addAnother`, `reconnect`), not in a page:
-  no `provider === "<id>"` in `app/pages/`. Mark it `beta: true` until it has
-  been proven on real cars.
+  no `provider === "<id>"` in `app/pages/`. `manage` says whether Settings
+  manages its accounts as rows there or sends the owner to its connect page,
+  and `releaseNotes` links a firmware version to the make's release notes, if
+  it has any. Mark it `beta: true` until it has been proven on real cars.
 - `app/components/<Id>Connect.tsx`, the whole of `/connect/<id>`, and one line
   in `CONNECTORS`.
 - A screen changed, so run `bun run e2e` and commit the refreshed screenshots.

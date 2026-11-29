@@ -1,6 +1,6 @@
 import type { PreferredRange, TripDto, TripLegDto, TripsDto, TripStopDto } from "@shared/api-types";
 import { consumptionPer100km } from "../../core/derive/consumption";
-import { haversineMeters } from "../../core/geo/geofence";
+import { haversineMeters } from "@shared/geofence";
 import {
   detectTrips,
   normalizeTripDrives,
@@ -17,7 +17,7 @@ import {
   START_REGION as DRIVE_START_REGION,
   energyExpr,
 } from "./drives";
-import { HAS_ENERGY, JOINS as CHARGE_JOINS, LABEL as CHARGE_LABEL } from "./charges";
+import { HAS_ENERGY } from "./charges";
 import type { SqlDatabase } from "../../platform/ports";
 
 /**
@@ -93,7 +93,6 @@ interface DriveRow {
 
 interface ChargeRow {
   start_at: number;
-  label: string | null;
   energy_kwh: number | null;
   cost_cents: number | null;
   start_battery_level: number | null;
@@ -310,10 +309,10 @@ export async function listTrips(db: SqlDatabase, filters: TripFilters): Promise<
 
   const charges = await db
     .prepare(
-      `SELECT cp.start_date_at AS start_at, ${CHARGE_LABEL} AS label,
+      `SELECT cp.start_date_at AS start_at,
               cp.charge_energy_added AS energy_kwh, cp.cost_cents AS cost_cents,
               cp.start_battery_level AS start_battery_level
-       FROM charging_processes cp ${CHARGE_JOINS}
+       FROM charging_processes cp
        WHERE cp.car_id = ? AND cp.end_date_at IS NOT NULL AND ${HAS_ENERGY}
          AND cp.start_date_at >= ? AND cp.start_date_at < ?
        ORDER BY cp.start_date_at, cp.id`,

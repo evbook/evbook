@@ -1,5 +1,5 @@
 import { estimateDriveOrigin, WAKE_WINDOW_MS } from "../core/driveOrigin";
-import { lastHeard, STALE_MS } from "./queries/dataHealth";
+import { abandoned, STALE_MS } from "./queries/dataHealth";
 import { Repo } from "./repo";
 import type { SqlDatabase } from "../platform/ports";
 
@@ -11,7 +11,12 @@ import type { SqlDatabase } from "../platform/ports";
  */
 
 const MAX_PER_RUN = 8;
-const THROTTLE_MS = 1_200;
+
+/**
+ * The gap kept between geocoding requests: Nominatim asks for at most one a
+ * second. A setting rather than a constant only so the specs need not sleep.
+ */
+export const geocodePacing = { throttleMs: 1_200 };
 
 /**
  * Spaces every geocoding request the sweeps make, not every point: resolving one
@@ -22,7 +27,7 @@ class PacedRepo extends Repo {
   private static lastRequestAt = 0;
 
   protected override async beforeGeocodeRequest(): Promise<void> {
-    const wait = PacedRepo.lastRequestAt + THROTTLE_MS - Date.now();
+    const wait = PacedRepo.lastRequestAt + geocodePacing.throttleMs - Date.now();
     // Not `scheduler.wait`: that global is workerd/Node-22+ only, and this module
     // must run on every provider.
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
@@ -210,10 +215,7 @@ export async function closeAbandonedSessions(
     `SELECT '${table}' AS tbl, ${alias}.id AS id, ${alias}.car_id AS car_id,
             ${alias}.start_date_at AS start_at, ${version} AS version
      FROM ${table} ${alias}
-     WHERE ${alias}.end_date_at IS NULL
-       AND (EXISTS (SELECT 1 FROM ${table} n
-                    WHERE n.car_id = ${alias}.car_id AND n.start_date_at > ${alias}.start_date_at)
-            OR ${lastHeard(table, alias)} < ?1)`;
+     WHERE ${abandoned(table, alias)}`;
 
   const rows = await db
     .prepare(

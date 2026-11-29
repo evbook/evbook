@@ -1,4 +1,4 @@
-import type { CarSummaryDto, Provider } from "@shared/api-types";
+import type { CarSummaryDto, Provider, VehicleDetailsDto } from "@shared/api-types";
 import type { FsmData } from "../core/fsm";
 import { fingerprint } from "../core/provider/snapshot";
 import type { VehicleData } from "../core/tesla/payload";
@@ -37,10 +37,9 @@ export type PassResult =
   /**
    * The car was read in full: as known now, in Tesla's shape. `nextAt` is when
    * to read next; without it the state machine's own cadence decides, which is
-   * the Owner API's (core/fsm.ts `INTERVALS`). `transition` is the poller's own
-   * note that its pace changed mode; the actor does not read it.
+   * the Owner API's (core/fsm.ts `INTERVALS`).
    */
-  | { kind: "event"; data: VehicleData; nextAt?: number; transition?: boolean }
+  | { kind: "event"; data: VehicleData; nextAt?: number }
   /**
    * Only whether the car is awake, from a read that never wakes it: what the
    * state machine's sleep and fake-wake rules run on. The state machine's
@@ -88,6 +87,19 @@ export interface ProviderPoller {
    * declared one. Providers are read-only by default: a new one has no `send`.
    */
   send?(car: PolledCar, command: CarCommand): Promise<CommandResult>;
+}
+
+/**
+ * Where a provider's kept answers say what the car is (the details Settings
+ * shows), for a maker that describes the car. Read from the latest raw answer
+ * rather than copied into `cars`, so a field added to the mapping later shows
+ * for answers already kept.
+ */
+export interface DetailsSource {
+  /** The `provider_snapshots` endpoint whose latest answer describes the car. */
+  endpoint: string;
+  /** The answer, parsed; null when it says nothing. */
+  read(raw: unknown): VehicleDetailsDto | null;
 }
 
 /** The last answer stored for one endpoint, kept in the poller's state so a repeat is recognised. */

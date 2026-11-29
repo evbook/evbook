@@ -2,23 +2,9 @@ import type { CarAttrs, ChargeAttrs, PositionAttrs, TyreAttrs } from "../core/te
 import { estimateDriveOrigin, type ParkedPoint } from "../core/driveOrigin";
 import { calculateEnergyAdded, calculateEnergyUsed, type ChargeSample } from "../core/derive/energy";
 import { repriceCharge } from "./pricing";
-import { findGeofence, type GeofenceLike } from "../core/geo/geofence";
-import {
-  POI_RADIUS_M,
-  ownPoiCategory,
-  poiLookup,
-  reverseLookup,
-  type AddressAttrs,
-  type PoiResult,
-} from "../core/geo/nominatim";
-import {
-  MAX_BATCH,
-  keyOf,
-  keyToCoordinate,
-  lookupElevations,
-  terrainKey,
-  type TerrainKey,
-} from "../core/geo/elevation";
+import { findGeofence, type GeofenceLike } from "@shared/geofence";
+import { geocodeAddress } from "./geocode";
+import { enrichDriveElevations } from "./terrain";
 import type { SqlDatabase, SqlStatement } from "../platform/ports";
 
 /**
@@ -98,27 +84,6 @@ const CHARGE_COLUMNS = [
   "battery_temp_min",
   "battery_temp_max",
 ] as const satisfies readonly (keyof ChargeAttrs)[];
-
-/**
- * Rows per D1 statement or batch. The terrain lookup binds two parameters per
- * row, so this keeps the widest of these queries inside D1's bound-parameter
- * ceiling with room to spare.
- */
-const D1_BATCH = 50;
-
-/**
- * What one drive close may spend on terrain lookups. Driving is polled every
- * 2.5 s, so a day's road trip is thousands of distinct coordinates, and the
- * lookups run inside the Durable Object that is closing the drive — where a
- * terrain service that has stopped answering would otherwise hold the close open
- * for its timeout, once per batch, for as long as the coordinates last.
- *
- * Hitting either bound leaves the rest of the drive without elevation rather
- * than delaying the close. The coordinates that did resolve are still written and
- * still cached, so driving the same road again picks up where this left off.
- */
-const ELEVATION_MAX_REQUESTS = 40;
-const ELEVATION_BUDGET_MS = 20_000;
 
 /** D1 rejects booleans; store them as 0/1. */
 function bind(value: unknown): string | number | null {
@@ -686,118 +651,10 @@ export class Repo {
    * cron repair pass retries those later, as TeslaMate's Repair worker does.
    */
   async resolveAddress(latitude: number | null, longitude: number | null): Promise<number | null> {
-    if (latitude == null || longitude == null) return null;
-
-    const language = await this.geocodeLanguage();
-    await this.beforeGeocodeRequest();
-    const address = await reverseLookup(latitude, longitude, language, this.geocoderBaseUrl);
-    if (!address) return null;
-
-    // Sometimes the first answer already is the POI: a coordinate inside a
-    // footprint gets the thing itself, name, road and classification in one
-    // response. Taking it as one means no second request — and no radius test,
-    // which the POI layer's answer for something airport-sized can only fail.
-    const own = ownPoiCategory(address);
-    if (own) return this.storeAddress(address, own, true);
-
-    // What is *there* beats the road it opens onto. A stop is remembered by the
-    // petrol station or the supermarket, not by a street that in this case does
-    // not even have a name — see POI_RADIUS_M for why the reach is bounded, and
-    // why it is shorter when a real street address is the thing being displaced.
-    const found = await this.resolvePoi(latitude, longitude, address, language);
-    const poi = found.asked ? found.poi : null;
-    return this.storeAddress(poi ?? address, poi?.poi_category ?? null, found.asked);
-  }
-
-  /**
-   * The named thing at a point, if one is near enough to be where the car was.
-   *
-   * Skipped when the primary answer is already a POI — Nominatim returns one
-   * directly whenever the coordinate falls inside its footprint, and asking again
-   * would be a second request for an answer already in hand.
-   */
-  private async resolvePoi(
-    latitude: number,
-    longitude: number,
-    address: AddressAttrs,
-    language: string,
-  ): Promise<PoiResult> {
-    // Already a POI as far as the address layer is concerned; nothing to add.
-    if (address.name && !address.road) return { asked: true, poi: null };
-    const hasStreet = address.road != null;
-    await this.beforeGeocodeRequest();
-    return poiLookup(
-      latitude,
-      longitude,
-      hasStreet ? POI_RADIUS_M.tight : POI_RADIUS_M.loose,
-      language,
-      this.geocoderBaseUrl,
-    );
-  }
-
-  /**
-   * Insert or reuse the row for one OSM object, and return its id.
-   *
-   * `poiAsked` records whether the POI layer actually answered. A row written
-   * while the geocoder was rate-limiting is left unmarked so the sweep can come
-   * back to it, rather than being retired on the strength of a 429.
-   */
-  private async storeAddress(
-    address: AddressAttrs,
-    poiCategory: string | null,
-    poiAsked: boolean,
-  ): Promise<number | null> {
-    const existing = await this.db
-      .prepare("SELECT id FROM addresses WHERE osm_id = ? AND osm_type = ?")
-      .bind(address.osm_id, address.osm_type)
-      .first<{ id: number }>();
-    if (existing) {
-      // A row first seen through the address layer and met again as a POI learns
-      // what it is; the reverse never happens, so this only ever adds.
-      if (poiCategory) {
-        await this.db
-          .prepare("UPDATE addresses SET poi_category = COALESCE(poi_category, ?) WHERE id = ?")
-          .bind(poiCategory, existing.id)
-          .run();
-      }
-      return existing.id;
-    }
-
-    const now = Date.now();
-    const columns: (keyof AddressAttrs)[] = [
-      "osm_id",
-      "osm_type",
-      "display_name",
-      "name",
-      "house_number",
-      "road",
-      "neighbourhood",
-      "city",
-      "county",
-      "postcode",
-      "state",
-      "state_district",
-      "country",
-      "latitude",
-      "longitude",
-      "raw",
-    ];
-    const inserted = await this.db
-      .prepare(
-        `INSERT INTO addresses (${columns.join(", ")}, poi_category, poi_checked_at, inserted_at, updated_at) ` +
-          `VALUES (${columns.map(() => "?").join(", ")}, ?, ?, ?, ?) ` +
-          "ON CONFLICT(osm_id, osm_type) DO UPDATE SET updated_at = excluded.updated_at RETURNING id",
-      )
-      .bind(...columns.map((c) => bind(address[c])), poiCategory, poiAsked ? now : null, now, now)
-      .first<{ id: number }>();
-    return inserted?.id ?? null;
-  }
-
-  private async geocodeLanguage(): Promise<string> {
-    const row = await this.db
-      .prepare("SELECT geocode_language FROM settings WHERE id = 1")
-      .first<{ geocode_language: string }>();
-    return row?.geocode_language ?? "en";
+    return geocodeAddress(this.db, latitude, longitude, {
+      baseUrl: this.geocoderBaseUrl,
+      beforeRequest: () => this.beforeGeocodeRequest(),
+    });
   }
 
   private async addressForPosition(positionId: number | null): Promise<number | null> {
@@ -821,98 +678,7 @@ export class Repo {
    * of thousands of requests.
    */
   async enrichElevations(driveId: number): Promise<{ filled: number; requests: number; skipped: number }> {
-    const points = await this.db
-      .prepare(
-        "SELECT id, latitude, longitude FROM positions " +
-          "WHERE drive_id = ? AND elevation IS NULL AND latitude IS NOT NULL AND longitude IS NOT NULL",
-      )
-      .bind(driveId)
-      .all<{ id: number; latitude: number; longitude: number }>();
-    if (points.results.length === 0) return { filled: 0, requests: 0, skipped: 0 };
-
-    const wanted = new Map<string, TerrainKey>();
-    for (const point of points.results) {
-      const key = terrainKey(point.latitude, point.longitude);
-      wanted.set(keyOf(key), key);
-    }
-
-    const { heights, requests, skipped } = await this.terrainFor([...wanted.values()]);
-
-    // One statement per position rather than a join: the cache is keyed on a
-    // rounded coordinate, and doing that rounding in SQL would have to match
-    // terrainKey exactly forever.
-    const updates = points.results
-      .map((point) => ({ point, height: heights.get(keyOf(terrainKey(point.latitude, point.longitude))) }))
-      .filter((row): row is { point: typeof row.point; height: number } => typeof row.height === "number");
-
-    for (let i = 0; i < updates.length; i += D1_BATCH) {
-      await this.db.batch(
-        updates
-          .slice(i, i + D1_BATCH)
-          .map((row) =>
-            this.db.prepare("UPDATE positions SET elevation = ? WHERE id = ?").bind(row.height, row.point.id),
-          ),
-      );
-    }
-
-    return { filled: updates.length, requests, skipped };
-  }
-
-  /**
-   * Heights for a set of terrain keys, cache first. Keys the cache already holds
-   * — including ones it holds as unanswerable — never go out over the network.
-   *
-   * `skipped` counts coordinates left unasked because this drive ran out of its
-   * request or time budget. Cache hits are free and never count against either.
-   */
-  private async terrainFor(
-    keys: readonly TerrainKey[],
-  ): Promise<{ heights: Map<string, number | null>; requests: number; skipped: number }> {
-    const heights = new Map<string, number | null>();
-    const missing: TerrainKey[] = [];
-
-    for (let i = 0; i < keys.length; i += D1_BATCH) {
-      const chunk = keys.slice(i, i + D1_BATCH);
-      const rows = await this.db
-        .prepare(
-          "SELECT lat_e4, lon_e4, elevation FROM terrain WHERE (lat_e4, lon_e4) IN " +
-            `(VALUES ${chunk.map(() => "(?, ?)").join(", ")})`,
-        )
-        .bind(...chunk.flatMap((key) => [key.latE4, key.lonE4]))
-        .all<{ lat_e4: number; lon_e4: number; elevation: number | null }>();
-      for (const row of rows.results) {
-        heights.set(keyOf({ latE4: row.lat_e4, lonE4: row.lon_e4 }), row.elevation);
-      }
-    }
-
-    for (const key of keys) if (!heights.has(keyOf(key))) missing.push(key);
-
-    let requests = 0;
-    let skipped = 0;
-    const now = Date.now();
-    const deadline = now + ELEVATION_BUDGET_MS;
-    for (let i = 0; i < missing.length; i += MAX_BATCH) {
-      const chunk = missing.slice(i, i + MAX_BATCH);
-      if (requests >= ELEVATION_MAX_REQUESTS || Date.now() >= deadline) {
-        skipped += missing.length - i;
-        break;
-      }
-      const answers = await lookupElevations(chunk.map(keyToCoordinate), this.elevationBaseUrl);
-      requests++;
-      // A failed batch is left out of the cache entirely, so the next drive over
-      // this road tries again. Only an answer gets remembered.
-      if (answers === null) continue;
-      await this.db.batch(
-        chunk.map((key, index) =>
-          this.db
-            .prepare("INSERT OR REPLACE INTO terrain (lat_e4, lon_e4, elevation, fetched_at) VALUES (?, ?, ?, ?)")
-            .bind(key.latE4, key.lonE4, answers[index] ?? null, now),
-        ),
-      );
-      chunk.forEach((key, index) => heights.set(keyOf(key), answers[index] ?? null));
-    }
-
-    return { heights, requests, skipped };
+    return enrichDriveElevations(this.db, driveId, this.elevationBaseUrl);
   }
 
   // ---- geofences ----

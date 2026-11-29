@@ -5,7 +5,7 @@ import * as u from "@/lib/units";
 import { cost, dateTimeSpan, eventDuration, happenedBetween, sameDay, number, timeSpan } from "@/lib/format";
 import { isWide } from "@shared/uncertainty";
 import { ReconstructedBadge } from "@/components/Reconstructed";
-import { releaseNotesUrl } from "@/lib/firmware";
+import { makeOf } from "@/lib/makes";
 import { Place, PlacePair } from "@/components/Place";
 import { StateSwatch } from "@/components/StateBand";
 import { Badge } from "@/components/ui/badge";
@@ -52,15 +52,15 @@ function detailPath(event: TimelineEventDto): string | null {
 }
 
 /** Where it happened: a route for a drive, a place for a charge, a version for an update. */
-function Where({ event }: { event: TimelineEventDto }) {
+function Where({ event, provider }: { event: TimelineEventDto; provider: string | undefined }) {
   /*
     An update's "where" is the version it installed, and the question that follows
     an install is always what changed in it — so the version links to its release
-    notes, the same link the overview card puts on the firmware the car is on now.
-    No link when the string does not parse as a release; see `releaseNotesUrl`.
+    notes where the make has them, the same link the overview card puts on the
+    firmware the car is on now.
   */
   if (event.kind === "update") {
-    const href = releaseNotesUrl(event.label);
+    const href = makeOf(provider)?.releaseNotes?.(event.label);
     if (href) {
       return (
         <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
@@ -114,7 +114,18 @@ function battery(event: TimelineEventDto): string {
   return `${number(event.startBatteryLevel, 0)} → ${number(event.endBatteryLevel, 0)} %`;
 }
 
-export function EventLog({ events, units, timezone }: { events: TimelineEventDto[]; units: Units; timezone: string }) {
+export function EventLog({
+  events,
+  units,
+  timezone,
+  provider,
+}: {
+  events: TimelineEventDto[];
+  units: Units;
+  timezone: string;
+  /** The car's make, which says where its firmware's release notes are. */
+  provider: string | undefined;
+}) {
   return (
     <Table>
       <TableHeader>
@@ -169,7 +180,7 @@ export function EventLog({ events, units, timezone }: { events: TimelineEventDto
                 )}
               </TableCell>
               <TableCell className="max-w-64 truncate">
-                <Where event={event} />
+                <Where event={event} provider={provider} />
               </TableCell>
               <TableCell className="text-right tabular-nums">{eventDuration(event, u.duration)}</TableCell>
               <TableCell className="text-right tabular-nums">{battery(event)}</TableCell>

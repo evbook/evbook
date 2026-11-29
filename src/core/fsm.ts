@@ -49,8 +49,8 @@ type DriveSub = { kind: "available" } | { kind: "unavailable"; n: number } | { k
 
 export type FsmState =
   | { name: "start" }
-  | { name: "asleep"; interval: number }
-  | { name: "offline"; interval: number }
+  | { name: "asleep" }
+  | { name: "offline" }
   | { name: "online" }
   | { name: "driving"; sub: DriveSub; driveId: number | null }
   | { name: "charging"; cprocId: number }
@@ -116,8 +116,6 @@ export interface Decision {
   /** Reset `lastUsedAt` — the car showed activity. */
   resetLastUsed?: boolean;
   stateChanged?: boolean;
-  /** Reason a manual suspend request was refused. */
-  suspendBlocker?: Blocker;
   /**
    * The payload was older than the last one processed and was ignored: the
    * executor keeps everything it knew (last response, quiet readings, probe
@@ -307,7 +305,7 @@ function handleProbe(data: FsmData, probed: "online" | "asleep" | "offline", now
           { type: "log", level: "info", message: `Start / ${kind}` },
           { type: "start_state", state: kind, at: now },
         ],
-        next: { name: kind, interval: INTERVALS.asleep },
+        next: { name: kind },
         scheduleS: INTERVALS.fallback,
         stateChanged: true,
       };
@@ -318,15 +316,7 @@ function handleProbe(data: FsmData, probed: "online" | "asleep" | "offline", now
         // asleep <-> offline transitions go through :start so a state row opens.
         return { effects: [], next: { name: "start" }, scheduleS: INTERVALS.fallback };
       }
-      if (state.interval >= INTERVALS.asleep) {
-        return { effects: [], next: state, scheduleS: INTERVALS.asleep };
-      }
-      // Backoff ramp used after a manual resume: 1, 2, 4, ... 60 s.
-      return {
-        effects: [],
-        next: { name: kind, interval: Math.min(state.interval * 2, INTERVALS.asleep) },
-        scheduleS: state.interval,
-      };
+      return { effects: [], next: state, scheduleS: INTERVALS.asleep };
     }
 
     case "suspended":
@@ -548,7 +538,6 @@ function tryToSuspend(
       // `unlocked` is the one blocker that does not count as activity, so the
       // idle timer keeps running while the car sits unlocked.
       resetLastUsed: blocker !== "unlocked",
-      suspendBlocker: blocker,
     };
   }
 

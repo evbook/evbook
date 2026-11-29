@@ -309,6 +309,21 @@ describe("charge sorting and ranges", () => {
     expect(byCost.charges.map((c) => c.costCents)).toEqual([1500, 300, null]);
   });
 
+  it("sorts by peak power, sessions without samples last in both directions", async () => {
+    const cookie = await login();
+    await seedSortableCharges();
+    const ids = (await getJson<ChargeListDto>(cookie, "/api/v1/charges?sort=date&dir=asc")).charges.map((c) => c.id);
+    await env.DB.prepare("UPDATE charges SET charger_power = 50 WHERE charging_process_id = ?").bind(ids[0]).run();
+    await env.DB.prepare("DELETE FROM charges WHERE charging_process_id = ?").bind(ids[1]).run();
+
+    const asc = await getJson<ChargeListDto>(cookie, "/api/v1/charges?sort=power&dir=asc");
+    expect(asc.charges.map((c) => c.maxPowerKw)).toEqual([11, 50, null]);
+    const desc = await getJson<ChargeListDto>(cookie, "/api/v1/charges?sort=power&dir=desc");
+    expect(desc.charges.map((c) => c.maxPowerKw)).toEqual([50, 11, null]);
+    const byCost = await getJson<ChargeListDto>(cookie, "/api/v1/charges?sort=cost&dir=asc");
+    expect(byCost.charges.map((c) => c.costCents)).toEqual([300, 1500, null]);
+  });
+
   it("filters on an energy window", async () => {
     const cookie = await login();
     await seedSortableCharges();

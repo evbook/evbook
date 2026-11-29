@@ -1,30 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { CarDto, GeofenceDto, GlobalSettingsDto, VersionInfoDto } from "@shared/api-types";
-import { DEFAULT_CURRENCY } from "@shared/currency";
 import { api } from "@/lib/api";
-
-/**
- * What a page formats with while the settings request is still in flight.
- *
- * Pages draw their frame — headings, tiles, table headers — before any query
- * answers, and the formatters need a settings object to be called at all. This
- * one must only ever be handed placeholders: every page holds its real figures
- * back until `settings.data` is in, so a kilometre default can never briefly
- * relabel a miles user's numbers.
- */
-export const PENDING_SETTINGS: GlobalSettingsDto = {
-  unitOfLength: "km",
-  unitOfTemperature: "C",
-  unitOfPressure: "bar",
-  currency: DEFAULT_CURRENCY,
-  preferredRange: "rated",
-  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  timezoneChosen: true,
-  geocodeLanguage: "en",
-  telemetryLevel: "off",
-  documentStorage: "database",
-  documentBucket: null,
-};
 
 /** Global settings drive every unit and date format, so most pages need them. */
 export function useAppSettings() {
@@ -33,6 +9,16 @@ export function useAppSettings() {
     queryFn: () => api<GlobalSettingsDto>("/api/v1/settings"),
     staleTime: 60_000,
   });
+}
+
+/**
+ * The settings, for a page inside `Shell`. The shell renders no page until they
+ * are in — a failure gets its own message and a retry — so a page there never
+ * has to draw against placeholder units or the browser's time zone. Outside the
+ * shell (the first-run import and connect screens) use `useAppSettings`.
+ */
+export function useSettings(): GlobalSettingsDto {
+  return useAppSettings().data!;
 }
 
 /**

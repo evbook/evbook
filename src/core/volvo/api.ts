@@ -1,4 +1,4 @@
-import { isTimeout, withDeadline } from "../deadline";
+import { fetchJson } from "../provider/http";
 import { classify, type VolvoError } from "./errors";
 
 /**
@@ -27,7 +27,6 @@ export type Endpoint =
   | "details"
   | "engine-status"
   | "odometer"
-  | "statistics"
   | "diagnostics"
   | "brakes"
   | "engine"
@@ -36,11 +35,10 @@ export type Endpoint =
   | "doors"
   | "windows"
   | "energy-state"
-  | "energy-capabilities"
   | "location";
 
 export function apiOf(endpoint: Endpoint): VolvoApi {
-  if (endpoint === "energy-state" || endpoint === "energy-capabilities") return "energy";
+  if (endpoint === "energy-state") return "energy";
   if (endpoint === "location") return "location";
   return "connected-vehicle";
 }
@@ -52,8 +50,6 @@ export function pathOf(endpoint: Endpoint, vin: string): string {
       return `/connected-vehicle/v2/vehicles/${v}`;
     case "energy-state":
       return `/energy/v2/vehicles/${v}/state`;
-    case "energy-capabilities":
-      return `/energy/v2/vehicles/${v}/capabilities`;
     case "location":
       return `/location/v1/vehicles/${v}/location`;
     default:
@@ -68,8 +64,6 @@ export interface Credentials {
 
 export type ApiResult<T> = { ok: true; value: T; raw: string } | { ok: false; error: VolvoError };
 
-/** Observed bodies are under 4 KiB; anything near this is not an answer. */
-const MAX_BODY = 1 << 20;
 const TIMEOUT_MS = 30_000;
 /** A key minutes old is refused at random for its first hour: try it again. */
 const KEY_ATTEMPTS = 3;
@@ -111,36 +105,21 @@ export class VolvoClient {
 
   private async once(api: VolvoApi, path: string, creds: Credentials): Promise<ApiResult<unknown>> {
     this.calls[api] += 1;
-    try {
-      return await withDeadline(TIMEOUT_MS, async (signal) => {
-        const res = await this.fetchImpl(`${this.host}${path}`, {
-          headers: {
-            authorization: `Bearer ${creds.token}`,
-            "vcc-api-key": creds.apiKey,
-            accept: "application/json",
-          },
-          signal,
-        });
-        const body = await res.text();
-        if (body.length > MAX_BODY) {
-          return { ok: false, error: { kind: "unavailable", status: res.status, message: "response too large" } };
-        }
-        if (!res.ok) return { ok: false, error: classify(res.status, body, res.headers.get("retry-after")) };
-        try {
-          return { ok: true, value: JSON.parse(body) as unknown, raw: body };
-        } catch {
-          return { ok: false, error: { kind: "unavailable", status: res.status, message: "response is not JSON" } };
-        }
-      });
-    } catch (error) {
-      return {
-        ok: false,
-        error: {
-          kind: "unavailable",
-          status: 0,
-          message: isTimeout(error) ? "timed out" : error instanceof Error ? error.message : String(error),
-        },
-      };
+    const answer = await fetchJson(
+      this.fetchImpl,
+      `${this.host}${path}`,
+      {
+        headers: { authorization: `Bearer ${creds.token}`, "vcc-api-key": creds.apiKey, accept: "application/json" },
+      },
+      TIMEOUT_MS,
+    );
+    switch (answer.kind) {
+      case "json":
+        return { ok: true, value: answer.value, raw: answer.text };
+      case "status":
+        return { ok: false, error: classify(answer.status, answer.text, answer.headers.get("retry-after")) };
+      case "failed":
+        return { ok: false, error: { kind: "unavailable", status: answer.status, message: answer.message } };
     }
   }
 }

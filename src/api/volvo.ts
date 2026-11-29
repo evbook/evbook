@@ -135,6 +135,18 @@ export const volvoAccounts: AccountAdapter = {
     };
     return [account];
   },
+  builtIn: [VOLVO_ACCOUNT],
+  async shell(env) {
+    const volvo = await env.actors.volvo().status();
+    return {
+      // Credentials saved but no consent yet still counts: the owner is mid-way
+      // through connecting, and the app's Settings is where that finishes.
+      connected: volvo.configured,
+      notices: volvo.reauthReason
+        ? [{ text: "Volvo: the Volvo ID sign-in has lapsed. Sign in again to keep logging.", to: "/connect/volvo" }]
+        : [],
+    };
+  },
 };
 
 export const volvoRoutes = new Hono<{ Bindings: AppEnv }>()

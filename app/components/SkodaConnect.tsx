@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import type { SkodaCarDto } from "@shared/api-types";
 import { api, ApiRequestError } from "@/lib/api";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDate } from "@/lib/datetime";
+import { KeyActions, useKeyAccountsRefresh } from "@/components/KeyAccount";
 
 const KEYS_URL = "https://go.skoda.eu/api-keys";
 
@@ -17,19 +18,13 @@ const KEYS_URL = "https://go.skoda.eu/api-keys";
  * The whole of `/connect/skoda`, on a first run and after.
  */
 export function SkodaConnect({ timezone, onConnected }: { timezone: string; onConnected?: () => void }) {
-  const queryClient = useQueryClient();
   const cars = useQuery({ queryKey: ["skoda"], queryFn: () => api<SkodaCarDto[]>("/api/v1/skoda") });
   const [vin, setVin] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ["skoda"] });
-    void queryClient.invalidateQueries({ queryKey: ["accounts"] });
-    void queryClient.invalidateQueries({ queryKey: ["cars"] });
-    void queryClient.invalidateQueries({ queryKey: ["session"] });
-  };
+  const refresh = useKeyAccountsRefresh("skoda");
 
   const connect = useMutation({
     mutationFn: () =>
@@ -133,7 +128,6 @@ export function SkodaConnect({ timezone, onConnected }: { timezone: string; onCo
 
 function SkodaCarRow({ car, timezone, onChanged }: { car: SkodaCarDto; timezone: string; onChanged: () => void }) {
   const [replacing, setReplacing] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -151,10 +145,6 @@ function SkodaCarRow({ car, timezone, onChanged }: { car: SkodaCarDto; timezone:
     },
     onError: (err) =>
       setError(err instanceof ApiRequestError && err.message ? err.message : "Škoda did not accept the key."),
-  });
-  const remove = useMutation({
-    mutationFn: () => api(`/api/v1/accounts/${encodeURIComponent(car.account)}`, { method: "DELETE" }),
-    onSuccess: onChanged,
   });
 
   const badge = car.refusedReason
@@ -179,7 +169,7 @@ function SkodaCarRow({ car, timezone, onChanged }: { car: SkodaCarDto; timezone:
         </dd>
       </dl>
       {car.lastError && <p className="text-destructive">{car.lastError}</p>}
-      {replacing ? (
+      {replacing && (
         <form
           className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
@@ -205,36 +195,15 @@ function SkodaCarRow({ car, timezone, onChanged }: { car: SkodaCarDto; timezone:
             Cancel
           </Button>
         </form>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant={car.refusedReason || car.expiring ? "default" : "outline"}
-            size="sm"
-            onClick={() => setReplacing(true)}
-          >
-            Replace key
-          </Button>
-          {confirmRemove ? (
-            <>
-              <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={() => remove.mutate()}>
-                Yes, remove
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setConfirmRemove(false)}>
-                Keep
-              </Button>
-            </>
-          ) : (
-            <Button variant="ghost" size="sm" onClick={() => setConfirmRemove(true)}>
-              Remove
-            </Button>
-          )}
-        </div>
       )}
-      {confirmRemove && (
-        <p className="text-xs text-muted-foreground">
-          The key is forgotten and the car stops being logged. Its history stays.
-        </p>
-      )}
+      <KeyActions
+        account={car.account}
+        replacing={replacing}
+        urgent={Boolean(car.refusedReason || car.expiring)}
+        onReplace={() => setReplacing(true)}
+        onRemoved={onChanged}
+        removeNote="The key is forgotten and the car stops being logged. Its history stays."
+      />
       {error && <p className="text-destructive">{error}</p>}
     </li>
   );

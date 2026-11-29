@@ -96,7 +96,7 @@ describe("cars and summaries", () => {
   it("404s a car id no car has, without reaching an actor for it", async () => {
     const cookie = await login();
     expect((await authed(cookie, "/api/v1/cars/424242/summary")).status).toBe(404);
-    expect((await authed(cookie, "/api/v1/cars/-1/logging/resume", { method: "PUT" })).status).toBe(404);
+    expect((await authed(cookie, "/api/v1/cars/424242/logging/resume", { method: "PUT" })).status).toBe(404);
     expect((await authed(cookie, "/api/v1/cars/424242/wake", { method: "POST" })).status).toBe(404);
   });
 
@@ -104,6 +104,8 @@ describe("cars and summaries", () => {
     const cookie = await login();
     expect((await authed(cookie, "/api/v1/cars/nope/wake", { method: "POST" })).status).toBe(400);
     expect((await authed(cookie, "/api/v1/cars/nope/navigation", { method: "POST" })).status).toBe(400);
+    expect((await authed(cookie, "/api/v1/cars/-1/logging/resume", { method: "PUT" })).status).toBe(400);
+    expect((await authed(cookie, "/api/v1/cars/0/summary")).status).toBe(400);
   });
 
   it("refuses to wake a car that is not being logged", async () => {

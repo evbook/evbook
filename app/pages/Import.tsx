@@ -5,7 +5,7 @@ import type { CarDto, ImportJobDto, ImportRecordDto, ImportSourceDto } from "@sh
 import { fileBundle } from "../../src/core/import/bundle";
 import { detectSources } from "../../src/core/import/sources";
 import type { SourceDetection } from "../../src/core/import/types";
-import { api, ApiRequestError } from "@/lib/api";
+import { api, ApiRequestError, uploadWithProgress } from "@/lib/api";
 import { number } from "@/lib/format";
 import { DEFAULT_UNITS, distance } from "@/lib/units";
 import { useAppSettings } from "@/hooks/useAppSettings";
@@ -640,38 +640,6 @@ async function uploadInParts(
   return started!;
 }
 
-/**
- * `fetch` cannot report how much of a body has gone out, and an export is big
- * enough that a user deserves to see it move — so the upload goes through
- * XMLHttpRequest.
- */
-function upload(url: string, file: Blob, onProgress: (percent: number) => void): Promise<ImportJobDto> {
-  return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    request.open("POST", url);
-    request.setRequestHeader("content-type", "application/octet-stream");
-    request.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) onProgress(event.loaded / event.total);
-    });
-    request.addEventListener("load", () => {
-      const body = parse(request.responseText);
-      if (request.status >= 200 && request.status < 300) resolve(body as ImportJobDto);
-      else {
-        const error = body as { error?: string; message?: string };
-        reject(new ApiRequestError(request.status, error?.error ?? `http_${request.status}`, error?.message));
-      }
-    });
-    request.addEventListener("error", () => reject(new Error("the upload failed")));
-    request.addEventListener("abort", () => reject(new Error("the upload was cancelled")));
-    onProgress(0);
-    request.send(file);
-  });
-}
-
-function parse(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
+function upload(url: string, part: Blob, onProgress: (fraction: number) => void): Promise<ImportJobDto> {
+  return uploadWithProgress<ImportJobDto>(url, part, "application/octet-stream", onProgress);
 }

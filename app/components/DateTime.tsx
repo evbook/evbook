@@ -1,4 +1,4 @@
-import { PENDING_SETTINGS, useAppSettings } from "@/hooks/useAppSettings";
+import { useAppSettings } from "@/hooks/useAppSettings";
 import { formatDate, type DateFormat } from "@/lib/datetime";
 
 /**
@@ -23,7 +23,9 @@ export function DateTime({
   className?: string;
 }) {
   const settings = useAppSettings();
-  const zone = timezone ?? settings.data?.timezone ?? PENDING_SETTINGS.timezone;
+  // The browser's zone only outside the shell (the first-run screens), where
+  // settings may not have loaded.
+  const zone = timezone ?? settings.data?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (at == null || !Number.isFinite(at)) return className ? <span className={className}>–</span> : "–";
   return (
     <time dateTime={new Date(at).toISOString()} className={className}>

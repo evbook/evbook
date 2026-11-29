@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { HOURLY_CAP, PACE_MS, budgetWaitMs, intervalFor, nextDelayMs, prune } from "./pace";
+import { HOURLY_CAP, PACE_MS, budgetWaitMs, intervalFor, nextDelayMs } from "./pace";
 
 const MIN = 60_000;
 const NOW = 10_000_000;
@@ -27,9 +27,5 @@ describe("pace", () => {
 
   it("waits for Škoda's window when Škoda says nothing is left", () => {
     expect(nextDelayMs({ mode: "driving", settleLeft: 0, sent: [], now: NOW, serverWaitMs: 40 * MIN })).toBe(40 * MIN);
-  });
-
-  it("forgets sends older than an hour", () => {
-    expect(prune([NOW - 61 * MIN, NOW - 59 * MIN, NOW], NOW)).toEqual([NOW - 59 * MIN, NOW]);
   });
 });

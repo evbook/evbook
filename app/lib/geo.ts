@@ -1,4 +1,4 @@
-import { haversineMeters } from "../../src/core/geo/geofence";
+import { haversineMeters } from "@shared/geofence";
 
 /** A place on the route the cursor marker can stand, and which way it faces. */
 export interface RouteCursor {
@@ -63,13 +63,13 @@ export function routeCursorAt(points: MaybePoint[], index: number): RouteCursor 
  * report every few seconds while driving and a Pleos car about every minute or
  * two; a Volvo refreshes its position about every five minutes, if at all.
  */
-export const UNRECORDED_AFTER_MS = 3 * 60_000;
+const UNRECORDED_AFTER_MS = 3 * 60_000;
 
 /**
  * How far the car must have moved across such a wait for the straight line to
  * matter. Without it, the few metres after a long red light would be dashed.
  */
-export const UNRECORDED_BEYOND_M = 250;
+const UNRECORDED_BEYOND_M = 250;
 
 type TimedPoint = Point & { at: number };
 

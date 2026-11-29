@@ -1,4 +1,4 @@
-import { num, obj, reading, str, time, type Json, type Reading } from "../provider/reading";
+import { num, obj, position, reading, str, time, type Json, type Reading } from "../provider/reading";
 import type { Endpoint } from "./api";
 
 /**
@@ -51,8 +51,6 @@ export interface PleosView {
   targetAc?: Reading<number> | null;
   targetDc?: Reading<number> | null;
   minutesLeft?: Reading<number> | null;
-  /** `charge.batteryCapacity` as stated. The unit is not documented (one car suggests kJ); never used as kWh. */
-  capacityStated?: Reading<number> | null;
   // driving
   ignition?: Reading<boolean> | null;
   /** `ign3`: the high-voltage system is on, the car ready to drive. */
@@ -70,18 +68,7 @@ export interface PleosView {
 
 /** The fields each endpoint answers for: an answer clears those of them it leaves out. */
 export const OWNED: Record<Endpoint, readonly (keyof PleosView)[]> = {
-  batteries: [
-    "soc",
-    "plug",
-    "chargeStatus",
-    "activity",
-    "chargingFlag",
-    "dc",
-    "targetAc",
-    "targetDc",
-    "minutesLeft",
-    "capacityStated",
-  ],
+  batteries: ["soc", "plug", "chargeStatus", "activity", "chargingFlag", "dc", "targetAc", "targetDc", "minutesLeft"],
   driving: ["ignition", "ready", "inPark", "odometerKm"],
   locations: ["position", "heading", "speedKmh"],
   powertrains: ["rangeKm"],
@@ -168,7 +155,6 @@ function batteries(data: Json, at: number | null, seen: number, unknown: string[
   if (status !== null && !(status in ACTIVITY) && status !== "invalid") unknown.push(`charge.status:${status}`);
   const targets = obj(charge?.targetStateOfCharge);
   const minutes = numeric(charge?.remainTime);
-  const capacity = numeric(charge?.batteryCapacity);
   return {
     soc: reading(percent(charge?.stateOfCharge), at, seen),
     plug: reading<Plug>(
@@ -183,7 +169,6 @@ function batteries(data: Json, at: number | null, seen: number, unknown: string[
     targetAc: reading(percent(targets?.standard), at, seen),
     targetDc: reading(percent(targets?.quick), at, seen),
     minutesLeft: reading(minutes !== null && minutes >= 0 && minutes < 65_535 ? minutes : null, at, seen),
-    capacityStated: reading(capacity !== null && capacity > 0 ? capacity : null, at, seen),
   };
 }
 
@@ -205,10 +190,7 @@ function locations(data: Json, at: number | null, seen: number, unknown: string[
   const type = location?.type;
   // 0 is WGS84. 1 (Bessel) and 2 (CoordShift) are other datums: not plotted as WGS84 without a transform.
   const wgs84 = type === 0 || type === "0";
-  const lat = num(location?.latitude);
-  const lon = num(location?.longitude);
-  const valid =
-    wgs84 && lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
+  const place = wgs84 ? position(num(location?.latitude), num(location?.longitude)) : null;
   const heading = num(location?.heading);
   const speed = obj(location?.speed);
   const speedValue = numeric(speed?.value);
@@ -220,8 +202,8 @@ function locations(data: Json, at: number | null, seen: number, unknown: string[
     else if (speedUnit !== "invalid") unknown.push(`speed.unit:${speedUnit}`);
   }
   return {
-    position: reading(valid ? { lat, lon } : null, at, seen),
-    heading: reading(valid && heading !== null && heading >= 0 && heading <= 360 ? heading : null, at, seen),
+    position: reading(place, at, seen),
+    heading: reading(place && heading !== null && heading >= 0 && heading <= 360 ? heading : null, at, seen),
     speedKmh: reading(speedKmh, at, seen),
   };
 }
@@ -249,10 +231,6 @@ export function normalize(endpoint: Endpoint, body: unknown, seen: number): Norm
   // Coverage: every owned field is in the patch, null where the answer did not have it.
   for (const key of OWNED[endpoint]) if (!(key in patch)) (patch as Record<string, unknown>)[key] = null;
   return { patch, sentAt, unknown };
-}
-
-export function mergeView(view: PleosView, patch: PleosView): PleosView {
-  return { ...view, ...patch };
 }
 
 /** A car clock this far ahead of EVBook's is not believed (a Kia's reported extra summer hour, say). */

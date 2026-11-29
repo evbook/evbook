@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
-import { queryNumber } from "./query";
+import { queryNumber, routeId } from "./query";
 import { getCharge, getChargeSamplesForExport, listChargeMapPoints, listCharges } from "../db/queries/charges";
 import { toCsv } from "./csv";
 import { readGlobalSettings } from "./settings";
@@ -60,8 +60,8 @@ export const chargeRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   .get("/charges/:id", async (c) => {
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
     const settings = await readGlobalSettings(c.env.DB);
     const charge = await getCharge(c.env.DB, id, settings.preferredRange);
     return charge ? c.json(charge) : c.json({ error: "not_found" }, 404);
@@ -73,8 +73,8 @@ export const chargeRoutes = new Hono<{ Bindings: AppEnv }>()
    * leads; date_at stays beside it for anything that joins back to the tables.
    */
   .get("/charges/:id/csv", async (c) => {
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
     const track = await getChargeSamplesForExport(c.env.DB, id);
     if (!track) return c.json({ error: "not_found" }, 404);
 
@@ -89,8 +89,8 @@ export const chargeRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   .put("/charges/:id/cost", async (c) => {
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
     const parsed = CostPatch.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
 

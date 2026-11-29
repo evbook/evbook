@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CarDto, DocumentCategory, DocumentDto } from "@shared/api-types";
-import { api, ApiRequestError } from "@/lib/api";
+import { api, ApiRequestError, uploadWithProgress } from "@/lib/api";
 import { prepareDocument } from "@/lib/image";
 import { number } from "@/lib/format";
 import { useCar } from "@/hooks/useCar";
@@ -115,8 +115,11 @@ function UploadCard({ car }: { car: CarDto | null }) {
     try {
       const prepared = await prepareDocument(file);
       const params = new URLSearchParams({ car: carId, category, filename: prepared.name });
-      const dto = await upload(`/api/v1/documents?${params}`, prepared, (percent) =>
-        setUploading({ name: prepared.name, percent }),
+      const dto = await uploadWithProgress<DocumentDto>(
+        `/api/v1/documents?${params}`,
+        prepared.blob,
+        prepared.contentType,
+        (percent) => setUploading({ name: prepared.name, percent }),
       );
       // The preview rides behind the document; a document without one just
       // shows a placeholder tile, so a failure here is not worth reporting.
@@ -299,40 +302,4 @@ function sizeLabel(bytes: number): string {
 function typeLabel(contentType: string): string {
   if (contentType === "application/pdf") return "PDF";
   return contentType.replace("image/", "").toUpperCase();
-}
-
-/**
- * XMLHttpRequest rather than fetch, for the same reason the history import
- * uses it: fetch cannot report how much of the body has gone out.
- */
-function upload(
-  url: string,
-  prepared: { blob: Blob; contentType: string },
-  onProgress: (percent: number) => void,
-): Promise<DocumentDto> {
-  return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    request.open("POST", url);
-    request.setRequestHeader("content-type", prepared.contentType);
-    request.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) onProgress(event.loaded / event.total);
-    });
-    request.addEventListener("load", () => {
-      let body: unknown = null;
-      try {
-        body = JSON.parse(request.responseText);
-      } catch {
-        // a non-JSON error body falls through to the generic code below
-      }
-      if (request.status >= 200 && request.status < 300) resolve(body as DocumentDto);
-      else {
-        const error = body as { error?: string; message?: string } | null;
-        reject(new ApiRequestError(request.status, error?.error ?? `http_${request.status}`, error?.message));
-      }
-    });
-    request.addEventListener("error", () => reject(new Error("the upload failed")));
-    request.addEventListener("abort", () => reject(new Error("the upload was cancelled")));
-    onProgress(0);
-    request.send(prepared.blob);
-  });
 }

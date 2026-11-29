@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeAbandonedSessions, repairDriveOrigins, repairMissingAddresses } from "./repair";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeAbandonedSessions, geocodePacing, repairDriveOrigins, repairMissingAddresses } from "./repair";
 import { WAKE_WINDOW_MS } from "../core/driveOrigin";
 
 /**
@@ -14,6 +14,15 @@ const CAR_ID = 31;
 const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
 const LAST_YEAR = NOW - 300 * 24 * HOUR;
+
+// Every sweep paces its geocoding; only the spec about pacing needs to wait for it.
+const THROTTLE_MS = geocodePacing.throttleMs;
+beforeAll(() => {
+  geocodePacing.throttleMs = 0;
+});
+afterAll(() => {
+  geocodePacing.throttleMs = THROTTLE_MS;
+});
 
 async function reset() {
   for (const table of ["charges", "charging_processes", "positions", "drives", "states", "updates", "cars"]) {
@@ -350,7 +359,12 @@ describe("address repair", () => {
     vi.unstubAllGlobals();
   });
 
-  it("spaces every geocoding request, the address and the POI lookup alike", { timeout: 20_000 }, async () => {
+  it("keeps to Nominatim's one request a second", () => {
+    expect(THROTTLE_MS).toBeGreaterThanOrEqual(1_000);
+  });
+
+  it("spaces every geocoding request, the address and the POI lookup alike", async () => {
+    geocodePacing.throttleMs = 300;
     const at: number[] = [];
     vi.stubGlobal("fetch", () => {
       at.push(Date.now());
@@ -380,9 +394,13 @@ describe("address repair", () => {
       .bind(CAR_ID, LAST_YEAR, LAST_YEAR + HOUR, start!.id, start!.id)
       .run();
 
-    await repairMissingAddresses(env.DB, "http://geocoder.test");
+    try {
+      await repairMissingAddresses(env.DB, "http://geocoder.test");
+    } finally {
+      geocodePacing.throttleMs = 0;
+    }
 
     expect(at.length).toBeGreaterThanOrEqual(2);
-    for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(1_000);
+    for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(250);
   });
 });

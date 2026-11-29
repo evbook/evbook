@@ -1,4 +1,4 @@
-import { isTimeout, withDeadline } from "../deadline";
+import { fetchJson } from "../provider/http";
 import { classify, type SkodaError } from "./errors";
 
 /**
@@ -41,8 +41,6 @@ export interface RateInfo {
 export type ReadResult =
   { ok: true; value: unknown; raw: string; rate: RateInfo } | { ok: false; error: SkodaError; rate: RateInfo };
 
-/** Observed answers are a few KiB; anything near this is not an answer. */
-const MAX_BODY = 1 << 20;
 const TIMEOUT_MS = 30_000;
 
 function int(value: string | null): number | null {
@@ -79,43 +77,20 @@ export class SkodaClient {
       return { ok: false, error: { kind: "bad_request", status: 0, message: "not a VIN" }, rate: NO_RATE };
     }
     this.calls += 1;
-    try {
-      return await withDeadline(TIMEOUT_MS, async (signal) => {
-        const res = await this.fetchImpl(`${this.host}${path}?include=${INCLUDE.join(",")}`, {
-          method: "GET",
-          headers: { "x-api-key": apiKey, accept: "application/json", "accept-encoding": "gzip" },
-          signal,
-        });
-        const rate = rateOf(res.headers);
-        const body = await res.text();
-        if (body.length > MAX_BODY) {
-          return {
-            ok: false,
-            error: { kind: "unavailable", status: res.status, message: "response too large" },
-            rate,
-          };
-        }
-        if (!res.ok) return { ok: false, error: classify(res.status, body, res.headers.get("retry-after")), rate };
-        try {
-          return { ok: true, value: JSON.parse(body) as unknown, raw: body, rate };
-        } catch {
-          return {
-            ok: false,
-            error: { kind: "unavailable", status: res.status, message: "response is not JSON" },
-            rate,
-          };
-        }
-      });
-    } catch (error) {
-      return {
-        ok: false,
-        error: {
-          kind: "unavailable",
-          status: 0,
-          message: isTimeout(error) ? "timed out" : error instanceof Error ? error.message : String(error),
-        },
-        rate: NO_RATE,
-      };
+    const answer = await fetchJson(
+      this.fetchImpl,
+      `${this.host}${path}?include=${INCLUDE.join(",")}`,
+      { method: "GET", headers: { "x-api-key": apiKey, accept: "application/json", "accept-encoding": "gzip" } },
+      TIMEOUT_MS,
+    );
+    const rate = answer.headers ? rateOf(answer.headers) : NO_RATE;
+    switch (answer.kind) {
+      case "json":
+        return { ok: true, value: answer.value, raw: answer.text, rate };
+      case "status":
+        return { ok: false, error: classify(answer.status, answer.text, answer.headers.get("retry-after")), rate };
+      case "failed":
+        return { ok: false, error: { kind: "unavailable", status: answer.status, message: answer.message }, rate };
     }
   }
 }

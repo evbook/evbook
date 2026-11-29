@@ -210,7 +210,7 @@ duration around the clock and complicates the FSM. Consequences:
 
 ### 3.4 Geofence matching without `earthdistance`
 
-[`src/core/geo/geofence.ts`](../src/core/geo/geofence.ts) ports
+[`shared/geofence.ts`](../shared/geofence.ts) ports
 `within_geofence?` as a bounding-box prefilter (box derived from the radius in
 metres-per-degree at the geofence's latitude) plus an exact haversine test in
 TS; the nearest match wins. Geofence counts are tiny, so even a full scan per
@@ -474,11 +474,17 @@ rest of the code names none of them:
   `minDelayMs` floor (zero for Tesla's 2.5 s drive loop, a minute for the
   rest) and an optional `send` for the two commands Tesla takes.
 - **`AccountAdapter`** (`src/api/accountAdapter.ts`): `list` and `remove`, for
-  Settings → Car accounts. `accounts.ts` asks each provider's in turn.
+  Settings → Car accounts, and `shell`, for what every page says about an
+  account that has stopped reading (`GET /api/v1/session`'s `notices`).
+  `accounts.ts` asks each provider's in turn.
+- **`DETAILS`** (`src/actors/pollers.ts`): where a provider's kept answers
+  describe the car, for the details Settings shows; only Volvo's do.
 
 What two providers would otherwise each write lives in `src/core/provider/`:
-the charge-energy integration (`session.ts`) and the fingerprint that decides
-whether a raw answer is new (`snapshot.ts`). Raw answers for every provider
+the charge-energy integration (`session.ts`), the fingerprint that decides
+whether a raw answer is new (`snapshot.ts`), the bounded JSON request and
+`Retry-After` (`http.ts`), the rolling-hour request guard (`quota.ts`), JWT
+claims (`jwt.ts`) and the normalizers' readers (`reading.ts`). Raw answers for every provider
 share one table, `provider_snapshots`.
 
 `PROVIDERS` in `shared/api-types.ts` is the single list. The `Provider` type
@@ -793,7 +799,7 @@ TeslaMate's `lib/tesla_api`; payload schemas are in
 9. **Vampire drain** (read-time): range lost across idle gaps between
    consecutive drives that contain no charge.
 10. **Battery health** (read-time, `batteryHealth` in
-    [`src/db/queries/stats.ts`](../src/db/queries/stats.ts)): capacity =
+    [`src/db/queries/stats/battery.ts`](../src/db/queries/stats/battery.ts)): capacity =
     energy added / share of the pack filled, measured between real
     battery-level ticks where samples exist, dropping the final percent and
     sessions spent heating the pack; headline figures from a window at each end
@@ -918,17 +924,19 @@ evbook/
       skoda/                  # MySkoda Public API client, normalizer, pacing
       pleos/                  # Pleos Vehicle Data API client, normalizer, pacing (Hyundai, Kia, Genesis)
       derive/                 # energy used, cost, consumption
-      geo/                    # geofence match, Nominatim, elevation, POI category
+      geo/                    # Nominatim, elevation, POI category
       import/                 # import pipeline and source adapters
       convert.ts crypto.ts deadline.ts driveOrigin.ts stateTimeline.ts
       trips.ts update.ts telemetry.ts
     db/
       repo.ts                 # the writes the logger and the importer share
+      geocode.ts terrain.ts   # address and elevation lookups behind repo.ts
       repair.ts               # the cron's ten-minute repair passes
       migrate.ts              # boot migrations (+ migrations.generated.ts)
-      queries/*.ts            # list/stats/detail SQL
+      queries/                # list/detail SQL; stats/ holds the statistics, one file per page
   shared/                     # types and pure helpers both sides import (API types,
-                              #   time buckets, VIN decoder, version, telemetry)
+                              #   time zones, tariffs, geofences, time buckets, VIN
+                              #   decoder, version, telemetry)
   migrations/*.sql            # hand-written schema history
   app/                        # React SPA (vite root): pages/ components/ hooks/ lib/ sw.js
   skills/evbook-deploy/       # agent skill for deploying to Cloudflare
