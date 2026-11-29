@@ -3,13 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ArrowLeft } from "lucide-react";
 import type { CarSummaryDto, GeofenceDto } from "@shared/api-types";
-import { DEFAULT_CURRENCY } from "@shared/currency";
 import { DEFAULT_AC_EFFICIENCY, DEFAULT_DC_EFFICIENCY } from "@shared/tariff";
 import { localDate } from "@shared/zone";
 import { blankPrice, fromDrafts, toDraft, type PriceDraft } from "@/lib/tariff";
 import { TariffEditor } from "@/components/TariffEditor";
 import { api } from "@/lib/api";
-import { useAppSettings } from "@/hooks/useAppSettings";
+import { TIME_ZONES } from "@/lib/datetime";
+import { useSettings } from "@/hooks/useAppSettings";
 import { GeofenceMap } from "@/components/GeofenceMap";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -46,9 +46,6 @@ function blankForm(today: string): FormState {
   };
 }
 
-/** Every zone the browser knows, for the time zone picker. */
-const ZONES: string[] = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
-
 function optionalNumber(text: string, scale = 1): number | null | "invalid" {
   const trimmed = text.trim().replace(",", ".");
   if (trimmed === "") return null;
@@ -77,9 +74,7 @@ function GeofenceForm() {
   const prefillLon = Number(searchParams.get("lon"));
   const hasPrefill = isNew && Number.isFinite(prefillLat) && Number.isFinite(prefillLon) && searchParams.has("lat");
 
-  const settings = useAppSettings();
-  const currency = settings.data?.currency ?? DEFAULT_CURRENCY;
-  const accountZone = settings.data?.timezone ?? "UTC";
+  const { currency, timezone: accountZone } = useSettings();
 
   // The moment the form opened: "today" for a new price, read once so a render never moves it.
   const [openedAt] = useState(() => Date.now());
@@ -399,7 +394,7 @@ function GeofenceForm() {
                 onChange={(e) => setForm({ ...form, timezone: e.target.value })}
               >
                 <option value="">Account's ({accountZone})</option>
-                {ZONES.map((z) => (
+                {TIME_ZONES.map((z) => (
                   <option key={z} value={z}>
                     {z}
                   </option>

@@ -41,7 +41,6 @@ export const ORDER: readonly Endpoint[] = [
   "engine-status",
   "odometer",
   "location",
-  "statistics",
   "doors",
   "windows",
   "tyres",
@@ -52,12 +51,11 @@ export const ORDER: readonly Endpoint[] = [
   "details",
 ];
 
-const PACE: Record<Endpoint, Record<Mode, Pace> | null> = {
+const PACE: Record<Endpoint, Record<Mode, Pace>> = {
   "energy-state": { parked: "parked", driving: "active", charging: "active" },
   "engine-status": { parked: "parked", driving: "active", charging: "parked" },
   odometer: { parked: "rare", driving: "active", charging: "rare" },
   location: { parked: "rare", driving: "active", charging: "rare" },
-  statistics: { parked: "rare", driving: "rare", charging: "rare" },
   doors: { parked: "rare", driving: "rare", charging: "rare" },
   windows: { parked: "rare", driving: "rare", charging: "rare" },
   tyres: { parked: "rare", driving: "rare", charging: "rare" },
@@ -69,19 +67,16 @@ const PACE: Record<Endpoint, Record<Mode, Pace> | null> = {
   brakes: { parked: "rare", driving: "rare", charging: "rare" },
   warnings: { parked: "rare", driving: "rare", charging: "rare" },
   details: { parked: "details", driving: "details", charging: "details" },
-  // Known to the client, not polled yet.
-  "energy-capabilities": null,
 };
 
 /**
  * Read at once when a drive or a charge begins or ends, whatever their pace:
  * without them a drive's end position would be up to an hour stale.
  */
-export const SETTLE: readonly Endpoint[] = ["odometer", "location", "statistics"];
+export const SETTLE: readonly Endpoint[] = ["odometer", "location"];
 
-export function intervalMs(endpoint: Endpoint, mode: Mode): number | null {
-  const pace = PACE[endpoint]?.[mode];
-  return pace ? PACE_MS[pace] : null;
+export function intervalMs(endpoint: Endpoint, mode: Mode): number {
+  return PACE_MS[PACE[endpoint][mode]];
 }
 
 /**
@@ -100,10 +95,8 @@ export function dueEndpoints(
 ): Endpoint[] {
   return ORDER.filter((endpoint) => {
     if (skip.has(endpoint)) return false;
-    const interval = intervalMs(endpoint, mode);
-    if (interval === null) return false;
     const last = lastFetched[endpoint];
-    return last === undefined || now - last >= interval - DUE_SLACK_MS;
+    return last === undefined || now - last >= intervalMs(endpoint, mode) - DUE_SLACK_MS;
   });
 }
 
@@ -120,10 +113,9 @@ export function nextDueAt(
 ): number {
   let next = now + PACE_MS.parked;
   for (const endpoint of ORDER) {
-    const interval = intervalMs(endpoint, mode);
-    if (interval === null) continue;
     const last = lastFetched[endpoint];
-    next = Math.min(next, Math.max(last === undefined ? now : last + interval, notBefore(endpoint)));
+    const due = last === undefined ? now : last + intervalMs(endpoint, mode);
+    next = Math.min(next, Math.max(due, notBefore(endpoint)));
   }
   return Math.max(next, now + PACE_MS.active);
 }

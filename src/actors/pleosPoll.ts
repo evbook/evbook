@@ -1,20 +1,11 @@
 import { PleosClient, type Endpoint } from "../core/pleos/api";
 import { FAILURE_TEXT, type PleosFailure } from "../core/pleos/errors";
-import {
-  VOLATILE_KEYS,
-  clockAhead,
-  isCharging,
-  isDriving,
-  mergeView,
-  normalize,
-  type PleosView,
-} from "../core/pleos/normalize";
+import { VOLATILE_KEYS, clockAhead, isCharging, isDriving, normalize, type PleosView } from "../core/pleos/normalize";
 import {
   budgetWaitMs,
   dueNow,
   hold,
   nextDelayMs,
-  prune,
   schedule,
   settle,
   type Due,
@@ -22,6 +13,8 @@ import {
   type Mode,
 } from "../core/pleos/pace";
 import { toVehicleData } from "../core/pleos/vehicleData";
+import { prune } from "../core/provider/quota";
+import { mergeView } from "../core/provider/reading";
 import type { AppEnv } from "../platform/env";
 import type { ActorStorage, PleosTokenAnswer } from "../platform/ports";
 import { isPleosBrand, type CarSummaryDto, type PleosBrand } from "@shared/api-types";
@@ -306,7 +299,6 @@ export class PleosPoller implements ProviderPoller {
       kind: "event",
       data: toVehicleData(state.view, { vin, at: now }),
       nextAt: now + nextDelayMs(state.due, state.sent, now, serverWait),
-      transition,
     };
   }
 

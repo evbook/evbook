@@ -301,6 +301,36 @@ describe("geofence tariffs", () => {
     ]);
   });
 
+  it("lists each place's sessions exactly as its own page reports them", async () => {
+    const cookie = await login();
+    await seedCharge(CAR_ID, { startAt: Date.UTC(2026, 5, 1, 12) });
+    await seedCharge(CAR_ID, { startAt: EVENING });
+    await seedCharge(CAR_ID, { startAt: EVENING + HOUR, lat: 48.1, lng: 11.5 });
+    const home = await create(cookie, { timezone: "Europe/Berlin", tariff: [flat("2026-06-15")] });
+    const away = await create(cookie, { name: "Away", latitude: 48.1, longitude: 11.5, tariff: [flat("2026-01-01")] });
+    const empty = await create(cookie, { name: "Empty", latitude: 40, longitude: 10 });
+    await env.DB.prepare("UPDATE charging_processes SET cost_stale = 1 WHERE geofence_id = ?").bind(away).run();
+
+    const list = await getJson<GeofenceDto[]>(cookie, "/api/v1/geofences");
+    for (const id of [home, away, empty]) {
+      expect(list.find((g) => g.id === id)).toEqual(await getJson<GeofenceDto>(cookie, `/api/v1/geofences/${id}`));
+    }
+    expect(list.find((g) => g.id === home)).toMatchObject({ chargesBeforeTariff: 1, repricing: 0 });
+    expect(list.find((g) => g.id === away)).toMatchObject({ chargesBeforeTariff: 0, repricing: 1 });
+    expect(list.find((g) => g.id === empty)).toMatchObject({ firstChargeAt: null, repricing: 0 });
+  });
+
+  it("renaming a place keeps its drives and sessions where they are", async () => {
+    const cookie = await login();
+    await seedDrive(CAR_ID, { startAt: T0, startLat: 52.52 });
+    const chargeId = await seedCharge(CAR_ID, { startAt: EVENING });
+    const id = await create(cookie, { tariff: [flat("2026-01-01", 0.3)] });
+    await update(cookie, id, { name: "Casa", tariff: [flat("2026-01-01", 0.3)] });
+    const drives = await getJson<DriveListDto>(cookie, "/api/v1/drives");
+    expect(drives.drives[0]!.startLabel).toBe("Casa");
+    expect(await costOf(chargeId)).toMatchObject({ cost_cents: 330, cost_stale: 0 });
+  });
+
   it("rejects a tariff it cannot read", async () => {
     const cookie = await login();
     for (const tariff of [

@@ -50,7 +50,7 @@ import { localDate } from "@shared/zone";
  * Samples further apart than this no longer say when the energy between them
  * flowed — the logger was napping, not watching a steady charge.
  */
-export const MAX_SAMPLE_GAP_MS = 15 * 60_000;
+const MAX_SAMPLE_GAP_MS = 15 * 60_000;
 
 /** What a place's settings say about pricing a session there. */
 export interface PlacePricing {

@@ -18,7 +18,7 @@
  * (`carCapturedTimestamp`) except the parking position, which has none.
  */
 
-import { num, obj, reading, str, time, type Reading } from "../provider/reading";
+import { num, obj, position, reading, str, time, type Reading } from "../provider/reading";
 
 export type { Reading } from "../provider/reading";
 
@@ -41,7 +41,6 @@ export interface SkodaView {
   chargeState?: Reading<ChargeState> | null;
   chargeType?: Reading<ChargeType> | null;
   plug?: Reading<Plug> | null;
-  plugLocked?: Reading<boolean> | null;
   targetSoc?: Reading<number> | null;
   minutesToFull?: Reading<number> | null;
   odometerKm?: Reading<number> | null;
@@ -149,7 +148,6 @@ export function normalize(body: unknown, seen: number): Normalized {
       at,
       seen,
     );
-    patch.plugLocked = reading(yesNo(status?.plugLockState, "LOCKED", "UNLOCKED"), at, seen);
     const target = num(settings?.targetStateOfChargeInPercent);
     patch.targetSoc = reading(target !== null && target > 0 && target <= 100 ? target : null, at, seen);
     const minutes = num(status?.remainingTimeToFullyChargedInMinutes);
@@ -170,11 +168,8 @@ export function normalize(body: unknown, seen: number): Normalized {
     const motion: Motion | null = state === "PARKED" ? "parked" : state === "IN_MOTION" ? "moving" : null;
     patch.motion = reading(motion, null, seen);
     const gps = obj(parking.gpsCoordinates);
-    const lat = num(gps?.latitude);
-    const lon = num(gps?.longitude);
-    const valid =
-      lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
-    patch.position = reading(valid && motion === "parked" ? { lat, lon } : null, null, seen);
+    const place = position(num(gps?.latitude), num(gps?.longitude));
+    patch.position = reading(motion === "parked" ? place : null, null, seen);
   }
 
   const status = obj(vehicle.status);
@@ -193,10 +188,6 @@ export function normalize(body: unknown, seen: number): Normalized {
   if (obj(vehicle.airConditioning)) sections.airConditioning = "available";
 
   return { vin: str(vehicle.vin), patch, sections, unknownErrors };
-}
-
-export function mergeView(view: SkodaView, patch: SkodaView): SkodaView {
-  return { ...view, ...patch };
 }
 
 /**

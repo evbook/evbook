@@ -149,7 +149,9 @@ boundaries and totals and, above all, the costs the owner typed in. Replaying
 its positions would throw that away and still not land on the same drives, and
 it would mean merging three tables of one file by time. So TeslaMate is a
 **direct** source: its rows are written as they are
-([`src/core/import/teslamate.ts`](../src/core/import/teslamate.ts)).
+([`src/core/import/teslamate.ts`](../src/core/import/teslamate.ts) orders the
+passes, [`teslamateWriter.ts`](../src/core/import/teslamateWriter.ts) maps each
+table's rows).
 
 What makes that work inside a Worker against a backup of a gigabyte or more:
 
@@ -216,7 +218,7 @@ That works because the replay's state is plain data — the same `FsmData` the l
 logger already persists between polls — so stopping and resuming is safe. The
 adapter cooperates by tracking a charging session's energy from wherever the
 session started, not from wherever reading resumed, and
-[`src/do/import.test.ts`](../src/do/import.test.ts) pins it down: the same export
+[`src/do/import.workerd.test.ts`](../src/do/import.workerd.test.ts) pins it down: the same export
 imported in slices and in one pass has to land identical rows and identical
 derived totals.
 

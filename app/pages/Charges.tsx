@@ -8,7 +8,7 @@ import * as u from "@/lib/units";
 import { cost, eventDuration, eventTimes, money, rate } from "@/lib/format";
 import { ReconstructedBadge } from "@/components/Reconstructed";
 import { hasActiveFilters, toQuery, type RangeParamMap } from "@/lib/filters";
-import { PENDING_SETTINGS, useAppSettings } from "@/hooks/useAppSettings";
+import { useSettings } from "@/hooks/useAppSettings";
 import { useCar } from "@/hooks/useCar";
 import { useRangeContext } from "@/hooks/useRangeContext";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
@@ -58,9 +58,9 @@ const RANGE_PARAMS: RangeParamMap = {
 
 export function ChargesPage() {
   const [filters, setFilters] = useUrlFilters("date", RANGE_KEYS);
-  const settings = useAppSettings();
+  const units = useSettings();
   const { carId, cars, choose, query: carsQuery } = useCar();
-  const range = useRangeContext(settings.data?.timezone);
+  const range = useRangeContext(units.timezone);
 
   const query = `carId=${carId}&${toQuery(filters, RANGE_PARAMS, PAGE_SIZE, range)}`;
   const charges = useQuery({
@@ -85,11 +85,9 @@ export function ChargesPage() {
   /*
     The frame — heading, filter row, tiles, table header — is drawn before any
     request answers, so the page opens at its final shape and only the figures
-    fill in. Until settings are in, everything below is a placeholder, so the
-    pending units can never label a real number with the wrong unit.
+    fill in. Until the car list is in, everything below is a placeholder.
   */
-  const ready = settings.data != null && carsQuery.data != null;
-  const units = settings.data ?? PENDING_SETTINGS;
+  const ready = carsQuery.data != null;
 
   const totals = ready ? charges.data?.totals : undefined;
   const bounds = ready ? charges.data?.bounds : undefined;

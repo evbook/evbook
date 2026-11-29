@@ -16,7 +16,7 @@ import type { ByteReader } from "../core/import/zip";
 import type { ImportJobDto } from "@shared/api-types";
 import type { AppEnv } from "../platform/env";
 import type { ActorStorage, StartImportOptions } from "../platform/ports";
-import type { ImportBundle } from "../core/import/types";
+import type { ImportBundle, SourceDetection } from "../core/import/types";
 
 /**
  * Runs one history import to completion, a slice at a time.
@@ -173,14 +173,18 @@ export class ImportActor {
 
       let source = options.sourceId ? getSource(options.sourceId) : null;
       if (options.sourceId && !source) throw new Error(`unknown import source "${options.sourceId}"`);
-      if (!source) {
+      let detection: SourceDetection;
+      if (source) {
+        detection = await source.detect(bundle);
+      } else {
+        // The winner's own detection, rather than asking it a second time.
         const best = (await detectSources(bundle))[0];
         if (!best || best.detection.confidence < 0.5) {
           throw new Error("could not tell which service this export came from");
         }
         source = best.source;
+        detection = best.detection;
       }
-      const detection = await source.detect(bundle);
       if (source.mode === "direct") return await this.startDirect(job, source.id, bundle, options, detection.notes);
       const vin = options.vin ?? detection.vin;
 

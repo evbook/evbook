@@ -40,3 +40,17 @@ export function time(x: unknown): number | null {
   const t = Date.parse(x);
   return Number.isFinite(t) ? t : null;
 }
+
+/**
+ * A WGS84 position, or null when it is not one: out of range, or (0, 0), which
+ * is in the Gulf of Guinea, where a car "is" when it sent nothing.
+ */
+export function position(lat: number | null, lon: number | null): { lat: number; lon: number } | null {
+  if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return lat === 0 && lon === 0 ? null : { lat, lon };
+}
+
+/** Apply a normalizer's patch to the view: the keys it covers replace (null clears), the rest stay. */
+export function mergeView<V extends object>(view: V, patch: V): V {
+  return { ...view, ...patch };
+}

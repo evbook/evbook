@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   Area,
@@ -19,8 +19,8 @@ import {
   useXAxisScale,
   type MouseHandlerDataParam,
 } from "recharts";
-import { paddedBounds, roundedDomain, sharedIntervals, stepTicks, tickFormatter, ticksFor } from "@/lib/axis";
-import { trendLine } from "@/lib/smooth";
+import { roundedDomain, sharedIntervals, stepTicks, tickFormatter, ticksFor } from "@/lib/axis";
+import { fitKey, isIsolated, ownScaleDomain, sideBounds, withFits, type ChartRow } from "@/lib/chartPrep";
 
 /** The function a `highlightRef` is filled with: show the hover for one of the rows, or null to clear. */
 export type ChartHighlightHandle = (row: Record<string, number | null> | null) => void;
@@ -200,10 +200,62 @@ export function SeriesChart({
     };
   }, [highlightRef, data]);
 
+  // Everything worked out from the data alone, held while only the hover changes:
+  // a hover from the route map redraws the chart once per pointer move, and the
+  // fit is quadratic in the samples.
+  const prep = useMemo(() => {
+    const scaled = series.filter((s) => !s.ownScale);
+    const floating = series.filter((s) => s.ownScale);
+    const { rows, fitted } =
+      smooth && kind === "line" && data.length > 0
+        ? withFits(data, series, xKey, xDomain != null)
+        : { rows: data, fitted: new Set<string>() };
+    // Bars keep the zero baseline they are read against; only lines get the padding.
+    const boundsFor = (side: "left" | "right") =>
+      kind === "bar"
+        ? undefined
+        : sideBounds(
+            rows,
+            scaled.filter((s) => sideOf(s) === side),
+            fitted,
+          );
+    const hasRight = scaled.some((s) => sideOf(s) === "right");
+    const bounds = { left: boundsFor("left"), right: hasRight ? boundsFor("right") : undefined };
+    const axisBounds = [bounds.left, bounds.right].filter((b): b is [number, number] => b != null);
+    const intervals = axisBounds.length > 0 ? sharedIntervals(axisBounds) : 4;
+    const scaleOf = (own: [number, number] | undefined) => {
+      const domain = own ? roundedDomain(own, intervals) : undefined;
+      const ticks = domain ? ticksFor(domain, intervals) : undefined;
+      return { domain, ticks, formatTick: ticks ? tickFormatter(ticks) : undefined };
+    };
+    const floatingAxes = [...new Set(floating.map(axisIdOf))].map((axisId) => ({
+      axisId,
+      domain: ownScaleDomain(
+        rows,
+        floating.filter((s) => axisIdOf(s) === axisId),
+      ),
+    }));
+    const xTicks = xDomain && xUnit != null ? stepTicks(xDomain) : undefined;
+    const dots = new Map(series.map((s) => [s.key, isolatedDot(data, s.key, s.color)]));
+    return {
+      scaled,
+      rows,
+      fitted,
+      hasLeft: scaled.some((s) => sideOf(s) === "left"),
+      hasRight,
+      yScales: { left: scaleOf(bounds.left), right: scaleOf(bounds.right) },
+      floatingAxes,
+      xTicks,
+      xTickNumber: xTicks ? (tickFormatter(xTicks) ?? String) : undefined,
+      dots,
+    };
+  }, [data, series, xKey, xDomain, xUnit, smooth, kind]);
+
   if (data.length === 0) {
     return <p className="py-8 text-center text-sm text-muted-foreground">No samples recorded.</p>;
   }
 
+  const { scaled, rows, hasLeft, hasRight, yScales, floatingAxes, xTicks, xTickNumber, dots } = prep;
   const hasArea = series.some((s) => s.gradient);
   const outside = kind === "line" && highlighted != null ? (data[highlighted] ?? null) : null;
   const outsideX = outside?.[xKey] ?? null;
@@ -211,100 +263,7 @@ export function SeriesChart({
   // Recharts will not take an Area or a Bar inside a LineChart. Charts without
   // one keep the exact component they have always rendered.
   const Chart = kind === "bar" ? BarChart : hasArea || hasBarMarks ? ComposedChart : LineChart;
-  const sideOf = (s: Series) => s.axis ?? "left";
-  // Only axis-bound series take part in sides, bounds and the shared tick count;
-  // an own-scale series is measured but hangs on a hidden axis of its own.
-  const scaled = series.filter((s) => !s.ownScale);
-  const floating = series.filter((s) => s.ownScale);
-  const axisIdOf = (s: Series) => (s.ownScale ? `own-${s.scaleGroup ?? s.key}` : sideOf(s));
-  const hasLeft = scaled.some((s) => sideOf(s) === "left");
-  const hasRight = scaled.some((s) => sideOf(s) === "right");
-
-  const fitKey = (key: string) => `${key}__fit`;
-  /*
-    The fit is made in whichever space the chart draws in. With a domain the x-axis is
-    proportional, so the samples' own x values are what the reader sees and what the
-    fit should weight by; without one the axis is categorical and spaces samples
-    evenly, and a fit weighted by real distance would sit flat across a cluster of
-    sessions and then step at the gap the axis is not drawing.
-  */
-  const xs = !(smooth && kind === "line")
-    ? []
-    : xDomain
-      ? data.map((row) => (typeof row[xKey] === "number" ? row[xKey] : NaN))
-      : data.map((_, index) => index);
-  const fits =
-    xs.length > 0
-      ? series.map((s) =>
-          trendLine(
-            xs,
-            data.map((row) => row[s.key] ?? null),
-          ),
-        )
-      : [];
-  /**
-   * A series with too few samples to fit keeps the ordinary line. Faint points and no
-   * line at all would be the chart saying it has nothing, when what it has is a
-   * handful of measurements — few enough to read one by one, which is the shape a
-   * plain line is already right for.
-   */
-  const fitted = new Set(series.filter((_, i) => fits[i]?.some((value) => value != null)).map((s) => s.key));
-  const isFit = (s: Series) => fitted.has(s.key);
-  const rows =
-    fitted.size === 0
-      ? data
-      : data.map((row, index) => {
-          const next = { ...row };
-          series.forEach((s, i) => {
-            if (isFit(s)) next[fitKey(s.key)] = fits[i]![index] ?? null;
-          });
-          return next;
-        });
-
-  /**
-   * Bars keep the zero baseline they are read against — shortening a bar's floor
-   * exaggerates the difference between two of them. Only lines get the padding.
-   */
-  const boundsFor = (side: "left" | "right"): [number, number] | undefined => {
-    if (kind === "bar") return undefined;
-    const own = scaled.filter((s) => sideOf(s) === side);
-    const barred = own.some((s) => s.mark === "bar");
-    // The fit as well as the samples: a slope read off the last of them can sit a
-    // little outside their range, and an axis that ignored it would clip the line.
-    const keys = own.flatMap((s) => (isFit(s) ? [s.key, fitKey(s.key)] : [s.key]));
-    const values = rows
-      .flatMap((row) => keys.map((key) => row[key]))
-      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-    // A percentage stops at 100 and nothing measured in a physical unit here goes
-    // below zero, so those are the ends the padding may not push past.
-    const limit: [number, number] = own.every((s) => s.unit === "%")
-      ? [0, 100]
-      : [values.some((value) => value < 0) ? -Infinity : 0, Infinity];
-    const padded = paddedBounds(values, limit);
-    // A side holding bars is read from zero: shortening a bar's floor exaggerates
-    // the difference between two of them. Still rounded and tick-shared with the
-    // other side, so the gridlines keep belonging to both.
-    return barred && padded ? [Math.min(0, padded[0]), padded[1]] : padded;
-  };
-
-  const bounds = { left: boundsFor("left"), right: hasRight ? boundsFor("right") : undefined };
-  const axisBounds = [bounds.left, bounds.right].filter((b): b is [number, number] => b != null);
-  const intervals = axisBounds.length > 0 ? sharedIntervals(axisBounds) : 4;
-
-  /**
-   * The full-height band an own-scale series — or a scale group of them — is
-   * stretched over. `paddedBounds`, as for an axis: these are measurements, and
-   * each deserves the whole panel — it is only the axis they have given up.
-   */
-  const floatingDomain = (own: Series[]): [number, number] | undefined => {
-    const values = rows
-      .flatMap((row) => own.map((s) => row[s.key]))
-      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-    const limit: [number, number] = own.every((s) => s.unit === "%")
-      ? [0, 100]
-      : [values.some((value) => value < 0) ? -Infinity : 0, Infinity];
-    return paddedBounds(values, limit);
-  };
+  const isFit = (s: Series) => prep.fitted.has(s.key);
 
   /**
    * Recharts hands the active index as a number or, in newer chart types, a path
@@ -317,15 +276,10 @@ export function SeriesChart({
     onHover?.(Number.isInteger(index) ? (data[index] ?? null) : null);
   };
 
-  const xTicks = xDomain && xUnit != null ? stepTicks(xDomain) : undefined;
-  const xTickNumber = xTicks ? (tickFormatter(xTicks) ?? String) : undefined;
   const xTickFormatter = xTickNumber ? (value: number) => `${xTickNumber(value)}${xUnit}` : xFormatter;
 
   const yAxisProps = (side: "left" | "right") => {
-    const own = bounds[side];
-    const domain = own ? roundedDomain(own, intervals) : undefined;
-    const ticks = domain ? ticksFor(domain, intervals) : undefined;
-    const formatTick = ticks ? tickFormatter(ticks) : undefined;
+    const { domain, ticks, formatTick } = yScales[side];
     // The axis wears its series' color only while everything it measures wears
     // that color too — one series, or a pair drawn as one (the pack modules). A
     // side shared by differently-colored series belongs to their unit, not to
@@ -412,11 +366,9 @@ export function SeriesChart({
               `hide`, and both are load-bearing: hidden alone still claims a left
               gutter the width of a default axis, which pushes the real left axis
               clean off the canvas and silently loses its labels. */}
-          {[...new Set(floating.map(axisIdOf))].map((axisId) => {
-            const own = floating.filter((s) => axisIdOf(s) === axisId);
-            const domain = floatingDomain(own);
-            return <YAxis key={axisId} yAxisId={axisId} hide width={0} {...(domain ? { domain } : {})} />;
-          })}
+          {floatingAxes.map(({ axisId, domain }) => (
+            <YAxis key={axisId} yAxisId={axisId} hide width={0} {...(domain ? { domain } : {})} />
+          ))}
           <Tooltip
             cursor={
               kind === "bar" || hasBarMarks
@@ -537,7 +489,7 @@ export function SeriesChart({
                             ? { strokeWidth: 1.5, strokeDasharray: "5 4", dot: false, activeDot: false }
                             : {
                                 strokeWidth: 2,
-                                dot: breakGaps ? isolatedDot(data, s.key, s.color) : false,
+                                dot: breakGaps ? dots.get(s.key) : false,
                                 activeDot: ACTIVE_DOT,
                               })}
                         connectNulls={!breakGaps}
@@ -572,15 +524,20 @@ export function SeriesChart({
   );
 }
 
+/** Which side's axis a series hangs on. */
+const sideOf = (s: Series) => s.axis ?? "left";
+
+/** The axis a series is drawn against: its side's, or a hidden one of its own (or its group's). */
+const axisIdOf = (s: Series) => (s.ownScale ? `own-${s.scaleGroup ?? s.key}` : sideOf(s));
+
 /**
  * A dot renderer that marks only samples with no neighbour on either side —
  * the ones a gap-breaking line would otherwise leave invisible.
  */
-function isolatedDot(data: Record<string, number | null>[], key: string, color: string) {
+function isolatedDot(data: ChartRow[], key: string, color: string) {
   return function IsolatedDot(props: { cx?: number; cy?: number; index?: number }) {
     const i = props.index ?? -1;
-    const alone = data[i]?.[key] != null && data[i - 1]?.[key] == null && data[i + 1]?.[key] == null;
-    if (!alone || props.cx == null || props.cy == null) return <g key={`${key}-${i}`} />;
+    if (!isIsolated(data, key, i) || props.cx == null || props.cy == null) return <g key={`${key}-${i}`} />;
     return <circle key={`${key}-${i}`} cx={props.cx} cy={props.cy} r={2.5} fill={color} />;
   };
 }

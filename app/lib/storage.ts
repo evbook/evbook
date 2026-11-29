@@ -5,7 +5,8 @@
  * object instead moves that first touch inside their own guard, so a refused
  * store reads as an empty one rather than taking the page down.
  */
-export const browserStorage: Pick<Storage, "getItem" | "setItem"> = {
+export const browserStorage: Pick<Storage, "getItem" | "setItem" | "removeItem"> = {
   getItem: (key) => window.localStorage.getItem(key),
   setItem: (key, value) => window.localStorage.setItem(key, value),
+  removeItem: (key) => window.localStorage.removeItem(key),
 };

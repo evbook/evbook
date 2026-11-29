@@ -102,6 +102,9 @@ describe("Volvo connection", () => {
       reauthReason: "client_changed",
       apiKeyLast4: "1234",
     });
+    const session = (await (await authed(cookie, "/api/v1/session")).json()) as SessionInfo;
+    expect(session.notices).toEqual([{ text: expect.stringContaining("Volvo ID"), to: "/connect/volvo" }]);
+    expect(session.connected).toBe(true);
   });
 
   it("refuses an old Volvo ID client, a missing secret and a command scope", async () => {
@@ -141,7 +144,7 @@ describe("Volvo connection", () => {
 
     const session = (await (await authed(cookie, "/api/v1/session")).json()) as SessionInfo;
     expect(session.connected).toBe(true);
-    expect(session.volvo).toMatchObject({ connected: true, refreshExpiresAt: expect.any(Number) });
+    expect(session.notices).toEqual([]);
     const accounts = (await (await authed(cookie, "/api/v1/accounts")).json()) as { name: string; cars: number }[];
     expect(accounts.find((a) => a.name === "volvo")).toMatchObject({ signedIn: true, cars: 1 });
   });

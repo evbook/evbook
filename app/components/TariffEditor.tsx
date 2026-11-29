@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 /** One colour per window, in list order; the base rate is the muted well. */
 const WINDOW_COLORS = ["var(--brand)", "var(--success)", "var(--warning)", "var(--brand-2)", "var(--destructive)"];
 
-export function windowColor(index: number): string {
+function windowColor(index: number): string {
   return index === BASE ? "var(--muted)" : WINDOW_COLORS[index % WINDOW_COLORS.length]!;
 }
 

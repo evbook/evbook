@@ -51,5 +51,6 @@ describe("classify", () => {
     expect(quotaWaitMs("Quota will be replenished in 0:05:30.")).toBe(330_000);
     expect(quotaWaitMs("no time here")).toBeNull();
     expect(rateLimitWaitMs("abc", "in 1 second")).toBe(1000);
+    expect(rateLimitWaitMs("7", "in 1 second")).toBe(7000);
   });
 });

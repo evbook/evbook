@@ -2,10 +2,10 @@ import type { Provider } from "@shared/api-types";
 import type { AppEnv } from "../platform/env";
 import type { ActorStorage } from "../platform/ports";
 import { PleosPoller } from "./pleosPoll";
-import type { ProviderPoller } from "./providerPoll";
+import type { DetailsSource, ProviderPoller } from "./providerPoll";
 import { SkodaPoller } from "./skodaPoll";
 import { TeslaPoller } from "./teslaPoll";
-import { VolvoPoller } from "./volvoPoll";
+import { VolvoPoller, volvoDetails } from "./volvoPoll";
 
 /**
  * Every provider's poller. Keyed by `Provider`, so a provider added to the
@@ -16,6 +16,11 @@ const POLLERS: Record<Provider, (storage: ActorStorage, env: AppEnv) => Provider
   volvo: (storage, env) => new VolvoPoller(storage, env),
   skoda: (storage, env) => new SkodaPoller(storage, env),
   pleos: (storage, env) => new PleosPoller(storage, env),
+};
+
+/** The providers whose kept answers describe the car (providerPoll.ts `DetailsSource`). */
+export const DETAILS: Partial<Record<Provider, DetailsSource>> = {
+  volvo: volvoDetails,
 };
 
 /** The poller for a car's provider; null for a provider this build does not know. */

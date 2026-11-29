@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { memoryBundle } from "./bundle";
 import { runImport } from "./index";
-import { purgeImport } from "./teslamate";
+import { purgeImport } from "./purge";
 import { NEW_DUMP, NEW_VIN_1, OLD_DUMP, at } from "../../../test/teslamate-dump";
 import { clearTables } from "../../../test/db";
 import { reconstructHiddenEvents } from "../../db/hiddenEvents";

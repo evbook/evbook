@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Link, useLocation } from "react-router";
+import type { AccountNotice } from "@shared/api-types";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAppSettings } from "@/hooks/useAppSettings";
@@ -160,18 +161,13 @@ function MenuHeading({ children }: { children: ReactNode }) {
   );
 }
 
-/** A line across the top of every page about an account that needs attention, and where to deal with it. */
-export interface ShellNotice {
-  text: string;
-  to: string;
-}
-
 export function Shell({
   notices = [],
   demo,
   children,
 }: {
-  notices?: ShellNotice[];
+  /** Lines across the top of every page about an account that needs attention. */
+  notices?: AccountNotice[];
   demo?: boolean;
   children: ReactNode;
 }) {

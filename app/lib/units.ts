@@ -6,7 +6,8 @@ import { DEFAULT_CURRENCY } from "@shared/currency";
  * driven by the user's unit settings.
  */
 
-const KM_FACTOR = 0.62137119223733;
+/** Miles in a kilometre: the one copy of the factor. */
+export const MILES_PER_KM = 0.62137119223733;
 
 /**
  * Currency rides along with the units: it is the unit money is counted in, and a
@@ -28,13 +29,21 @@ function fmt(value: number, digits: number): string {
 
 export function distance(km: number | null | undefined, units: Units, digits = 0): string {
   if (km == null) return "–";
-  const value = units.unitOfLength === "mi" ? km * KM_FACTOR : km;
+  const value = units.unitOfLength === "mi" ? km * MILES_PER_KM : km;
   return `${fmt(value, digits)} ${units.unitOfLength}`;
+}
+
+/**
+ * A distance or speed as a plain number in the reader's unit, unrounded: for
+ * chart data and slider bounds, which round to suit themselves.
+ */
+export function distanceValue(km: number, units: Pick<Units, "unitOfLength">): number {
+  return units.unitOfLength === "mi" ? km * MILES_PER_KM : km;
 }
 
 export function speed(kmh: number | null | undefined, units: Units): string {
   if (kmh == null) return "–";
-  const value = units.unitOfLength === "mi" ? kmh * KM_FACTOR : kmh;
+  const value = units.unitOfLength === "mi" ? kmh * MILES_PER_KM : kmh;
   return `${Math.round(value)} ${units.unitOfLength === "mi" ? "mph" : "km/h"}`;
 }
 
@@ -88,7 +97,7 @@ export function consumption(kwhPer100km: number | null | undefined, units: Units
 export function consumptionValue(kwhPer100km: number | null | undefined, units: Units): number | null {
   if (kwhPer100km == null) return null;
   // Per 100 to per 1 is a factor of ten, kWh to Wh a factor of a thousand.
-  return (units.unitOfLength === "mi" ? kwhPer100km / KM_FACTOR : kwhPer100km) * 10;
+  return (units.unitOfLength === "mi" ? kwhPer100km / MILES_PER_KM : kwhPer100km) * 10;
 }
 
 export function power(kw: number | null | undefined): string {

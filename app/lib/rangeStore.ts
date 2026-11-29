@@ -1,5 +1,6 @@
 import { toDateInput } from "./format";
 import { isPresetKey, type FilterState } from "./filters";
+import { browserStorage } from "./storage";
 
 /**
  * The date range the user last picked, remembered across pages and visits.
@@ -76,7 +77,7 @@ export function rangeFromStored(raw: string | null, day: string, allowAll: boole
 /** The remembered range, or null to open on the page's own default. */
 export function readRange(allowAll: boolean): RangeSelection | null {
   try {
-    return rangeFromStored(localStorage.getItem(KEY), today(), allowAll);
+    return rangeFromStored(browserStorage.getItem(KEY), today(), allowAll);
   } catch {
     // Storage can be missing or throw outright — Safari's private mode does.
     return null;
@@ -87,7 +88,7 @@ export function saveRange({ preset, from, to }: RangeSelection): void {
   try {
     // Destructured rather than spread: the callers hand over a whole `FilterState`,
     // and the rest of it — the search text, the sliders — is nobody's business here.
-    localStorage.setItem(KEY, JSON.stringify({ day: today(), preset, from, to }));
+    browserStorage.setItem(KEY, JSON.stringify({ day: today(), preset, from, to }));
   } catch {
     // Remembering the range is a convenience; failing to is not worth a broken page.
   }

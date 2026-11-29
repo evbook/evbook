@@ -1,17 +1,18 @@
 import { decryptString } from "../core/crypto";
+import { prune } from "../core/provider/quota";
+import { mergeView } from "../core/provider/reading";
 import { nextSession, type ChargeSession } from "../core/provider/session";
 import { SkodaClient, type RateInfo } from "../core/skoda/api";
 import { FAILURE_TEXT, isKeyRefusal, refusedReasonOf, type SkodaFailure } from "../core/skoda/errors";
 import {
   VOLATILE_KEYS,
   isCharging,
-  mergeView,
   normalize,
   type Section,
   type SectionState,
   type SkodaView,
 } from "../core/skoda/normalize";
-import { SETTLE_READS, nextDelayMs, prune, budgetWaitMs, type Mode } from "../core/skoda/pace";
+import { SETTLE_READS, nextDelayMs, budgetWaitMs, type Mode } from "../core/skoda/pace";
 import { MOTION_STALE_MS, toVehicleData } from "../core/skoda/vehicleData";
 import type { AppEnv } from "../platform/env";
 import type { ActorStorage } from "../platform/ports";
@@ -42,8 +43,6 @@ import {
 export interface SkodaPollState {
   view: SkodaView;
   sections: Partial<Record<Section, SectionState>>;
-  /** Error types Škoda sent that this code does not know. */
-  unknownErrors: string[];
   /** When each request went out, within the last hour: the local quota guard. */
   sent: number[];
   mode: Mode;
@@ -75,7 +74,6 @@ export function initialPollState(): SkodaPollState {
   return {
     view: {},
     sections: {},
-    unknownErrors: [],
     sent: [],
     mode: "parked",
     settleLeft: 0,
@@ -197,13 +195,15 @@ export class SkodaPoller implements ProviderPoller {
     }
 
     await this.store(carId, state, result.value, result.raw, now);
+    const previousName = state.view.name?.v;
     state.view = mergeView(state.view, normalized.patch);
     state.sections = { ...state.sections, ...normalized.sections };
-    state.unknownErrors = normalized.unknownErrors;
     if (normalized.unknownErrors.length > 0) {
       console.warn(`[skoda] car ${carId}: unknown section errors ${normalized.unknownErrors.join(", ")}`);
     }
-    if (normalized.patch.name) await this.applyName(carId, normalized.patch.name.v);
+    // Only a name not seen before: the row only ever takes one, and every read repeats it.
+    const name = normalized.patch.name?.v;
+    if (name && name !== previousName) await this.applyName(carId, name);
     state.readAt = now;
     state.failure = null;
     state.pausedUntil = null;
@@ -240,7 +240,6 @@ export class SkodaPoller implements ProviderPoller {
         departedFrom,
       }),
       nextAt: now + delay,
-      transition,
     };
   }
 
@@ -284,8 +283,9 @@ export class SkodaPoller implements ProviderPoller {
    * The car's name as the MySkoda app shows it (the owner's, or the model's,
    * "Enyaq", when they gave none), never over one set in EVBook.
    */
+  /** The car's name from Škoda, for a car that has none; never over a name the owner set. */
   private async applyName(carId: number, name: string): Promise<void> {
-    await this.env.DB.prepare("UPDATE cars SET name = COALESCE(name, ?), updated_at = ? WHERE id = ?")
+    await this.env.DB.prepare("UPDATE cars SET name = ?, updated_at = ? WHERE id = ? AND name IS NULL")
       .bind(name.slice(0, 60), Date.now(), carId)
       .run();
   }

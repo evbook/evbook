@@ -116,7 +116,6 @@ describe("a Volvo car's logger", () => {
       "engine-status",
       "odometer",
       "location",
-      "statistics",
       "doors",
       "windows",
       "tyres",
@@ -294,7 +293,6 @@ describe("a Volvo car's logger", () => {
     for (const path of [
       "/engine-status",
       "/odometer",
-      "/statistics",
       "/doors",
       "/windows",
       "/tyres",

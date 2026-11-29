@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { elroq, vehicleResponse } from "../../../test/fake-skoda";
+import { mergeView } from "../provider/reading";
 import { fingerprint as hash } from "../provider/snapshot";
-import { VOLATILE_KEYS, isCharging, mergeView, normalize, sectionError } from "./normalize";
+import { VOLATILE_KEYS, isCharging, normalize, sectionError } from "./normalize";
 
 const ALL = new Set(["info", "status", "charging", "odometer", "parkingPosition"]);
 const T = 1_700_000_000_000;
@@ -46,7 +47,6 @@ describe("normalize", () => {
     expect(patch.soc?.v).toBe(52);
     expect(patch.chargeState?.v).toBe("CHARGING_ERROR");
     expect(patch.plug?.v).toBe("connected");
-    expect(patch.plugLocked?.v).toBe(false);
     expect(isCharging(patch)).toBe(false);
   });
 

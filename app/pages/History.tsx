@@ -4,20 +4,20 @@ import type { ChargeLevelDto, StateTimelineDto, TimelineDto, TimelineEventKind }
 import { api } from "@/lib/api";
 import * as u from "@/lib/units";
 import { number } from "@/lib/format";
-import { resolveWindow, type FilterState, type RangeContext } from "@/lib/filters";
-import { PENDING_SETTINGS, useAppSettings } from "@/hooks/useAppSettings";
+import { resolveRange } from "@/lib/filters";
+import { useSettings } from "@/hooks/useAppSettings";
 import { useCar } from "@/hooks/useCar";
 import { useRangeContext } from "@/hooks/useRangeContext";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { CarSwitcher } from "@/components/CarSwitcher";
 import { DateRangeNav } from "@/components/DateRangeNav";
+import { SearchInput } from "@/components/FilterPanel";
 import { EventLog, KIND_LABELS } from "@/components/EventLog";
 import { CHART_COLORS, SeriesChart } from "@/components/SeriesChart";
 import { StateBand } from "@/components/StateBand";
 import { StatTiles } from "@/components/StatTiles";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { InfoTip } from "@/components/InfoTip";
 import { PageHeader } from "@/components/PageHeader";
@@ -39,12 +39,12 @@ const ALL_KINDS = Object.keys(KIND_LABELS) as TimelineEventKind[];
 const PAGE_SIZE = 50;
 
 export function HistoryPage() {
-  const { carId, cars, choose } = useCar();
-  const settings = useAppSettings();
+  const { car, carId, cars, choose } = useCar();
+  const units = useSettings();
   // A band and a downsampled series are both proportions of a bounded window, so
   // unlike the list pages this one has no all-time option and opens on a week.
   const [filters, setFilters] = useUrlFilters("date", [], { defaultPreset: "1w", allowAll: ALLOW_ALL });
-  const ctx = useRangeContext(settings.data?.timezone);
+  const ctx = useRangeContext(units.timezone);
 
   // Both queries share one window, so they can never disagree about it.
   const range = resolveRange(filters, ctx);
@@ -81,15 +81,6 @@ export function HistoryPage() {
     getNextPageParam: (last: TimelineDto) => last.nextCursor,
     enabled: Boolean(carId) && range.valid,
   });
-
-  /*
-    The frame — heading, range picker, tiles, card headers — is drawn before any
-    request answers, so the page opens at its final shape and only the band, the
-    chart and the log fill in. `pending` folds into each leaf's own loading
-    state, so nothing is ever rendered against the fallback timezone.
-  */
-  const pending = settings.data == null;
-  const units = settings.data ?? PENDING_SETTINGS;
 
   const multiDay = range.to - range.from > 2 * DAY;
   const shareOf = (state: string) => timeline.data?.totals.find((t) => t.state === state)?.share ?? null;
@@ -155,7 +146,7 @@ export function HistoryPage() {
           <CardDescription>Drives, charges and firmware installs over the sleep states beneath them.</CardDescription>
         </CardHeader>
         <CardContent>
-          {timeline.isLoading || pending ? (
+          {timeline.isLoading ? (
             <Skeleton className="h-24" />
           ) : !range.valid ? (
             <p className="py-8 text-center text-sm text-muted-foreground">Pick a start and end date.</p>
@@ -180,7 +171,7 @@ export function HistoryPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {level.isLoading || pending ? (
+          {level.isLoading ? (
             // The chart's own height, so the figures below it do not move.
             <Skeleton className="h-[220px]" />
           ) : (
@@ -247,17 +238,17 @@ export function HistoryPage() {
 
             <div className="relative lg:ml-auto">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
+              <SearchInput
                 className="w-full pl-8 lg:w-48"
                 placeholder="Search places"
                 aria-label="Search the timeline"
                 value={filters.search}
-                onChange={(e) => setFilters({ search: e.target.value })}
+                onChange={(search) => setFilters({ search })}
               />
             </div>
           </div>
 
-          {log.isLoading || pending ? (
+          {log.isLoading ? (
             <Skeleton className="h-64" />
           ) : !range.valid ? (
             <p className="py-8 text-center text-sm text-muted-foreground">Pick a start and end date.</p>
@@ -269,7 +260,7 @@ export function HistoryPage() {
             </p>
           ) : (
             <>
-              <EventLog events={events} units={units} timezone={units.timezone} />
+              <EventLog events={events} units={units} timezone={units.timezone} provider={car?.provider} />
               <div className="flex items-center justify-between">
                 <span className="text-sm text-muted-foreground">
                   {events.length} {events.length === 1 ? "event" : "events"}
@@ -298,16 +289,4 @@ export function HistoryPage() {
       )}
     </div>
   );
-}
-
-/**
- * The window, plus whether it is one the charts can be drawn against. A calendar
- * preset always resolves to both bounds; a custom range is only half-entered until
- * both dates are, and can be entered backwards.
- */
-function resolveRange(filters: FilterState, ctx: RangeContext): { from: number; to: number; valid: boolean } {
-  const window = resolveWindow(filters, ctx);
-  const from = window.from ?? NaN;
-  const to = window.to ?? NaN;
-  return { from, to, valid: Number.isFinite(from) && Number.isFinite(to) && to > from };
 }

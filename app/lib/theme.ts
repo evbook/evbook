@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { browserStorage } from "./storage";
 
 /**
  * Light, dark, or whatever the OS is doing — the reader's choice from Settings.
@@ -36,7 +37,7 @@ export function resolveScheme(choice: ThemeChoice, systemDark: boolean): Scheme 
 
 function readChoice(): ThemeChoice {
   try {
-    return themeFromStored(localStorage.getItem(KEY));
+    return themeFromStored(browserStorage.getItem(KEY));
   } catch {
     // Safari's private mode throws on storage access; follow the OS.
     return "system";
@@ -83,8 +84,8 @@ if (typeof window !== "undefined") {
 export function setThemeChoice(choice: ThemeChoice) {
   current = choice;
   try {
-    if (choice === "system") localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, choice);
+    if (choice === "system") browserStorage.removeItem(KEY);
+    else browserStorage.setItem(KEY, choice);
   } catch {
     // Unstorable: the choice holds for this page and is gone on reload.
   }

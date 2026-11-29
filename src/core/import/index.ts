@@ -1,4 +1,5 @@
 import { detectSources, getSource, listSources } from "./sources";
+import type { DetectedSource } from "./registry";
 import { ImportRepo, type GeocodeOptions } from "./repo";
 import { replay } from "./replay";
 import { resolveCar } from "./car";
@@ -25,6 +26,11 @@ export interface RunImportOptions {
   bundle: ImportBundle;
   /** Adapter id; auto-detected when omitted. */
   sourceId?: string;
+  /**
+   * What `detectSources` made of this bundle, when the caller has already asked
+   * (the CLI prints it), so the adapters are not asked again.
+   */
+  detected?: DetectedSource[];
   /** Overrides the VIN the adapter found in the bundle. */
   vin?: string;
   /** Import into this car instead of resolving one by VIN. */
@@ -256,11 +262,13 @@ async function pickSource(options: RunImportOptions): Promise<{ source: ImportSo
           .join(", ")}`,
       );
     }
-    const detection = await source.detect(options.bundle);
+    // A detection that failed is listed with confidence 0; asking again lets it throw.
+    const known = options.detected?.find((d) => d.source === source && d.detection.confidence > 0);
+    const detection = known?.detection ?? (await source.detect(options.bundle));
     return { source, vin: options.vin ?? detection.vin };
   }
 
-  const detected = await detectSources(options.bundle);
+  const detected = options.detected ?? (await detectSources(options.bundle));
   const best = detected[0];
   if (!best || best.detection.confidence < 0.5) {
     throw new Error(

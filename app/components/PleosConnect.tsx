@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import type { PleosAccountDto, PleosBrand, PleosConnectResult, PleosSkippedCarDto } from "@shared/api-types";
 import { api, ApiRequestError } from "@/lib/api";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Segmented } from "@/components/ui/segmented";
+import { KeyActions, useKeyAccountsRefresh } from "@/components/KeyAccount";
 
 const KEY_GUIDE_URL =
   "https://document.pleos.ai/en/api-reference/vehicle-data-api/getting-started/for-private-users/request-my-vehicle-api-key";
@@ -37,7 +38,6 @@ function skippedLine(skipped: PleosSkippedCarDto[]): string | null {
  * any car's history. The whole of `/connect/pleos`, on a first run and after.
  */
 export function PleosConnect({ onConnected }: { onConnected?: () => void }) {
-  const queryClient = useQueryClient();
   const accounts = useQuery({ queryKey: ["pleos"], queryFn: () => api<PleosAccountDto[]>("/api/v1/pleos") });
   const [brand, setBrand] = useState<PleosBrand>("hyundai");
   const [clientId, setClientId] = useState("");
@@ -46,12 +46,7 @@ export function PleosConnect({ onConnected }: { onConnected?: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ["pleos"] });
-    void queryClient.invalidateQueries({ queryKey: ["accounts"] });
-    void queryClient.invalidateQueries({ queryKey: ["cars"] });
-    void queryClient.invalidateQueries({ queryKey: ["session"] });
-  };
+  const refresh = useKeyAccountsRefresh("pleos");
 
   const connect = useMutation({
     mutationFn: () =>
@@ -167,7 +162,6 @@ export function PleosConnect({ onConnected }: { onConnected?: () => void }) {
 
 function PleosKeyRow({ account, onChanged }: { account: PleosAccountDto; onChanged: () => void }) {
   const [replacing, setReplacing] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -188,10 +182,6 @@ function PleosKeyRow({ account, onChanged }: { account: PleosAccountDto; onChang
       onChanged();
     },
     onError: (err) => setError(failed(err)),
-  });
-  const remove = useMutation({
-    mutationFn: () => api(`/api/v1/accounts/${encodeURIComponent(account.account)}`, { method: "DELETE" }),
-    onSuccess: onChanged,
   });
 
   const badge = account.refusedReason
@@ -223,7 +213,7 @@ function PleosKeyRow({ account, onChanged }: { account: PleosAccountDto; onChang
       </dl>
       {account.lastError && <p className="text-destructive">{account.lastError}</p>}
       {notice && <p className="text-muted-foreground">{notice}</p>}
-      {replacing ? (
+      {replacing && (
         <form
           className="space-y-2"
           onSubmit={(e) => {
@@ -267,32 +257,15 @@ function PleosKeyRow({ account, onChanged }: { account: PleosAccountDto; onChang
             </Button>
           </div>
         </form>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <Button variant={account.refusedReason ? "default" : "outline"} size="sm" onClick={() => setReplacing(true)}>
-            Replace key
-          </Button>
-          {confirmRemove ? (
-            <>
-              <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={() => remove.mutate()}>
-                Yes, remove
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setConfirmRemove(false)}>
-                Keep
-              </Button>
-            </>
-          ) : (
-            <Button variant="ghost" size="sm" onClick={() => setConfirmRemove(true)}>
-              Remove
-            </Button>
-          )}
-        </div>
       )}
-      {confirmRemove && (
-        <p className="text-xs text-muted-foreground">
-          The key is forgotten and its cars stop being logged. Their history stays.
-        </p>
-      )}
+      <KeyActions
+        account={account.account}
+        replacing={replacing}
+        urgent={Boolean(account.refusedReason)}
+        onReplace={() => setReplacing(true)}
+        onRemoved={onChanged}
+        removeNote="The key is forgotten and its cars stop being logged. Their history stays."
+      />
       {error && <p className="text-destructive">{error}</p>}
     </li>
   );

@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { listSources } from "../core/import/sources";
-import { purgeImport } from "../core/import/teslamate";
+import { purgeImport } from "../core/import/purge";
 import type { ImportJobDto, ImportRecordDto, ImportSourceDto } from "@shared/api-types";
 import type { AppEnv } from "../platform/env";
 import { DEMO_REFUSAL, isDemo } from "./demo";
+import { routeId } from "./query";
 
 /**
  * Upload and monitor a history import.
@@ -188,8 +189,8 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
    */
   .delete("/imports/history/:id", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
     const row = await c.env.DB.prepare("SELECT id, status FROM imports WHERE id = ?")
       .bind(id)
       .first<{ id: number; status: string }>();

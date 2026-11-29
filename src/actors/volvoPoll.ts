@@ -2,8 +2,9 @@ import { decryptString, encryptString } from "../core/crypto";
 import { withDeadline } from "../core/deadline";
 import { VolvoClient, apiOf, type Endpoint, type VolvoApi } from "../core/volvo/api";
 import type { VolvoErrorKind } from "../core/volvo/errors";
+import { mergeView } from "../core/provider/reading";
 import { nextSession, type ChargeSession } from "../core/provider/session";
-import { VOLATILE_KEYS, mergeView, normalize, type VolvoView } from "../core/volvo/normalize";
+import { VOLATILE_KEYS, normalize, normalizeDetails, type VolvoView } from "../core/volvo/normalize";
 import {
   PACE_MS,
   SETTLE,
@@ -22,6 +23,7 @@ import type { CarSummaryDto } from "@shared/api-types";
 import {
   CRON_PERIOD_MS,
   storeSnapshot,
+  type DetailsSource,
   type PassResult,
   type PolledCar,
   type ProviderPoller,
@@ -211,7 +213,6 @@ export class VolvoPoller implements ProviderPoller {
 
     const client = new VolvoClient(creds.apiHost, this.fetchImpl);
     state.budget ??= freshBudget(volvoCars, now);
-    const previousMode = state.mode;
     const blocked = new Set<Endpoint>();
     for (const [endpoint, until] of Object.entries(state.missingUntil) as [Endpoint, number][]) {
       if (until > now) blocked.add(endpoint);
@@ -228,7 +229,6 @@ export class VolvoPoller implements ProviderPoller {
     let refused = 0;
     let egressLogged = false;
     let sawMarket = false;
-    let transition = false;
 
     for (let i = 0; i < queue.length; i++) {
       const endpoint = queue[i]!;
@@ -269,7 +269,6 @@ export class VolvoPoller implements ProviderPoller {
         if (endpoint === "engine-status" || endpoint === "energy-state") {
           const mode = modeOf(state.view);
           if (mode !== state.mode) {
-            transition = true;
             state.mode = mode;
             for (const extra of [...SETTLE, ...dueEndpoints(state.lastFetched, mode, now, blocked)]) {
               if (!done.has(extra) && !queue.includes(extra)) queue.push(extra);
@@ -333,7 +332,6 @@ export class VolvoPoller implements ProviderPoller {
       if (state.failure && state.failure.kind !== "quota") state.failure = null;
     }
     state.mode = modeOf(state.view);
-    if (state.mode !== previousMode) transition = true;
     // Only a fresh power reading moves the session on: the last one held over a
     // pass that could not read the battery (its quota spent, Volvo down) is a guess.
     if (readEnergy) {
@@ -359,7 +357,6 @@ export class VolvoPoller implements ProviderPoller {
       kind: "event",
       data: toVehicleData(state.view, { vin, at: now, sessionEnergyKwh: state.session?.energyKwh ?? null }),
       nextAt,
-      transition,
     };
   }
 
@@ -423,6 +420,26 @@ export class VolvoPoller implements ProviderPoller {
       .run();
   }
 }
+
+/** What a Volvo's own `details` say about it. */
+export const volvoDetails: DetailsSource = {
+  endpoint: "details",
+  read(raw) {
+    const d = normalizeDetails(raw).details;
+    if (!d) return null;
+    return {
+      modelYear: d.modelYear,
+      driveType: d.driveType,
+      enginePowerKw: d.enginePowerKw,
+      batteryCapacityKwh: d.batteryCapacityKwh,
+      firstRegistration: d.firstRegistration,
+      colour: d.colour,
+      seats: d.seats,
+      curbWeightKg: d.curbWeightKg,
+      grossWeightKg: d.grossWeightKg,
+    };
+  },
+};
 
 /** What the charging session (core/provider/session.ts) is fed from a Volvo's view. */
 export function chargeSample(view: VolvoView): { charging: boolean; powerKw: number | null } {

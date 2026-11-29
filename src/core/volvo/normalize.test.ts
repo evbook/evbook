@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import { details, energyState, ex30 } from "../../../test/fake-volvo";
+import { mergeView } from "../provider/reading";
 import { fingerprint as hash } from "../provider/snapshot";
 import {
   VOLATILE_KEYS,
-  mergeView,
   normalize,
   normalizeDetails,
   normalizeDoors,
   normalizeEnergyState,
   normalizeLocation,
   normalizeTyres,
-  powertrainOf,
+  type VolvoView,
 } from "./normalize";
 
 const AT = "2026-10-10T11:02:03.000Z";
@@ -117,17 +117,6 @@ describe("connected vehicle", () => {
       normalize("odometer", { data: { odometer: { value: 1000, unit: "miles", timestamp: AT } } }).odometerKm?.v,
     ).toBeCloseTo(1609.344);
     expect(normalize("odometer", { data: { odometer: { value: 1000, timestamp: AT } } }).odometerKm).toBeNull();
-  });
-
-  it("reads statistics, consumption only in kWh/100km", () => {
-    const view = normalize("statistics", {
-      data: {
-        tripMeterAutomatic: { value: 12.3, unit: "km", timestamp: AT },
-        averageEnergyConsumptionAutomatic: { value: 17.1, unit: "kWh/100km", timestamp: AT },
-      },
-    });
-    expect(view.tripMeterKm?.v).toBe(12.3);
-    expect(view.consumptionKwhPer100Km?.v).toBe(17.1);
   });
 
   it("treats UNSPECIFIED doors as unknown, not closed, and stamps the group with its latest time", () => {
@@ -245,7 +234,7 @@ describe("location", () => {
     const view = normalizeLocation({
       data: { geometry: { coordinates: [13.405, 52.52, 34] }, properties: { timestamp: AT } },
     });
-    expect(view.position).toEqual({ v: { lat: 52.52, lon: 13.405, alt: 34 }, at: AT_MS });
+    expect(view.position).toEqual({ v: { lat: 52.52, lon: 13.405 }, at: AT_MS });
   });
 
   it("clears the position for a missing, short or null-island answer", () => {
@@ -262,9 +251,7 @@ describe("details", () => {
       model: "EX30",
       modelYear: 2024,
       batteryCapacityKwh: 69,
-      powertrain: "electric",
       colour: "Cloud Blue",
-      imageUrl: "https://cas.volvocars.com/image/test.png",
       driveType: "AWD",
       enginePowerKw: 315,
       firstRegistration: null,
@@ -308,9 +295,7 @@ describe("details", () => {
       model: null,
       modelYear: null,
       batteryCapacityKwh: null,
-      powertrain: null,
       colour: null,
-      imageUrl: null,
       driveType: null,
       enginePowerKw: null,
       firstRegistration: null,
@@ -319,18 +304,11 @@ describe("details", () => {
       grossWeightKg: null,
     });
   });
-
-  it("names a plug-in hybrid, and never guesses otherwise", () => {
-    expect(powertrainOf("PETROL/ELECTRIC")).toBe("plug-in-hybrid");
-    expect(powertrainOf("ELECTRIC")).toBe("electric");
-    expect(powertrainOf("DIESEL")).toBe("other");
-    expect(powertrainOf(undefined)).toBeNull();
-  });
 });
 
 describe("mergeView", () => {
   it("replaces covered fields, clears covered-but-absent ones, keeps the rest", () => {
-    const before = mergeView({}, { soc: { v: 50, at: 1 }, odometerKm: { v: 10, at: 1 } });
+    const before = mergeView<VolvoView>({}, { soc: { v: 50, at: 1 }, odometerKm: { v: 10, at: 1 } });
     const after = mergeView(before, normalizeEnergyState({ batteryChargeLevel: null }));
     expect(after.soc).toBeNull();
     expect(after.odometerKm).toEqual({ v: 10, at: 1 });

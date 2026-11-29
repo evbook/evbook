@@ -27,7 +27,7 @@
  */
 
 export type TyreCorner = "fl" | "fr" | "rl" | "rr";
-export const TYRE_CORNERS: readonly TyreCorner[] = ["fl", "fr", "rl", "rr"];
+const TYRE_CORNERS: readonly TyreCorner[] = ["fl", "fr", "rl", "rr"];
 
 export type TyreStatus = "ok" | "low" | "very-low" | "high" | "fault" | "unknown";
 

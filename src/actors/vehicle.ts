@@ -21,6 +21,7 @@ import {
   type PositionAttrs,
   type VehicleData,
 } from "../core/tesla/payload";
+import { milesToKm, mphToKmh } from "../core/convert";
 import { Repo } from "../db/repo";
 import { pollerFor } from "./pollers";
 import {
@@ -707,7 +708,7 @@ export class VehicleActor {
       ? {
           destination: d.active_route_destination,
           minutesToArrival: d.active_route_minutes_to_arrival ?? null,
-          distanceKm: kmOrNull(d.active_route_miles_to_arrival, 1),
+          distanceKm: milesToKm(d.active_route_miles_to_arrival, 1),
           trafficMinutesDelay: d.active_route_traffic_minutes_delay ?? null,
           energyAtArrival: d.active_route_energy_at_arrival ?? null,
         }
@@ -722,11 +723,11 @@ export class VehicleActor {
       batteryLevel: c?.battery_level ?? null,
       usableBatteryLevel: c?.usable_battery_level ?? null,
       chargeLimitSoc: c?.charge_limit_soc ?? null,
-      idealBatteryRangeKm: kmOrNull(c?.ideal_battery_range),
-      ratedBatteryRangeKm: kmOrNull(c?.battery_range),
-      estBatteryRangeKm: kmOrNull(c?.est_battery_range),
-      odometerKm: kmOrNull(vs?.odometer, 1),
-      speedKmh: d?.speed == null ? null : Math.round(d.speed / 0.62137119223733),
+      idealBatteryRangeKm: milesToKm(c?.ideal_battery_range, 2),
+      ratedBatteryRangeKm: milesToKm(c?.battery_range, 2),
+      estBatteryRangeKm: milesToKm(c?.est_battery_range, 2),
+      odometerKm: milesToKm(vs?.odometer, 1),
+      speedKmh: mphToKmh(d?.speed),
       power: d?.power ?? null,
       shiftState: d?.shift_state ?? null,
       latitude: d?.latitude ?? null,
@@ -772,7 +773,7 @@ export class VehicleActor {
       windowFpOpen: openOrNull(vs?.fp_window),
       windowRdOpen: openOrNull(vs?.rd_window),
       windowRpOpen: openOrNull(vs?.rp_window),
-      chargeRateKmh: kmOrNull(c?.charge_rate, 1),
+      chargeRateKmh: milesToKm(c?.charge_rate, 1),
       // "<invalid>" is what an unplugged car reports, not a cable type.
       connChargeCable: c?.conn_charge_cable && c.conn_charge_cable !== "<invalid>" ? c.conn_charge_cable : null,
       batteryHeater: c?.battery_heater_on ?? cl?.battery_heater ?? null,
@@ -802,10 +803,4 @@ function tyreStatesOf(v: VehicleData | null) {
 /** Tesla reports door/window positions as numbers; anything above 0 is open. */
 function openOrNull(n: number | null | undefined): boolean | null {
   return n == null ? null : n > 0;
-}
-
-function kmOrNull(miles: number | null | undefined, precision = 2): number | null {
-  if (miles == null) return null;
-  const f = 10 ** precision;
-  return Math.round((miles / 0.62137119223733) * f) / f;
 }

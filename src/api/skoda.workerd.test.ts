@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AccountDto, SkodaCarDto } from "@shared/api-types";
+import type { AccountDto, SessionInfo, SkodaCarDto } from "@shared/api-types";
 import { decryptString } from "../core/crypto";
 import { clearDurableObject, clearTables } from "../../test/db";
 import { FAKE_SKODA_KEY, FakeSkoda, elroq } from "../../test/fake-skoda";
@@ -117,6 +117,9 @@ describe("Škoda connection", () => {
     await env.DB.prepare("UPDATE skoda_keys SET refused_at = 1, refused_reason = 'key_expired'").run();
     const refused = await getJson<AccountDto[]>(cookie, "/api/v1/accounts");
     expect(refused.find((a) => a.name === account)).toMatchObject({ signedIn: false });
+    // Said on every page, not only in Settings.
+    const session = await getJson<SessionInfo>(cookie, "/api/v1/session");
+    expect(session.notices).toEqual([{ text: expect.stringContaining("Škoda"), to: "/settings#accounts" }]);
 
     const newKey = "skoda-new-key-WXYZ";
     fake.keys.set(newKey, { vin: VIN, expiresAt: Date.now() + 5 * 24 * 60 * 60_000 });
@@ -128,6 +131,7 @@ describe("Škoda connection", () => {
     const listed = await getJson<SkodaCarDto[]>(cookie, "/api/v1/skoda");
     // Five days left: the owner is told before it lapses.
     expect(listed[0]).toMatchObject({ keyLast4: "WXYZ", refusedReason: null, expiring: true });
+    expect((await getJson<SessionInfo>(cookie, "/api/v1/session")).notices).toEqual([]);
 
     const removed = await authed(cookie, `/api/v1/accounts/${account}`, { method: "DELETE" });
     expect(removed.status).toBe(204);

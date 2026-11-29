@@ -12,22 +12,27 @@ import type {
 import { api } from "@/lib/api";
 import * as u from "@/lib/units";
 import { number } from "@/lib/format";
-import { PENDING_SETTINGS, useAppSettings } from "@/hooks/useAppSettings";
+import { useSettings } from "@/hooks/useAppSettings";
 import { useCar } from "@/hooks/useCar";
 import { CarSwitcher } from "@/components/CarSwitcher";
 import { CHART_COLORS, SeriesChart, type Series } from "@/components/SeriesChart";
 import { SkeletonRows } from "@/components/TableSkeleton";
 import { StatTiles } from "@/components/StatTiles";
+import { Segmented } from "@/components/ui/segmented";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/PageHeader";
 import { InfoTip } from "@/components/InfoTip";
-import { cn } from "@/lib/utils";
 import { TyreHistory, TyreTile } from "@/components/Tyres";
 import { needsAttention } from "@shared/tyres";
 import { formatDate } from "@/lib/datetime";
 import { DateTime } from "@/components/DateTime";
+
+const CAPACITY_AXES = [
+  { value: "time", label: "Time" },
+  { value: "mileage", label: "Mileage" },
+] as const;
 
 /**
  * The middle gap between installs, or null until there are two to compare. Median
@@ -48,7 +53,7 @@ function medianGap(updates: UpdateDto[] | undefined): number | null {
 
 export function HealthPage() {
   const { carId, cars, choose } = useCar();
-  const settings = useAppSettings();
+  const units = useSettings();
   // Which way the capacity estimates are spread out — against the calendar or the
   // odometer. One chart with a switch rather than two side by side: they are the
   // same measurements either way, and two panels read as two different ones.
@@ -92,21 +97,17 @@ export function HealthPage() {
   /*
     The frame — heading, tiles, card headers, table headers — is drawn before any
     request answers, so the page opens at its final shape and only the figures
-    fill in. Each query's data is withheld until settings are in too, so nothing
-    real is ever formatted with the pending units.
+    fill in.
   */
-  const pending = settings.data == null;
-  const units = settings.data ?? PENDING_SETTINGS;
-  const healthData = pending ? undefined : health.data;
-  const drainData = pending ? undefined : drain.data;
-  const updatesData = pending ? undefined : updates.data;
-  const efficiencyData = pending ? undefined : efficiency.data;
-  const odometerSeries = pending ? undefined : odometer.data;
-  const tyreData = pending ? undefined : tyres.data;
+  const healthData = health.data;
+  const drainData = drain.data;
+  const updatesData = updates.data;
+  const efficiencyData = efficiency.data;
+  const odometerSeries = odometer.data;
+  const tyreData = tyres.data;
   const tyresWarn = tyreData?.current.tyres.some((tyre) => needsAttention(tyre.status)) ?? false;
 
-  const toDistance = (km: number | null) =>
-    km == null ? null : units.unitOfLength === "mi" ? Math.round(km * 0.62137119223733) : Math.round(km);
+  const toDistance = (km: number | null) => (km == null ? null : Math.round(u.distanceValue(km, units)));
 
   /*
     Temperature bands are labelled by the band floor in °C even when distances are in
@@ -256,7 +257,7 @@ export function HealthPage() {
 
       {/* Only the loaded-and-thin case collapses to a note; while loading, the
           capacity card holds its final shape and the chart fills in. */}
-      {!(health.isLoading || pending) && (healthData?.points.length ?? 0) < 2 ? (
+      {!health.isLoading && (healthData?.points.length ?? 0) < 2 ? (
         <Card>
           <CardContent className="pt-6 text-sm text-muted-foreground">
             Not enough charging sessions yet to estimate capacity. A few sessions that add 10% or more will do it.
@@ -266,32 +267,16 @@ export function HealthPage() {
         <Card>
           <CardHeader className="flex-row items-center justify-between space-y-0">
             <CardTitle className="text-base">Capacity</CardTitle>
-            <div className="inline-flex rounded-lg border bg-muted/60 p-0.5">
-              {(
-                [
-                  ["time", "Time"],
-                  ["mileage", "Mileage"],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={capacityAxis === mode}
-                  onClick={() => setCapacityAxis(mode)}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
-                    capacityAxis === mode
-                      ? "bg-card text-foreground shadow-card"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label="Capacity against"
+              className="gap-0"
+              value={capacityAxis}
+              options={CAPACITY_AXES}
+              onChange={setCapacityAxis}
+            />
           </CardHeader>
           <CardContent>
-            {health.isLoading || pending ? (
+            {health.isLoading ? (
               <Skeleton className="h-[220px]" />
             ) : (
               <SeriesChart
@@ -348,7 +333,7 @@ export function HealthPage() {
             </div>
           </dl>
 
-          {efficiency.isLoading || pending ? (
+          {efficiency.isLoading ? (
             <Skeleton className="h-[200px]" />
           ) : (efficiencyData?.bands.length ?? 0) === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No drives with a temperature reading yet.</p>
@@ -389,7 +374,7 @@ export function HealthPage() {
           <CardDescription>The odometer over the last year.</CardDescription>
         </CardHeader>
         <CardContent>
-          {odometer.isLoading || pending ? (
+          {odometer.isLoading ? (
             <Skeleton className="h-[200px]" />
           ) : (
             <SeriesChart
@@ -412,7 +397,7 @@ export function HealthPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          {!(drain.isLoading || pending) && (drainData?.periods.length ?? 0) === 0 ? (
+          {!drain.isLoading && (drainData?.periods.length ?? 0) === 0 ? (
             <p className="px-6 pb-6 text-sm text-muted-foreground">No long idle periods recorded yet.</p>
           ) : (
             <Table>
@@ -426,7 +411,7 @@ export function HealthPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(drain.isLoading || pending) && <SkeletonRows columns={5} />}
+                {drain.isLoading && <SkeletonRows columns={5} />}
                 {(drainData?.periods ?? []).slice(0, 25).map((period) => (
                   <TableRow key={period.fromAt}>
                     <TableCell>
@@ -460,7 +445,7 @@ export function HealthPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          {!(updates.isLoading || pending) && (updatesData?.length ?? 0) === 0 ? (
+          {!updates.isLoading && (updatesData?.length ?? 0) === 0 ? (
             <p className="px-6 pb-6 text-sm text-muted-foreground">No updates recorded yet.</p>
           ) : (
             <Table>
@@ -472,7 +457,7 @@ export function HealthPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(updates.isLoading || pending) && <SkeletonRows columns={3} />}
+                {updates.isLoading && <SkeletonRows columns={3} />}
                 {(updatesData ?? []).map((update) => (
                   <TableRow key={update.id}>
                     <TableCell>

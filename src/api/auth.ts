@@ -3,7 +3,7 @@ import { deleteCookie, setCookie } from "hono/cookie";
 import { safeEqual, signSession } from "../core/crypto";
 import { beginLogin, clientKey, loginFailed, loginSucceeded, retryAfterSeconds } from "../core/loginThrottle";
 import type { AppConfig, AppEnv } from "../platform/env";
-import { discoverCars } from "./cars";
+import { discoverCars, listCars } from "./cars";
 import { DEMO_REFUSAL, isDemo } from "./demo";
 import { jsonObject, stringField } from "./jsonBody";
 
@@ -73,7 +73,8 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
     }
     const result = await c.env.actors.auth().signIn(access.trim(), refresh.trim());
     if (!result.ok) return c.json({ error: "tesla_sign_in_failed", message: result.error }, 422);
-    return c.json({ ok: true, cars: await discoverCars(c.env) });
+    await discoverCars(c.env);
+    return c.json({ ok: true, cars: await listCars(c.env) });
   })
 
   .delete("/auth/tesla", async (c) => {

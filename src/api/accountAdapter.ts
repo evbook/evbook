@@ -1,4 +1,4 @@
-import type { AccountDto, Provider } from "@shared/api-types";
+import type { AccountDto, AccountNotice, Provider } from "@shared/api-types";
 import type { AppEnv } from "../platform/env";
 
 /**
@@ -27,7 +27,24 @@ export interface AccountAdapter {
    * Absent when the account is disconnected from its own card instead.
    */
   remove?(env: AppEnv, name: string): Promise<void>;
+  /**
+   * Accounts it keeps without a row of `accounts` (Tesla's original one, the
+   * Volvo ID), which are disconnected from their own card, never removed.
+   */
+  builtIn?: readonly string[];
+  /** What the app shell needs from it on every page (GET /session). */
+  shell(env: AppEnv): Promise<AccountShell>;
 }
+
+export interface AccountShell {
+  /** Connected by something other than a row of `accounts`, which counts on its own. */
+  connected: boolean;
+  /** One for each of its accounts that has stopped reading. */
+  notices: AccountNotice[];
+}
+
+/** Where an account's trouble is put right when its make has no page of its own for it. */
+export const ACCOUNTS_PAGE = "/settings#accounts";
 
 /** A provider whose account is a key the owner pasted, kept in a table of its own. */
 export interface KeyAccounts {
@@ -67,6 +84,16 @@ export function keyAccounts({ provider, refusal, forget }: KeyAccounts): Account
           cars: cars.get(row.name) ?? 0,
         };
       });
+    },
+    async shell(env) {
+      const refused = await env.DB.prepare(`SELECT refused_reason FROM ${table} WHERE refused_reason IS NOT NULL`).all<{
+        refused_reason: string;
+      }>();
+      const notices = refused.results.flatMap((key) => {
+        const text = refusal(key.refused_reason);
+        return text ? [{ text, to: ACCOUNTS_PAGE }] : [];
+      });
+      return { connected: false, notices };
     },
     async remove(env, name) {
       const cars = await env.DB.prepare("SELECT id FROM cars WHERE account = ? AND provider = ?")

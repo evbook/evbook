@@ -10,6 +10,7 @@ import { BUDGET_ON_EDIT, repriceStale } from "../db/pricing";
 import { DEMO_REFUSAL, isDemo } from "./demo";
 import { Repo } from "../db/repo";
 import type { SqlDatabase } from "../platform/ports";
+import { routeId } from "./query";
 
 const GlobalPatch = z.object({
   unitOfLength: z.enum(["km", "mi"]).optional(),
@@ -194,15 +195,15 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   .get("/cars/:id/settings", async (c) => {
-    const carId = Number(c.req.param("id"));
-    if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    const carId = routeId(c.req.param("id"));
+    if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     const settings = await readCarSettings(c.env.DB, carId);
     return settings ? c.json(settings) : c.json({ error: "not_found" }, 404);
   })
 
   .put("/cars/:id/settings", async (c) => {
-    const carId = Number(c.req.param("id"));
-    if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    const carId = routeId(c.req.param("id"));
+    if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     const parsed = CarPatch.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
     const patch = parsed.data;

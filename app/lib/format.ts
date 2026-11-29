@@ -5,6 +5,7 @@
 
 import type { CurrencyCode } from "@shared/currency";
 import { isWide, type NumberRange, type TimeSpan } from "@shared/uncertainty";
+import { addDays, localDate } from "@shared/zone";
 import { formatDate } from "./datetime";
 
 function amount(cents: number, currency: CurrencyCode, digits: number): string {
@@ -72,7 +73,7 @@ export function zoneLabel(timezone: string, at: number): string {
   let short: string;
   try {
     short =
-      new Intl.DateTimeFormat("en-GB", { timeZone: timezone, timeZoneName: "short" })
+      zoneNameFormat(timezone)
         .formatToParts(at)
         .find((part) => part.type === "timeZoneName")?.value ?? timezone;
   } catch {
@@ -88,6 +89,17 @@ export function zoneLabel(timezone: string, at: number): string {
   return city === short ? short : `${city}, ${short}`;
 }
 
+const zoneNameFormats = new Map<string, Intl.DateTimeFormat>();
+
+function zoneNameFormat(timezone: string): Intl.DateTimeFormat {
+  let cached = zoneNameFormats.get(timezone);
+  if (!cached) {
+    cached = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, timeZoneName: "short" });
+    zoneNameFormats.set(timezone, cached);
+  }
+  return cached;
+}
+
 // One instant in one of the app's formats; `lib/datetime.ts` is where those
 // are defined. The helpers below put several of them into a phrase.
 const dateTime = (at: number | null | undefined, timezone: string) => formatDate(at, "dateTime", timezone);
@@ -97,19 +109,12 @@ const dateOnly = (at: number | null | undefined, timezone: string) => formatDate
 /** Value for a datetime-local input, in the given time zone. */
 export function toDateInput(at: number | null, timezone: string): string {
   if (at == null) return "";
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date(at));
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
+  return localDate(at, timezone);
 }
 
 /** Whether two instants fall on the same calendar day in the given zone. */
 export function sameDay(a: number, b: number, timezone: string): boolean {
-  return toDateInput(a, timezone) === toDateInput(b, timezone);
+  return localDate(a, timezone) === localDate(b, timezone);
 }
 
 export function number(value: number | null | undefined, digits = 1): string {
@@ -129,20 +134,10 @@ export function dayAndTime(at: number | null | undefined, timezone: string, now 
   const time = timeOnly(at, timezone);
   const today = toDateInput(now, timezone);
   if (day === today) return `Today, ${time}`;
-  if (day === dayBefore(today)) return `Yesterday, ${time}`;
+  // The calendar day before, not 24 hours back: a day with a clock change in it
+  // is 23 or 25 hours long.
+  if (day === addDays(today, -1)) return `Yesterday, ${time}`;
   return dateOnly(at, timezone);
-}
-
-/**
- * The calendar day before a "YYYY-MM-DD", counted on the calendar rather than
- * as 24 hours back from now: a day with a clock change in it is 23 or 25 hours
- * long, and subtracting a fixed day from the instant lands on the wrong date for
- * the hour either side of midnight.
- */
-function dayBefore(day: string): string {
-  // Noon UTC on the day, less 24 hours: noon to noon never crosses a date
-  // twice, and UTC has no clock changes to trip over.
-  return new Date(Date.parse(`${day}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
 
 /**

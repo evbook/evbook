@@ -106,4 +106,11 @@ describe("commands and features", () => {
     expect(hasFeature("tesla", "freeSupercharging")).toBe(true);
     expect(hasFeature("volvo", "freeSupercharging")).toBe(false);
   });
+
+  it("gives a share at Superchargers only for a car that names the charger it is on", () => {
+    expect(hasFeature("tesla", "superchargerSessions")).toBe(true);
+    for (const provider of ["volvo", "skoda", "pleos", "bmw"]) {
+      expect(hasFeature(provider, "superchargerSessions")).toBe(false);
+    }
+  });
 });

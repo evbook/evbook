@@ -1,13 +1,13 @@
 import { Fragment, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { DrivesRouteDto, StateTimelineDto, TripDto, TripsDto } from "@shared/api-types";
+import type { DrivesRouteDto, GlobalSettingsDto, StateTimelineDto, TripDto, TripsDto } from "@shared/api-types";
 import { api } from "@/lib/api";
 import * as u from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { cost, number, sameDay, sumKnown, toDateInput } from "@/lib/format";
-import { resolveWindow, type FilterState, type RangeContext } from "@/lib/filters";
-import { PENDING_SETTINGS, useAppSettings } from "@/hooks/useAppSettings";
+import { resolveRange, type FilterState, type RangeContext } from "@/lib/filters";
+import { useSettings } from "@/hooks/useAppSettings";
 import { useCar } from "@/hooks/useCar";
 import { useRangeContext } from "@/hooks/useRangeContext";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
@@ -38,15 +38,15 @@ import { formatDate } from "@/lib/datetime";
 
 export function TripsPage() {
   const { carId, cars, choose } = useCar();
-  const settings = useAppSettings();
+  const units = useSettings();
   // Opens on a year — the span a question about road trips is asked over — but
   // offers all time too, the same as the lists do. Trips are grouped per request
   // rather than read from a table, so all time costs a scan of every drive, which
   // one car's history keeps affordable.
   const [filters, setFilters] = useUrlFilters("date", [], { defaultPreset: "1y" });
-  const ctx = useRangeContext(settings.data?.timezone);
+  const ctx = useRangeContext(units.timezone);
 
-  const range = resolveRange(filters, ctx);
+  const range = tripsRange(filters, ctx);
   const query = `carId=${carId}&from=${range.from}${range.to != null ? `&to=${range.to}` : ""}`;
 
   const trips = useQuery({
@@ -58,12 +58,9 @@ export function TripsPage() {
   /*
     The frame — heading, range picker, tiles — is drawn before any request
     answers, so the page opens at its final shape and only the figures fill in.
-    `data` stays undefined until settings are in as well as the trips, so the
-    pending units can never label a real number with the wrong unit.
   */
-  const units = settings.data ?? PENDING_SETTINGS;
-  const data = settings.data != null ? trips.data : undefined;
-  const loading = trips.isLoading || settings.data == null;
+  const data = trips.data;
+  const loading = trips.isLoading;
 
   const list = data?.trips ?? [];
   const selected = list.find((trip) => String(trip.startAt) === filters.trip) ?? null;
@@ -248,7 +245,7 @@ function TripCard({
   onToggle,
 }: {
   trip: TripDto;
-  units: NonNullable<ReturnType<typeof useAppSettings>["data"]>;
+  units: GlobalSettingsDto;
   carId: string;
   expanded: boolean;
   onToggle: () => void;
@@ -360,7 +357,7 @@ function TripDetail({
   headingId,
 }: {
   trip: TripDto;
-  units: NonNullable<ReturnType<typeof useAppSettings>["data"]>;
+  units: GlobalSettingsDto;
   carId: string;
   panelId: string;
   headingId: string;
@@ -477,7 +474,7 @@ function TripDetail({
  * because leaving and getting back are the trip's own edges rather than stops in
  * it; the last row of an open trip is the place the car is sitting now.
  */
-function Itinerary({ trip, units }: { trip: TripDto; units: NonNullable<ReturnType<typeof useAppSettings>["data"]> }) {
+function Itinerary({ trip, units }: { trip: TripDto; units: GlobalSettingsDto }) {
   const timezone = units.timezone;
   // Times inside the itinerary carry a date only once it differs from the trip's
   // first day, the same rule the stops table used.
@@ -597,15 +594,11 @@ function pinnedFrom(range: { from: number; to?: number; valid: boolean }, ctx: R
 }
 
 /**
- * As on History, a custom range is only half-entered until both dates are. All
- * time is the epoch onwards with the end left open: the API fills an absent `to`
- * with the present at request time, but fills an absent `from` with its own
- * default year, so the start has to be said outright.
+ * `resolveRange`, plus all time: the epoch onwards with the end left open. The
+ * API fills an absent `to` with the present at request time, but fills an absent
+ * `from` with its own default year, so the start has to be said outright.
  */
-function resolveRange(filters: FilterState, ctx: RangeContext): { from: number; to?: number; valid: boolean } {
+function tripsRange(filters: FilterState, ctx: RangeContext): { from: number; to?: number; valid: boolean } {
   if (filters.preset === "all") return { from: 0, valid: true };
-  const window = resolveWindow(filters, ctx);
-  const from = window.from ?? NaN;
-  const to = window.to ?? NaN;
-  return { from, to, valid: Number.isFinite(from) && Number.isFinite(to) && to > from };
+  return resolveRange(filters, ctx);
 }

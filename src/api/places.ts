@@ -28,7 +28,7 @@ const NOTHING: PlaceDto = { label: null, region: null, geofence: false };
  * Inside a geofence the owner's name is the label and the street address goes
  * under it, so "Home" still says where home is.
  */
-export async function placeAt(
+async function placeAt(
   env: AppEnv,
   latitude: number,
   longitude: number,

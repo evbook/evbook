@@ -48,7 +48,7 @@ const MIN_SPAN_MS = 60_000;
  * The fastest the unseen stretch is believed to have been driven. Generous on
  * purpose: it only has to rule out distance the quiet span cannot hold.
  */
-export const MAX_PLAUSIBLE_KMH = 150;
+const MAX_PLAUSIBLE_KMH = 150;
 
 /**
  * How long before the first sample a car that woke into a drive was last read

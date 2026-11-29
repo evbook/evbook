@@ -1,8 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "bun:test";
+import { runMigrations } from "../../src/platform/node/migrate";
 import { dumpSql } from "./dump";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -14,12 +15,7 @@ afterEach(() => {
 
 function migrated(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
-  const migrations = join(root, "migrations");
-  for (const name of readdirSync(migrations)
-    .filter((file) => file.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(join(migrations, name), "utf8"));
-  }
+  runMigrations(sqlite, join(root, "migrations"));
   return sqlite;
 }
 

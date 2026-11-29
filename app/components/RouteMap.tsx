@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { routeCursorAt, trackStretches } from "@/lib/geo";
 import { SPEED_GRADIENT, SPEED_SCALE_TOP_KMH, SPEED_UNKNOWN_COLOR, speedRuns } from "@/lib/speedColor";
 import { cn } from "@/lib/utils";
+import { MILES_PER_KM } from "@/lib/units";
 
 /** The function a `cursorRef` is filled with: point at a sample, or null to clear. */
 export type RouteCursorHandle = (index: number | null) => void;
@@ -67,8 +68,6 @@ const HOVER_HIT_PX = 14;
 /** Gap between the arrow and the popup beside it, and between the popup and the map's edge. */
 const POPUP_GAP_PX = 16;
 const POPUP_EDGE_PX = 8;
-
-const MILES_PER_KM = 0.62137119223733;
 
 const ROUTE_COLOR = "#3b5bdb";
 

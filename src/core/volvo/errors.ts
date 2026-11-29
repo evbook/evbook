@@ -1,3 +1,5 @@
+import { retryAfterMs } from "../provider/http";
+
 /**
  * What a failed Volvo Cars API call means, and what to do about it.
  *
@@ -72,9 +74,10 @@ export function quotaWaitMs(message: string): number | null {
   return ((Number(m[1]) * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000;
 }
 
-/** `Retry-After` (seconds) wins, then "in N seconds" in the message. */
+/** `Retry-After` (seconds or an HTTP date) wins, then "in N seconds" in the message. */
 export function rateLimitWaitMs(retryAfter: string | null, message: string): number | null {
-  if (retryAfter && /^\d+$/.test(retryAfter.trim())) return Number(retryAfter.trim()) * 1000;
+  const header = retryAfterMs(retryAfter);
+  if (header !== null) return header;
   const m = /in (\d+) seconds?/i.exec(message);
   return m ? Number(m[1]) * 1000 : null;
 }

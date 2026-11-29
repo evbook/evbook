@@ -62,7 +62,7 @@ function volvoHandle(stub: DurableObjectStub<AuthDO>): VolvoHandle {
     getAccessContext: () => stub.volvoGetAccessContext(),
     forceRefresh: () => stub.volvoForceRefresh(),
     disconnect: () => stub.volvoDisconnect(),
-  } as VolvoHandle;
+  };
 }
 
 /** A Pleos key's token holder: the auth actor's class, under the key's account name. */
@@ -71,7 +71,7 @@ function pleosHandle(stub: DurableObjectStub<AuthDO>): PleosHandle {
     token: (account, stale) => stub.pleosToken(account, stale),
     adopt: (token, expiresAt) => stub.pleosAdopt(token, expiresAt),
     forget: () => stub.pleosForget(),
-  } as PleosHandle;
+  };
 }
 
 function cfActors(env: Env): Actors {

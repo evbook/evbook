@@ -3,19 +3,12 @@ import type { AppEnv } from "../platform/env";
 import { z } from "zod";
 import { queryNumber } from "./query";
 import { COUNTED_TABLES, dataHealth } from "../db/queries/dataHealth";
-import {
-  batteryHealth,
-  chargeLevel,
-  chargingStats,
-  driveStats,
-  efficiencyStats,
-  odometerSeries,
-  periodStats,
-  placeStats,
-  stateTimeline,
-  updateHistory,
-  vampireDrain,
-} from "../db/queries/stats";
+import { batteryHealth, chargeLevel, vampireDrain } from "../db/queries/stats/battery";
+import { chargingStats } from "../db/queries/stats/charging";
+import { driveStats, efficiencyStats, odometerSeries } from "../db/queries/stats/drives";
+import { periodStats } from "../db/queries/stats/period";
+import { placeStats } from "../db/queries/stats/places";
+import { stateTimeline, updateHistory } from "../db/queries/stats/states";
 import { TIMELINE_KINDS, eventLog, parseCursor } from "../db/queries/timeline";
 import { tyrePressureSeries } from "../db/queries/tyres";
 import type { TimelineEventKind } from "../../shared/api-types";

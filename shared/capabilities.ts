@@ -48,7 +48,13 @@ export type Command = "wake" | "sleep" | "navigate";
 /** What a provider brings that is neither a reading nor a command. */
 export type Feature =
   /** A charging network the car may charge on for free (Tesla's Superchargers). */
-  "freeSupercharging";
+  | "freeSupercharging"
+  /**
+   * Tells a session at a Tesla Supercharger from any other DC charge, because
+   * the car names the charger it is plugged into. Without it a share of
+   * spending at Superchargers is not a figure the car can give.
+   */
+  | "superchargerSessions";
 
 export interface Capabilities {
   readings: readonly ReadingId[];
@@ -70,7 +76,7 @@ export const CAPABILITIES: Record<Provider, Capabilities> = {
       "energyAdded",
     ],
     commands: ["wake", "sleep", "navigate"],
-    features: ["freeSupercharging"],
+    features: ["freeSupercharging", "superchargerSessions"],
   },
   /*
     Connected Vehicle v2 and Energy v2. No temperatures: the external-temperature
@@ -121,10 +127,6 @@ export const NO_CAPABILITIES: Capabilities = { readings: [], commands: [], featu
  */
 export function capabilitiesOf(provider: Provider | string | null | undefined): Capabilities {
   return Object.hasOwn(CAPABILITIES, provider ?? "") ? CAPABILITIES[provider as Provider] : NO_CAPABILITIES;
-}
-
-export function canReport(provider: Provider | string | null | undefined, reading: ReadingId): boolean {
-  return capabilitiesOf(provider).readings.includes(reading);
 }
 
 export function canDo(provider: Provider | string | null | undefined, command: Command): boolean {

@@ -31,7 +31,7 @@ function StatusIcon({ status }: { status: TyreStatus }) {
 const pct = (fraction: number) => `${Math.round(Math.abs(1 - fraction) * 100)} %`;
 
 /** How the statuses are decided, in the reader's words. Mirrors `shared/tyres.ts`. */
-export function TyreThresholdsTip() {
+function TyreThresholdsTip() {
   return (
     <InfoTip label="How tyre status is decided">
       <p>

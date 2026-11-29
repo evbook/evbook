@@ -1,11 +1,11 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import type { DatabaseSync } from "node:sqlite";
 import { listSources, runImport } from "../../src/core/import/index";
 import { detectSources } from "../../src/core/import/registry";
 import type { ImportProgress, ImportReport } from "../../src/core/import/types";
+import { runMigrations } from "../../src/platform/node/migrate";
 import { openSqlite, type LocalSqlite } from "../../src/platform/node/sqlite";
 import { dumpSql } from "./dump";
 import { openBundle } from "./fs-bundle";
@@ -138,6 +138,7 @@ export async function main(argv: string[], repositoryRoot: string): Promise<numb
       db: target?.local.db,
       bundle: opened.bundle,
       sourceId: values.source,
+      detected,
       vin: values.vin,
       carId: values["car-id"] === undefined ? undefined : Number(values["car-id"]),
       carName: values.name,
@@ -188,7 +189,8 @@ function openTarget(values: { sql?: string; db?: string; persistTo?: string }, r
     const directory = mkdtempSync(join(tmpdir(), "evbook-import-"));
     const path = join(directory, "import.sqlite");
     const local = openSqlite(path);
-    applyMigrations(local.sqlite, repositoryRoot);
+    // The Node runtime's own migrator, so the throwaway schema is built exactly as a server builds it.
+    runMigrations(local.sqlite, join(repositoryRoot, "migrations"));
     return {
       label: `${path} (throwaway, dumped to ${resolve(dump)})`,
       local,
@@ -227,15 +229,6 @@ function findWranglerD1(stateDirectory: string): string {
     throw new Error(`${directory} holds several databases (${candidates.join(", ")}) — pick one with --db`);
   }
   return join(directory, candidates[0]!);
-}
-
-function applyMigrations(sqlite: DatabaseSync, repositoryRoot: string): void {
-  const directory = join(repositoryRoot, "migrations");
-  for (const name of readdirSync(directory)
-    .filter((file) => file.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(join(directory, name), "utf8"));
-  }
 }
 
 function progressPrinter(): (progress: ImportProgress) => void {

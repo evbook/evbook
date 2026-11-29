@@ -11,7 +11,7 @@ import { AddPlaceLink, PlacesLink } from "@/components/PlaceLinks";
 import * as u from "@/lib/units";
 import { cost, eventDateline, eventDuration, number, rate } from "@/lib/format";
 import { ReconstructedBadge } from "@/components/Reconstructed";
-import { useAppSettings } from "@/hooks/useAppSettings";
+import { useSettings } from "@/hooks/useAppSettings";
 import {
   CHARGE_CHART_SERIES,
   DEFAULT_CHARGE_CHART,
@@ -26,6 +26,7 @@ import { CHART_COLORS, SeriesChart, type Series } from "@/components/SeriesChart
 import { StatTiles } from "@/components/StatTiles";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -199,12 +200,17 @@ function supplyAtPeak(charge: ChargeDetailDto): string {
   return parts.length > 0 ? parts.join(" · ") : "–";
 }
 
+const X_AXES = [
+  { value: "time", label: "Time" },
+  { value: "soc", label: "Battery %" },
+] as const;
+
 /** The second row of tiles, in the skeleton and the loaded page alike. */
 const EXTREME_TILE_LABELS = ["Max power", "Supply at peak", "Charging efficiency", "Ø outside temperature"] as const;
 
 export function ChargeDetailPage() {
   const { id } = useParams();
-  const settings = useAppSettings();
+  const units = useSettings();
   const charge = useQuery({
     queryKey: ["charge", id],
     queryFn: () => api<ChargeDetailDto>(`/api/v1/charges/${id}`),
@@ -226,7 +232,7 @@ export function ChargeDetailPage() {
       series: CHARGE_CHART_SERIES.filter((k) => (k === key ? !chart.series.includes(k) : chart.series.includes(k))),
     });
 
-  if (!settings.data || charge.isLoading) {
+  if (charge.isLoading) {
     /*
       The loaded page's own frame: back link, tile labels, and the chart card,
       each at its final size. Only the words and lines are still to come, so
@@ -266,15 +272,9 @@ export function ChargeDetailPage() {
   }
   if (charge.isError || !charge.data) return <p className="text-sm text-destructive">Charging session not found.</p>;
 
-  const units = settings.data;
   const c = charge.data;
 
-  const toDistance = (km: number | null) =>
-    km == null
-      ? null
-      : units.unitOfLength === "mi"
-        ? Math.round(km * 0.62137119223733 * 10) / 10
-        : Math.round(km * 10) / 10;
+  const toDistance = (km: number | null) => (km == null ? null : Math.round(u.distanceValue(km, units) * 10) / 10);
   const toTemp = (celsius: number | null) =>
     celsius == null ? null : units.unitOfTemperature === "F" ? Math.round(((celsius * 9) / 5 + 32) * 10) / 10 : celsius;
 
@@ -494,29 +494,13 @@ export function ChargeDetailPage() {
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0">
           <CardTitle className="text-base">Telemetry</CardTitle>
-          <div className="inline-flex rounded-lg border bg-muted/60 p-0.5">
-            {(
-              [
-                ["time", "Time"],
-                ["soc", "Battery %"],
-              ] as const
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                aria-pressed={chart.xAxis === mode}
-                onClick={() => updateChart({ ...chart, xAxis: mode })}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
-                  chart.xAxis === mode
-                    ? "bg-card text-foreground shadow-card"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="Telemetry against"
+            className="gap-0"
+            value={chart.xAxis}
+            options={X_AXES}
+            onChange={(xAxis) => updateChart({ ...chart, xAxis })}
+          />
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex flex-wrap gap-1.5">
