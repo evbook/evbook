@@ -91,6 +91,22 @@ describe("authentication", () => {
     expect(res.status).toBe(200);
   });
 
+  it("signs out by clearing the session cookie", async () => {
+    const cookie = await login();
+    const res = await authed(cookie, "/api/v1/auth/logout", { method: "DELETE" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+
+    const cleared = res.headers.get("set-cookie") ?? "";
+    expect(cleared).toMatch(/^evbook_session=;/);
+    expect(cleared).toMatch(/Max-Age=0/i);
+    expect(cleared).toMatch(/Path=\//i);
+
+    // A browser that dropped the cookie is signed out.
+    const session = (await (await SELF.fetch("https://x/api/v1/session")).json()) as SessionInfo;
+    expect(session.authenticated).toBe(false);
+  });
+
   it("rejects a forged cookie", async () => {
     const res = await authed(`evbook_session=${Date.now() + 60_000}.forged`, "/api/v1/cars");
     expect(res.status).toBe(401);

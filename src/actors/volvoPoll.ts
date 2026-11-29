@@ -322,7 +322,9 @@ export class VolvoPoller implements ProviderPoller {
     }
     if (readSomething) {
       state.readAt = now;
-      if (state.failure && state.failure.kind !== "quota") state.failure = null;
+      // Not the failure that stopped this pass: the wait it set says why on the
+      // car's card until it is over (rather than "Paused").
+      if (state.failure && state.failure.kind !== "quota" && !halt) state.failure = null;
     }
     state.mode = modeOf(state.view);
     // Only a fresh power reading moves the session on: the last one held over a
