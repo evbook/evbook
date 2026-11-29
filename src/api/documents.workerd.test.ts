@@ -80,6 +80,10 @@ describe("documents API", () => {
     expect(file.status).toBe(200);
     expect(file.headers.get("content-type")).toBe("image/webp");
     expect(file.headers.get("content-disposition")).toBe('inline; filename="logbook.webp"');
+    // Served from the app's own origin: nothing in it may load anything, and an image runs sandboxed.
+    const policy = "default-src 'none'; sandbox; frame-ancestors 'none'";
+    expect(file.headers.get("content-security-policy")).toBe(policy);
+    expect(thumb.headers.get("content-security-policy")).toBe(policy);
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(WEBP_BYTES);
 
     expect((await authed(cookie, `/api/v1/documents/${dto.id}`, { method: "DELETE" })).status).toBe(204);
@@ -102,6 +106,7 @@ describe("documents API", () => {
   it("splits a large document into parts and serves it back whole", async () => {
     const cookie = await login();
     const big = new Uint8Array(2.5 * 1024 * 1024).map((_, i) => (i * 7) % 251);
+    big.set(new TextEncoder().encode("%PDF-1.7\n"));
     const res = await upload(cookie, { car: String(CAR_ID), category: "insurance" }, big, "application/pdf");
     expect(res.status).toBe(201);
     const dto = (await res.json()) as DocumentDto;
@@ -184,6 +189,10 @@ describe("documents API", () => {
     const badType = await upload(cookie, { car, category: "title" }, WEBP_BYTES, "application/zip");
     expect(badType.status).toBe(415);
 
+    // Bytes that are not what the type says: an HTML page sent as a PDF.
+    const html = new TextEncoder().encode("<html><script>alert(1)</script></html>");
+    expect((await upload(cookie, { car, category: "title" }, html, "application/pdf")).status).toBe(415);
+
     const empty = await upload(cookie, { car, category: "title" }, new Uint8Array(0), "image/webp");
     expect(empty.status).toBe(400);
 
@@ -193,7 +202,7 @@ describe("documents API", () => {
     expect(await getJson<DocumentDto[]>(cookie, "/api/v1/documents")).toHaveLength(0);
   });
 
-  it("refuses a thumbnail for an unknown document, a PDF one, and an oversized one", async () => {
+  it("refuses a thumbnail for an unknown document, a PDF one, an oversized one, and a second one", async () => {
     const cookie = await login();
     const res = await upload(cookie, { car: String(CAR_ID), category: "title" }, WEBP_BYTES, "image/webp");
     const dto = (await res.json()) as DocumentDto;
@@ -209,6 +218,9 @@ describe("documents API", () => {
     expect((await thumb(dto.id, WEBP_BYTES, "application/pdf")).status).toBe(415);
     expect((await thumb(dto.id, new Uint8Array(512 * 1024 + 1), "image/webp")).status).toBe(413);
     expect((await authed(cookie, `/api/v1/documents/${dto.id}/thumbnail`)).status).toBe(404);
+    // One preview per document: the first is cached for good.
+    expect((await thumb(dto.id, WEBP_BYTES, "image/webp")).status).toBe(204);
+    expect((await thumb(dto.id, WEBP_BYTES, "image/webp")).status).toBe(409);
   });
 
   it("requires a session", async () => {

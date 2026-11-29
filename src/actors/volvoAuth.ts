@@ -249,13 +249,16 @@ export class VolvoAuthActor {
       verifier: flow.verifier,
     });
     if (!result.ok) {
-      await this.storage.put(LAST_ERROR, `sign-in failed: ${result.error.message}`);
+      // Volvo's own words go to the log, where they help diagnose; the owner
+      // sees what EVBook makes of them (docs/providers.md).
+      console.warn(`[volvo] sign-in failed: ${result.error.kind}: ${result.error.message}`);
+      await this.storage.put(LAST_ERROR, `sign-in failed (${result.error.kind})`);
       return {
         ok: false,
         error:
           result.error.kind === "invalid_client"
             ? "Volvo refused the client ID or secret."
-            : `Volvo did not issue tokens (${result.error.message}).`,
+            : "Volvo did not issue tokens. Try connecting again.",
       };
     }
     if (!result.value.refreshToken) {
@@ -360,7 +363,8 @@ export class VolvoAuthActor {
     const current = await this.storage.get<StoredGrant>(GRANT);
     if (current?.refreshedAt !== grant.refreshedAt) return current ?? null;
     if (!result.ok) {
-      await this.storage.put(LAST_ERROR, `refresh failed: ${result.error.message}`);
+      console.warn(`[volvo] token refresh failed: ${result.error.kind}: ${result.error.message}`);
+      await this.storage.put(LAST_ERROR, `refresh failed (${result.error.kind})`);
       if (result.error.kind === "invalid_grant") {
         // The only answer that means the consent is gone. Anything else — a 5xx,
         // a timeout, a refused secret — leaves the grant for the next attempt.

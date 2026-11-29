@@ -4,6 +4,7 @@ import type { SessionInfo } from "@shared/api-types";
 import { resetCar } from "../../test/db";
 import { authed, login } from "../../test/http";
 import { isDevAutoLogin } from "./auth";
+import type { AppEnv } from "../platform/env";
 
 /** Session handling and route guarding, through the real Hono app. */
 
@@ -125,6 +126,17 @@ describe("dev auto-login", () => {
     for (const host of ["evbook.example.com", "localhost.evil.com", "127.0.0.1.evil.com", "x"]) {
       expect(isDevAutoLogin({ DEV_AUTOLOGIN: "true" } as Env, req(`https://${host}/api/v1/cars`)), host).toBe(false);
     }
+  });
+
+  it("stays inert on Node for a caller elsewhere on the network that names localhost", () => {
+    const on = (peer: string | undefined) =>
+      isDevAutoLogin(
+        { DEV_AUTOLOGIN: "true", peerAddress: () => peer } as unknown as Env & AppEnv,
+        req("http://localhost/"),
+      );
+    for (const peer of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) expect(on(peer), peer).toBe(true);
+    for (const peer of ["192.168.1.20", "203.0.113.7", "::ffff:10.0.0.2", undefined])
+      expect(on(peer), peer).toBe(false);
   });
 
   it('stays inert on localhost unless the flag is exactly "true"', () => {

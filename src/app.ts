@@ -73,16 +73,14 @@ app.get("/api/v1/session", async (c) => {
   const missing = (["APP_PASSWORD", "ENCRYPTION_KEY"] as const).filter((name) => !c.env[name]);
   const setupRequired = missing.length > 0;
   const authenticated = await isAuthenticated(c.env, c.req.raw);
-  // `tesla` is the original account's status, which docs/api.md promises here.
-  const [tesla, accounts] = authenticated
-    ? await Promise.all([c.env.actors.auth().status(), accountsForShell(c.env)])
-    : [null, { connected: false, notices: [] }];
+  const accounts = authenticated ? await accountsForShell(c.env) : null;
   const info: SessionInfo = {
     authenticated,
     setupRequired,
-    tesla,
-    connected: accounts.connected,
-    notices: accounts.notices,
+    // The original Tesla account's status, which docs/api.md promises here.
+    tesla: accounts?.session.tesla ?? null,
+    connected: accounts?.connected ?? false,
+    notices: accounts?.notices ?? [],
     // Names only, and only while there is nothing to protect yet: the screen
     // can then give the one command for this runtime instead of both.
     ...(setupRequired && {
@@ -139,7 +137,9 @@ app.onError(async (error, c) => {
     await reportError(c.env.DB, "server", {
       message: error instanceof Error ? error.message : String(error),
       stack: error instanceof Error ? error.stack : undefined,
-      context: `${c.req.method} ${c.req.path}`,
+      // The route's pattern, not the path: a path can carry ids and whatever
+      // else a caller put in it.
+      context: `${c.req.method} ${c.req.routePath}`,
     });
   } catch {
     // The database being the thing that failed is exactly this case.

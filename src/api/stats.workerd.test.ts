@@ -1965,6 +1965,21 @@ describe("CSV export", () => {
     expect(csv.split("\n")).toHaveLength(2);
   });
 
+  it("exports every row, in id order, across pages", async () => {
+    const cookie = await login();
+    // More than one page of 5,000.
+    const values = Array.from({ length: 5_003 }, (_, i) => `(${CAR_ID}, ${i})`);
+    for (let i = 0; i < values.length; i += 500) {
+      await env.DB.prepare(
+        `INSERT INTO positions (car_id, date_at) VALUES ${values.slice(i, i + 500).join(", ")}`,
+      ).run();
+    }
+    const lines = (await (await authed(cookie, "/api/v1/export/positions.csv")).text()).split("\n");
+    expect(lines).toHaveLength(5_004);
+    const ids = lines.slice(1).map((line) => Number(line.split(",")[0]!.replaceAll('"', "")));
+    expect(ids).toEqual([...ids].sort((a, b) => a - b));
+  });
+
   it("refuses an unknown table", async () => {
     const cookie = await login();
     expect((await authed(cookie, "/api/v1/export/sqlite_master")).status).toBe(404);

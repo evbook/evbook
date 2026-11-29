@@ -1,3 +1,4 @@
+import { switchOff } from "./carLogging";
 import { Hono } from "hono";
 import { randomToken } from "../core/crypto";
 import type { AppEnv } from "../platform/env";
@@ -7,9 +8,10 @@ import {
   type AccountDto,
   type AccountNotice,
   type Provider,
+  type SessionInfo,
   type TeslaAccountInput,
 } from "@shared/api-types";
-import { ACCOUNTS_PAGE, type AccountAdapter, type AccountRow } from "./accountAdapter";
+import { ACCOUNTS_PAGE, type AccountAdapter, type AccountRow, type AccountShell } from "./accountAdapter";
 import { discoverCars, listCars } from "./cars";
 import { DEMO_REFUSAL, isDemo } from "./demo";
 import { jsonObject, stringField } from "./jsonBody";
@@ -55,6 +57,7 @@ const teslaAccounts: AccountAdapter = {
   },
   async remove(env, name) {
     await env.actors.auth(name).signOut();
+    await switchOff(env, "tesla", name);
   },
   builtIn: ["default"],
   async shell(env) {
@@ -64,6 +67,7 @@ const teslaAccounts: AccountAdapter = {
     return {
       // The original account has no row: signed in is what connects it.
       connected: statuses[0]!.signedIn,
+      session: { tesla: statuses[0]! },
       notices: statuses.flatMap((status) =>
         status.lastError ? [{ text: `Tesla API: ${status.lastError}`, to: ACCOUNTS_PAGE }] : [],
       ),
@@ -98,17 +102,40 @@ export async function listAccounts(env: AppEnv): Promise<AccountDto[]> {
  * (which decides between the app and the connect screen), and a line for each
  * that has stopped reading.
  */
-export async function accountsForShell(env: AppEnv): Promise<{ connected: boolean; notices: AccountNotice[] }> {
-  const [shells, rows] = await Promise.all([
-    Promise.all(PROVIDERS.map((provider) => ACCOUNT_ADAPTERS[provider].shell(env))),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM accounts").first<{ n: number }>(),
+/**
+ * What the shell shows on every page. Each make answers on its own: one whose
+ * status cannot be read right now (an actor reset by a deploy, say) adds a
+ * notice instead of failing the whole response, which left the owner looking
+ * at "unreachable" with their history a click away.
+ */
+export async function accountsForShell(
+  env: AppEnv,
+): Promise<{ connected: boolean; notices: AccountNotice[]; session: Partial<SessionInfo> }> {
+  const [settled, rows] = await Promise.all([
+    Promise.allSettled(PROVIDERS.map((provider) => ACCOUNT_ADAPTERS[provider].shell(env))),
+    env.DB.prepare("SELECT (SELECT COUNT(*) FROM accounts) AS accounts, (SELECT COUNT(*) FROM cars) AS cars").first<{
+      accounts: number;
+      cars: number;
+    }>(),
   ]);
+  const shells: AccountShell[] = settled.map((result, i) => {
+    if (result.status === "fulfilled") return result.value;
+    console.warn(`[session] ${PROVIDERS[i]} status failed:`, result.reason);
+    return { connected: false, notices: [{ text: "Could not read a car account just now", to: ACCOUNTS_PAGE }] };
+  });
   // Two keys refused alike would say the same line twice.
   const seen = new Set<string>();
   const notices = shells
     .flatMap((shell) => shell.notices)
     .filter((notice) => !seen.has(notice.text) && seen.add(notice.text));
-  return { connected: (rows?.n ?? 0) > 0 || shells.some((shell) => shell.connected), notices };
+  // A make that did not answer may be the one connected: cars on record say
+  // the owner got past the first-run screen once.
+  const unsure = settled.some((result) => result.status === "rejected") && (rows?.cars ?? 0) > 0;
+  return {
+    connected: (rows?.accounts ?? 0) > 0 || unsure || shells.some((shell) => shell.connected),
+    notices,
+    session: Object.assign({}, ...shells.map((shell) => shell.session ?? {})),
+  };
 }
 
 export const accountRoutes = new Hono<{ Bindings: AppEnv }>()

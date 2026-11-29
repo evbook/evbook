@@ -1,3 +1,4 @@
+import { containsPattern, LIKE_CONTAINS } from "./like";
 import type {
   DriveDetailDto,
   DriveDto,
@@ -159,8 +160,8 @@ function buildWhere(filters: DriveFilters): { sql: string; params: (string | num
   add("d.end_geofence_id = ?", filters.endGeofenceId);
 
   if (filters.search) {
-    clauses.push(`(${SEARCH_START} LIKE ? OR ${SEARCH_END} LIKE ?)`);
-    const like = `%${filters.search}%`;
+    clauses.push(`(${SEARCH_START} ${LIKE_CONTAINS} OR ${SEARCH_END} ${LIKE_CONTAINS})`);
+    const like = containsPattern(filters.search);
     params.push(like, like);
   }
   if (filters.recorded === "live") clauses.push("d.reconstructed = 0");

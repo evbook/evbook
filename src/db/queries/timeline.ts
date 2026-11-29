@@ -1,3 +1,4 @@
+import { containsPattern, LIKE_CONTAINS } from "./like";
 import type { PreferredRange, TimelineDto, TimelineEventDto, TimelineEventKind } from "@shared/api-types";
 import {
   END_LABEL as DRIVE_END_LABEL,
@@ -147,14 +148,14 @@ function windowClause(
 }
 
 function like(search: string): string {
-  return `%${search}%`;
+  return containsPattern(search);
 }
 
 function driveBranch(filters: TimelineFilters): Branch {
   const params: (string | number)[] = [];
   let where = `d.car_id = ?${windowClause("d.start_date_at", filters, params, String(RANK.drive), "d.id")}`;
   if (filters.search) {
-    where += ` AND (${DRIVE_SEARCH_START} LIKE ? OR ${DRIVE_SEARCH_END} LIKE ?)`;
+    where += ` AND (${DRIVE_SEARCH_START} ${LIKE_CONTAINS} OR ${DRIVE_SEARCH_END} ${LIKE_CONTAINS})`;
     params.push(like(filters.search), like(filters.search));
   }
   params.push(branchLimit(filters.limit));
@@ -183,7 +184,7 @@ function chargeBranch(filters: TimelineFilters): Branch {
   const params: (string | number)[] = [];
   let where = `cp.car_id = ?${windowClause("cp.start_date_at", filters, params, String(RANK.charge), "cp.id")}`;
   if (filters.search) {
-    where += ` AND ${CHARGE_SEARCH_LABEL} LIKE ?`;
+    where += ` AND ${CHARGE_SEARCH_LABEL} ${LIKE_CONTAINS}`;
     params.push(like(filters.search));
   }
   params.push(branchLimit(filters.limit));
@@ -240,7 +241,7 @@ function updateBranch(filters: TimelineFilters): Branch {
   const params: (string | number)[] = [];
   let where = `up.car_id = ?${windowClause("up.start_date_at", filters, params, String(RANK.update), "up.id")}`;
   if (filters.search) {
-    where += " AND COALESCE(up.version, '') LIKE ?";
+    where += ` AND COALESCE(up.version, '') ${LIKE_CONTAINS}`;
     params.push(like(filters.search));
   }
   params.push(branchLimit(filters.limit));

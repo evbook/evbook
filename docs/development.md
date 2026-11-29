@@ -27,9 +27,10 @@ there, and an endpoint the checkout adds answers only once the instance has
 been deployed with it.
 
 `.dev.vars.example` sets `DEV_AUTOLOGIN=true`, which skips the password screen
-locally. It is honoured only for requests to `localhost` / `127.0.0.1` / `[::1]`,
-and the Worker config leaves it empty, so a deployment still asks for
-`APP_PASSWORD` even if the flag somehow gets set there.
+locally. It is honoured only for requests to `localhost` / `127.0.0.1` / `[::1]`
+— on the Node server only when the connection itself comes from a loopback
+address — and the Worker config leaves it empty, so a deployment still asks
+for `APP_PASSWORD` even if the flag somehow gets set there.
 
 The same app also runs as a single Bun process against one SQLite file — the
 way a VPS runs it ([vps.md](./vps.md)):

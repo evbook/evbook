@@ -237,14 +237,19 @@ matches to drives and charges in batches (TeslaMate's known alias bug in
   to an hour (429 with `Retry-After`). The attempt is counted, and the lock
   set, in one statement before the password is checked, so parallel requests
   get no more guesses than serial ones. Without an address, or with one many
-  people share (loopback, private, link-local, carrier NAT), nothing is ever
-  locked, since that could lock the owner out: from the fifth failure every
-  sign-in waits, a second doubling up to eight. A quiet quarter hour forgets
+  people share (loopback, private, link-local, carrier NAT), nothing is locked,
+  since that could lock the owner out: from the sixth attempt each sign-in
+  waits for a turn, a second after the one before, doubling up to eight. The
+  turns queue in the same one-statement way, so a parallel burst is checked
+  one at a time, and a request whose turn is over half a minute off is
+  answered 429 without being checked. A quiet quarter hour forgets
   the failures — for an address that was locked, a day after its lock ended,
   so every further try keeps doubling the lock — and a successful sign-in
   forgets them at once; the ten-minute cron sweeps old rows.
 - `DEV_AUTOLOGIN=true` skips the password, but only for requests to a loopback
-  host, so it stays inert in a deployment.
+  host — and on Node only on a connection from a loopback address, since Node
+  takes the host from the `Host` header any caller can write. Behind a proxy or
+  a published port it therefore stays inert.
 - Tokens are pasted into the app's own UI. The **Token Helper** browser
   extension (on the Chrome Web Store, maintained outside this repository) is one way to obtain them: it runs Tesla's PKCE
   sign-in for the `ownerapi` client in a tab it opened, catches the

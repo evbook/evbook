@@ -1,3 +1,4 @@
+import { switchOn } from "./carLogging";
 import { Hono } from "hono";
 import { carProviderOf, type CarDto, type VehicleDetailsDto } from "@shared/api-types";
 import { DETAILS } from "../actors/pollers";
@@ -127,10 +128,15 @@ export async function discoverCars(
     )
       .bind(account)
       .all<{ id: number }>();
-    for (const row of cars.results) {
-      const vehicle = env.actors.vehicle(row.id);
-      await (restart ? vehicle.restartPolling(row.id) : vehicle.ensureRunning(row.id));
+    if (restart) {
+      // A sign-in is connecting the account: its cars are switched back on.
+      await switchOn(
+        env,
+        result.value.map((v) => v.vin),
+      );
+      return;
     }
+    for (const row of cars.results) await env.actors.vehicle(row.id).ensureRunning(row.id);
   }
 }
 

@@ -62,6 +62,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     actors: undefined as unknown as Actors,
     mqtt: null,
     clientAddress: (request) => forwardedClient(request, config.TRUST_PROXY === "true", peers.get(request)),
+    peerAddress: (request) => peers.get(request),
   };
   const actors: NodeActors = createNodeActors(database.sqlite, env);
   env.actors = actors;

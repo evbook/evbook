@@ -214,6 +214,17 @@ describe("Volvo connection", () => {
     expect(denied.headers.get("location")).toBe("/connect/volvo?outcome=denied");
   });
 
+  it("does not start a consent from a link on another site", async () => {
+    const cookie = await login();
+    await saveCredentials(cookie);
+    const start = await authed(cookie, "/api/v1/auth/volvo/start", {
+      redirect: "manual",
+      headers: { "sec-fetch-site": "cross-site" },
+    });
+    expect(start.headers.get("location")).toBe("/connect/volvo?outcome=failed");
+    expect(start.headers.get("set-cookie")).toBeNull();
+  });
+
   it("revokes at Volvo ID on disconnect and keeps the credentials", async () => {
     const cookie = await login();
     await saveCredentials(cookie);

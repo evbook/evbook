@@ -13,15 +13,17 @@ import type { SqlDatabase } from "../platform/ports";
  *   the lock, up to an hour. A locked address is answered 429 without its
  *   password being looked at.
  * - It does not, or the address is one many people share (see `clientKey`).
- *   Every such request may be the owner, so nothing is locked: failures are
- *   counted together under `*`, and from the fifth on each sign-in waits before
- *   its password is checked, a second doubling up to eight. Waits run side by
- *   side, so a guesser sending many requests at once is slowed rather than
- *   stopped. That is the price of never locking the owner out, and the reason
- *   to set TRUST_PROXY behind a reverse proxy.
+ *   Every such request may be the owner, so nothing is locked for long:
+ *   attempts are counted together under `*`, and from the sixth on each one
+ *   waits for a turn before its password is checked — a second after the one
+ *   before it, doubling up to eight. The turns queue, so a burst of parallel
+ *   guesses is checked one after another, not side by side; a request whose
+ *   turn is more than half a minute off is answered 429 at once, without taking
+ *   one. The owner may queue behind a guesser — the price of never locking
+ *   them out, and the reason to set TRUST_PROXY behind a reverse proxy.
  *
- * An address's attempt is counted before its password is checked, in the same
- * statement that checks and sets the lock. Counting only the failures, after
+ * Every attempt is counted before its password is checked, in the same
+ * statement that checks and sets the lock or the turn. Counting only the failures, after
  * the check, let every request that arrived before the first failure was
  * written through: a burst of a few hundred got a few hundred guesses.
  *
@@ -64,6 +66,8 @@ const MAX_WAIT_MS = 8 * 1000;
 
 /** The row everyone the runtime cannot tell apart shares. */
 export const UNKNOWN_CLIENT = "*";
+/** How far off an unknown client's turn may be before it is refused instead of queued. */
+export const MAX_QUEUE_MS = 30 * 1000;
 
 export type LoginAttempt =
   /**
@@ -71,7 +75,7 @@ export type LoginAttempt =
    * attempt already started a lock: a wrong password is then answered 429.
    */
   | { kind: "check"; waitMs: number; lockedUntil: number | null }
-  /** Known client, locked: refuse without checking the password. */
+  /** Refuse without checking the password: a known client's lock, or an unknown client's queue too long. */
   | { kind: "locked"; retryAfterMs: number };
 
 /** How long an address is locked after its `attempts`-th attempt. */
@@ -204,12 +208,28 @@ function ipv6(text: string): number[] | null {
  */
 export async function beginLogin(db: SqlDatabase, client: string | null, now: number): Promise<LoginAttempt> {
   if (client === null) {
-    const row = await db
-      .prepare("SELECT failures, last_at FROM login_failures WHERE client = ?")
+    // One statement: count this attempt and take the next turn, `last_at`
+    // moving on to it — unless the queue is already longer than MAX_QUEUE_MS,
+    // when nothing is updated and nothing returned. Reading the count and
+    // writing it after the password check let a whole burst through at once.
+    const before = `CASE WHEN ?2 - last_at > ?3 THEN 0 ELSE failures END`;
+    const turn = await db
+      .prepare(
+        "INSERT INTO login_failures (client, failures, last_at) VALUES (?1, 1, ?2) " +
+          `ON CONFLICT (client) DO UPDATE SET failures = ${before} + 1, ` +
+          `last_at = MAX(CASE WHEN ?2 - last_at > ?3 THEN ?2 ELSE last_at END, ?2) + CASE ` +
+          `WHEN ${before} < ?4 THEN 0 WHEN ${before} - ?4 >= 3 THEN ?6 ELSE ?5 << (${before} - ?4) END ` +
+          "WHERE last_at - ?2 <= ?7 " +
+          "RETURNING last_at",
+      )
+      .bind(UNKNOWN_CLIENT, now, FORGET_AFTER_MS, FREE_FAILURES, FIRST_WAIT_MS, MAX_WAIT_MS, MAX_QUEUE_MS)
+      .first<{ last_at: number }>();
+    if (turn) return { kind: "check", waitMs: Math.max(0, turn.last_at - now), lockedUntil: null };
+    const queued = await db
+      .prepare("SELECT last_at FROM login_failures WHERE client = ?")
       .bind(UNKNOWN_CLIENT)
-      .first<{ failures: number; last_at: number }>();
-    const fresh = row !== null && now - row.last_at <= FORGET_AFTER_MS;
-    return { kind: "check", waitMs: fresh ? waitMs(row.failures) : 0, lockedUntil: null };
+      .first<{ last_at: number }>();
+    return { kind: "locked", retryAfterMs: Math.max((queued?.last_at ?? now) - now, 1000) };
   }
   // One statement: count this attempt, and from the fifth on lock the address
   // straight away — unless it is locked already, in which case nothing is
@@ -234,21 +254,6 @@ export async function beginLogin(db: SqlDatabase, client: string | null, now: nu
     .bind(client)
     .first<{ locked_until: number | null }>();
   return { kind: "locked", retryAfterMs: Math.max((held?.locked_until ?? now) - now, 1000) };
-}
-
-/**
- * The password was wrong. An address's attempt is already counted; for the
- * unknown clients the failure is counted now, and only ever slows them down.
- */
-export async function loginFailed(db: SqlDatabase, client: string | null, now: number): Promise<void> {
-  if (client !== null) return;
-  await db
-    .prepare(
-      "INSERT INTO login_failures (client, failures, last_at) VALUES (?1, 1, ?2) " +
-        "ON CONFLICT (client) DO UPDATE SET failures = CASE WHEN ?2 - last_at > ?3 THEN 1 ELSE failures + 1 END, last_at = ?2",
-    )
-    .bind(UNKNOWN_CLIENT, now, FORGET_AFTER_MS)
-    .run();
 }
 
 /** A successful sign-in: whatever was counted against this client is forgotten, a lock it started included. */

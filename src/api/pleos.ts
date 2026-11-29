@@ -250,7 +250,7 @@ export const pleosRoutes = new Hono<{ Bindings: AppEnv }>()
     if (!checked.ok) return c.json({ error: checked.error, message: checked.message }, checked.status);
 
     const now = Date.now();
-    await c.env.DB.prepare(
+    const updated = await c.env.DB.prepare(
       "UPDATE pleos_keys SET client_id = ?, secret_enc = ?, secret_last4 = ?, refused_at = NULL, " +
         "refused_reason = NULL, updated_at = ? WHERE account = ?",
     )
@@ -262,6 +262,9 @@ export const pleosRoutes = new Hono<{ Bindings: AppEnv }>()
         account,
       )
       .run();
+    // Removed while Pleos was checking the key: putting its cars and token back
+    // would undo the removal.
+    if (!updated.meta.changes) return c.json({ error: "not_found", message: "No such Pleos key" }, 404);
     const result = await enrol(c.env, account, checked, now);
     return c.json({
       ok: true,

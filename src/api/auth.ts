@@ -1,8 +1,9 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, setCookie } from "hono/cookie";
 import { safeEqual, signSession } from "../core/crypto";
-import { beginLogin, clientKey, loginFailed, loginSucceeded, retryAfterSeconds } from "../core/loginThrottle";
+import { beginLogin, clientKey, loginSucceeded, retryAfterSeconds } from "../core/loginThrottle";
 import type { AppConfig, AppEnv } from "../platform/env";
+import { switchOff } from "./carLogging";
 import { discoverCars, listCars } from "./cars";
 import { DEMO_REFUSAL, isDemo } from "./demo";
 import { jsonObject, stringField } from "./jsonBody";
@@ -14,14 +15,29 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
  * Local development convenience: treat the request as signed in so `wrangler dev`
- * never shows the password screen. Double-gated on purpose — `DEV_AUTOLOGIN` is
- * empty in wrangler.jsonc and only ever set in .dev.vars (gitignored, never
- * deployed), and the request must also come from a loopback host, so the flag
- * alone cannot open up a deployment.
+ * never shows the password screen. Gated on purpose — `DEV_AUTOLOGIN` is empty
+ * in wrangler.jsonc and only ever set in .dev.vars (gitignored, never
+ * deployed), and the request must also be for a loopback host.
+ *
+ * The host is only the request's own word: on Node, which builds the URL from
+ * the `Host` header, any caller on the network could name localhost. So where
+ * the runtime knows the socket's address (`peerAddress`), that has to be a
+ * loopback one too, and a server reached through a proxy or a published port
+ * still asks for the password.
  */
-export function isDevAutoLogin(env: Pick<AppConfig, "DEV_AUTOLOGIN">, req: Request): boolean {
+export function isDevAutoLogin(
+  env: Pick<AppConfig, "DEV_AUTOLOGIN"> & Partial<Pick<AppEnv, "peerAddress">>,
+  req: Request,
+): boolean {
   if (env.DEV_AUTOLOGIN !== "true") return false;
-  return LOOPBACK_HOSTS.has(new URL(req.url).hostname);
+  if (!LOOPBACK_HOSTS.has(new URL(req.url).hostname)) return false;
+  return env.peerAddress === undefined || isLoopback(env.peerAddress(req));
+}
+
+function isLoopback(address: string | undefined): boolean {
+  if (!address) return false;
+  const v4 = address.startsWith("::ffff:") ? address.slice(7) : address;
+  return v4.startsWith("127.") || address === "::1";
 }
 
 /** A locked address: when it may try again, in whole seconds, in the header and the body alike. */
@@ -42,7 +58,6 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
     if (attempt.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, attempt.waitMs));
     const password = stringField(await jsonObject(c.req), "password");
     if (!password || !(await safeEqual(password, c.env.APP_PASSWORD))) {
-      await loginFailed(c.env.DB, client, Date.now());
       if (attempt.lockedUntil !== null) return tooManyAttempts(c, attempt.lockedUntil - Date.now());
       return c.json({ error: "invalid_password" }, 401);
     }
@@ -80,5 +95,6 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
   .delete("/auth/tesla", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
     await c.env.actors.auth().signOut();
+    await switchOff(c.env, "tesla", "default");
     return c.json({ ok: true });
   });

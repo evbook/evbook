@@ -39,8 +39,9 @@ const MapFilters = Filters.omit({ sort: true, dir: true, limit: true, offset: tr
  * money.
  */
 const CostPatch = z.strictObject({
-  value: z.number().min(0).nullable(),
-  billedKwh: z.number().min(0).nullable().optional(),
+  // Bounded: a figure past this is a typo, and past ~1e306 it is Infinity in cents.
+  value: z.number().min(0).max(1_000_000).nullable(),
+  billedKwh: z.number().min(0).max(10_000).nullable().optional(),
   note: z.string().max(500).nullable().optional(),
 });
 

@@ -1,3 +1,4 @@
+import { containsPattern, LIKE_CONTAINS } from "./like";
 import type {
   ChargeDetailDto,
   ChargeDto,
@@ -198,8 +199,8 @@ function buildWhere(filters: ChargeQuery): { sql: string; params: (string | numb
   add("cp.geofence_id = ?", filters.geofenceId);
 
   if (filters.search) {
-    clauses.push(`${SEARCH_LABEL} LIKE ?`);
-    params.push(`%${filters.search}%`);
+    clauses.push(`${SEARCH_LABEL} ${LIKE_CONTAINS}`);
+    params.push(containsPattern(filters.search));
   }
   if (filters.currentType === "dc") clauses.push(DC_SESSION);
   if (filters.currentType === "ac") clauses.push(`NOT ${DC_SESSION}`);

@@ -1,6 +1,8 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountDto } from "@shared/api-types";
+import { accountsForShell } from "./accounts";
+import type { AppEnv } from "../platform/env";
 import { clearDurableObject, clearTables } from "../../test/db";
 import { authed, login } from "../../test/http";
 
@@ -54,6 +56,27 @@ afterEach(async () => {
   const rows = await env.DB.prepare("SELECT name FROM accounts").all<{ name: string }>();
   for (const row of rows.results) await clearDurableObject(() => env.AUTH_DO.getByName(row.name));
   vi.restoreAllMocks();
+});
+
+describe("the shell's view of the accounts", () => {
+  it("still answers, with a notice, when one make's status cannot be read", async () => {
+    const signedIn = { signedIn: true, expiresAt: null, lastRefreshAt: null, lastError: null };
+    const failing = {
+      DB: env.DB,
+      actors: {
+        auth: () => ({ status: async () => signedIn }),
+        volvo: () => ({
+          status: async () => {
+            throw new Error("actor reset by a deploy");
+          },
+        }),
+      },
+    } as unknown as AppEnv;
+    const shell = await accountsForShell(failing);
+    expect(shell.connected).toBe(true);
+    expect(shell.session.tesla).toEqual(signedIn);
+    expect(shell.notices).toContainEqual({ text: "Could not read a car account just now", to: "/settings#accounts" });
+  });
 });
 
 describe("Tesla accounts", () => {
@@ -148,6 +171,25 @@ describe("Tesla accounts", () => {
     const alarm = await runInDurableObject(car, (_instance, state) => state.storage.getAlarm());
     expect(alarm).not.toBeNull();
     expect(alarm! - Date.now()).toBeLessThan(5_000);
+  });
+
+  it("switches a signed-out account's cars off, and back on when it signs in again", async () => {
+    const cookie = await login();
+    const post = (body: Record<string, string>) =>
+      authed(cookie, "/api/v1/accounts/tesla", { method: "POST", body: JSON.stringify(body) });
+    const enabled = async (id: number) =>
+      (await env.DB.prepare("SELECT enabled FROM car_settings WHERE car_id = ?").bind(id).first<{ enabled: number }>())!
+        .enabled;
+    await post({ access: "a", refresh: "refresh-1" });
+    const name = ((await (await post({ access: "a", refresh: "refresh-2" })).json()) as { account: string }).account;
+
+    expect((await authed(cookie, "/api/v1/auth/tesla", { method: "DELETE" })).status).toBe(200);
+    expect(await enabled(FIRST.id)).toBe(0);
+    expect((await authed(cookie, `/api/v1/accounts/${name}`, { method: "DELETE" })).status).toBe(204);
+    expect(await enabled(SECOND.id)).toBe(0);
+
+    await post({ access: "a", refresh: "refresh-1", account: "default" });
+    expect(await enabled(FIRST.id)).toBe(1);
   });
 
   it("refuses to remove the original or the Volvo account from here", async () => {

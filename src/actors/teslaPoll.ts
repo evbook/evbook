@@ -243,11 +243,13 @@ export class TeslaPoller implements ProviderPoller {
       case "timeout":
         return { kind: "wait", untilMs: errorInterval(state) * 1000 };
       default: {
+        console.warn(`[tesla] API error: ${error.kind}: ${error.message}`);
         const tripped = await this.bumpBreaker("apiError", API_ERROR_LIMIT, API_ERROR_WINDOW_MS);
         return {
           kind: "wait",
           untilMs: tripped ? API_ERROR_PAUSE_MS : errorInterval(state) * 1000,
-          error: `Tesla API error: ${error.message}`,
+          // Tesla's own text goes to the log, not to the owner (docs/providers.md).
+          error: `Tesla API error (${error.kind})`,
         };
       }
     }

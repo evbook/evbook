@@ -274,8 +274,8 @@ async function receive(
       };
     }
     await stub.discard();
-    const message = error instanceof Error ? error.message : String(error);
-    return { error: "upload_failed", message, status: 400 };
+    console.warn("[imports] upload failed:", error);
+    return { error: "upload_failed", message: "The upload broke off before it was complete.", status: 400 };
   }
 
   if (total === 0) {
