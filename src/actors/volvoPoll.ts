@@ -229,6 +229,12 @@ export class VolvoPoller implements ProviderPoller {
     let refused = 0;
     let egressLogged = false;
     let sawMarket = false;
+    /**
+     * Why the car as a whole stops for now, part way through. What the pass
+     * already read still goes to the state machine and the charge session:
+     * stopping here used to drop it, and the energy sample with it.
+     */
+    let halt: { untilMs: number; error: string } | null = null;
 
     for (let i = 0; i < queue.length; i++) {
       const endpoint = queue[i]!;
@@ -249,8 +255,8 @@ export class VolvoPoller implements ProviderPoller {
           spend(state.budget, api, client.calls[api] - before - 1);
           state.failure = { kind: "unauthorized", endpoint, at: now };
           state.pausedUntil = now + PAUSE_TOKEN_MS;
-          await save();
-          return { kind: "wait", untilMs: PAUSE_TOKEN_MS, error: FAILURE_TEXT.unauthorized };
+          halt = { untilMs: PAUSE_TOKEN_MS, error: FAILURE_TEXT.unauthorized };
+          break;
         }
         creds = renewed;
         result = await client.get(endpoint, vin, creds);
@@ -270,7 +276,10 @@ export class VolvoPoller implements ProviderPoller {
           const mode = modeOf(state.view);
           if (mode !== state.mode) {
             state.mode = mode;
-            for (const extra of [...SETTLE, ...dueEndpoints(state.lastFetched, mode, now, blocked)]) {
+            // Not one Volvo already refused: a 403 on location would be asked
+            // again on every change of mode, spending quota to be refused.
+            const settle = SETTLE.filter((extra) => !blocked.has(extra));
+            for (const extra of [...settle, ...dueEndpoints(state.lastFetched, mode, now, blocked)]) {
               if (!done.has(extra) && !queue.includes(extra)) queue.push(extra);
             }
           }
@@ -314,11 +323,11 @@ export class VolvoPoller implements ProviderPoller {
             ? PAUSE_KEY_MS
             : PAUSE_TOKEN_MS;
       state.pausedUntil = now + wait;
-      await save();
-      return { kind: "wait", untilMs: wait, error: FAILURE_TEXT[error.kind] };
+      halt = { untilMs: wait, error: FAILURE_TEXT[error.kind] };
+      break;
     }
 
-    if (!readSomething && notFound > 0 && refused === done.size && state.readAt === null) {
+    if (!halt && !readSomething && notFound > 0 && refused === done.size && state.readAt === null) {
       // Every endpoint asked refused the car, and it has never been read. A 403
       // among them (Location without its scope, on a real car) does not keep a
       // car Volvo will not serve polling for nothing.
@@ -339,13 +348,17 @@ export class VolvoPoller implements ProviderPoller {
     }
     await save();
 
+    if (halt && !readSomething) return { kind: "wait", ...halt };
     if (state.readAt === null) {
       // Nothing has ever been read: there is no snapshot to hand the state machine.
       const error = state.failure ? FAILURE_TEXT[state.failure.kind] : "Waiting for Volvo";
       return { kind: "wait", untilMs: PACE_MS.parked, error };
     }
-    const nextAt = nextDueAt(state.lastFetched, state.mode, now, (endpoint) =>
-      Math.max(state.missingUntil[endpoint] ?? 0, state.quotaUntil[apiOf(endpoint)] ?? 0),
+    const nextAt = Math.max(
+      nextDueAt(state.lastFetched, state.mode, now, (endpoint) =>
+        Math.max(state.missingUntil[endpoint] ?? 0, state.quotaUntil[apiOf(endpoint)] ?? 0),
+      ),
+      halt ? now + halt.untilMs : 0,
     );
     if (!readSomething) {
       // Nothing answered this pass: the view is no newer than the last pass's,

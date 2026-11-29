@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { ImportActor } from "../actors/import";
 import { toAppEnv } from "../platform/cloudflare/env";
+import { ensureMigrated } from "../platform/cloudflare/migrated";
 import type { StartImportOptions } from "../platform/ports";
 
 /**
@@ -16,8 +17,8 @@ export class ImportDO extends DurableObject<Env> {
     return this.actor.begin(label);
   }
 
-  append(bytes: Uint8Array) {
-    return this.actor.append(bytes);
+  append(uploadId: string, offset: number, bytes: Uint8Array) {
+    return this.actor.append(uploadId, offset, bytes);
   }
 
   uploadedBytes() {
@@ -44,7 +45,9 @@ export class ImportDO extends DurableObject<Env> {
     return this.actor.discard();
   }
 
-  override alarm() {
+  override async alarm() {
+    // An alarm can be the first thing this isolate runs after a deploy.
+    await ensureMigrated(toAppEnv(this.env));
     return this.actor.alarm();
   }
 }

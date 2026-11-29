@@ -302,6 +302,10 @@ export class VolvoAuthActor {
         client.endpoint,
         await decryptString(this.env.ENCRYPTION_KEY, grant.refreshEnc).catch(() => ""),
       );
+      // A consent completed in another tab while Volvo answered brought a new
+      // grant: the owner connected again, and that one stays.
+      const now = await this.storage.get<StoredGrant>(GRANT);
+      if (now && now.refreshEnc !== grant.refreshEnc) return;
     }
     await this.storage.delete(GRANT);
     await this.storage.delete(REAUTH);

@@ -72,8 +72,16 @@ async function providerDetails(env: AppEnv): Promise<Map<number, VehicleDetailsD
  * Discover vehicles on a Tesla account, upsert them, and start logging. A car
  * already known through another account moves to this one: whichever account
  * last listed it is the one that can read it.
+ *
+ * `restart` after a sign-in: each car polls now, with the old token and the
+ * pauses it earned without one forgotten. Otherwise a car already on a clock
+ * is left on it — a re-sign-in would wait out its "not signed in" pause.
  */
-export async function discoverCars(env: AppEnv, account = "default"): Promise<void> {
+export async function discoverCars(
+  env: AppEnv,
+  account = "default",
+  { restart = false }: { restart?: boolean } = {},
+): Promise<void> {
   const auth = env.actors.auth(account);
   const token = await auth.getAccessToken();
   if (!token) return;
@@ -119,7 +127,10 @@ export async function discoverCars(env: AppEnv, account = "default"): Promise<vo
     )
       .bind(account)
       .all<{ id: number }>();
-    for (const row of cars.results) await env.actors.vehicle(row.id).ensureRunning(row.id);
+    for (const row of cars.results) {
+      const vehicle = env.actors.vehicle(row.id);
+      await (restart ? vehicle.restartPolling(row.id) : vehicle.ensureRunning(row.id));
+    }
   }
 }
 

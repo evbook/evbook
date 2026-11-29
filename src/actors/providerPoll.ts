@@ -23,6 +23,13 @@ import type { AppEnv } from "../platform/env";
  */
 export const CRON_PERIOD_MS = 60_000;
 
+/**
+ * How far ahead the cron reaches: it polls a car whose deadline is at most
+ * this far away, so one landing just after a run does not wait for the next
+ * (src/app.ts `runScheduled`). Half the period.
+ */
+export const CRON_SLACK_MS = CRON_PERIOD_MS / 2;
+
 /** The car a pass is for. */
 export interface PolledCar {
   id: number;

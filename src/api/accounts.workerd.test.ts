@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountDto } from "@shared/api-types";
 import { clearDurableObject, clearTables } from "../../test/db";
@@ -129,6 +129,25 @@ describe("Tesla accounts", () => {
     expect((await post({ access: "a", refresh: "refresh-2", account: "tesla-nope" })).status).toBe(404);
     expect((await post({ access: "a", refresh: "refresh-2", account: "volvo" })).status).toBe(404);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts").first<{ n: number }>())!.n).toBe(1);
+  });
+
+  it("polls the account's cars at once after signing back in, rather than waiting out their pause", async () => {
+    const cookie = await login();
+    const post = (body: Record<string, string>) =>
+      authed(cookie, "/api/v1/accounts/tesla", { method: "POST", body: JSON.stringify(body) });
+    await post({ access: "a", refresh: "refresh-1" });
+
+    // Signed out, the car waits five minutes between attempts, on the cron.
+    const car = env.VEHICLE_DO.getByName(`car:${FIRST.id}`);
+    await runInDurableObject(car, async (_instance, state) => {
+      await state.storage.deleteAlarm();
+      await state.storage.put("nextDueAt", Date.now() + 5 * 60_000);
+    });
+
+    await post({ access: "a", refresh: "refresh-1", account: "default" });
+    const alarm = await runInDurableObject(car, (_instance, state) => state.storage.getAlarm());
+    expect(alarm).not.toBeNull();
+    expect(alarm! - Date.now()).toBeLessThan(5_000);
   });
 
   it("refuses to remove the original or the Volvo account from here", async () => {

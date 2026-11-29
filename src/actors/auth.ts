@@ -143,6 +143,12 @@ export class AuthActor {
     // every refresh from then on.
     const issuer = this.env.TESLA_AUTH_ISSUER || teslaIssuer(auth.issuer);
     const result = await refreshTokens(issuer, refreshToken);
+    // While Tesla answered, this actor took other calls (a Durable Object does):
+    // a sign-out, or a sign-in with a new pair. What this refresh brings back
+    // must undo neither — not by storing its pair, nor by counting its failure
+    // against the new one.
+    const current = await this.storage.get<StoredAuth>("auth");
+    if (!current || current.refreshEnc !== auth.refreshEnc) return current ?? null;
     if (!result.ok) {
       const failures = ((await this.storage.get<number>("failures")) ?? 0) + 1;
       await this.storage.put("failures", failures);

@@ -73,7 +73,7 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
     }
     const result = await c.env.actors.auth().signIn(access.trim(), refresh.trim());
     if (!result.ok) return c.json({ error: "tesla_sign_in_failed", message: result.error }, 422);
-    await discoverCars(c.env);
+    await discoverCars(c.env, "default", { restart: true });
     return c.json({ ok: true, cars: await listCars(c.env) });
   })
 

@@ -71,4 +71,40 @@ describe("PleosAuthActor", () => {
     expect(writes).toEqual([]);
     expect(await actor.token(ACCOUNT)).toEqual({ ok: true, token: "adopted-token" });
   });
+
+  it("marks only the key it read refused, and keeps a token adopted while it wrote that", async () => {
+    const fake = new FakePleos();
+    fake.revoke();
+    const writes: { sql: string; params: unknown[] }[] = [];
+    const row = {
+      brand: "hyundai",
+      client_id: FAKE_PLEOS_CLIENT_ID,
+      secret_enc: await encryptString(KEY, FAKE_PLEOS_SECRET),
+      refused_at: null,
+    };
+    /** The actor, for the database to call back into once it exists. */
+    const owner: { actor?: PleosAuthActor } = {};
+    const statement = (sql: string) => {
+      let params: unknown[] = [];
+      const s = {
+        bind: (...values: unknown[]) => ((params = values), s),
+        first: async () => row,
+        run: async () => {
+          writes.push({ sql, params });
+          // The owner pastes a new key while the refusal is being written.
+          await owner.actor!.adopt("adopted-token", Date.now() + 3_600_000);
+          return {};
+        },
+      };
+      return s;
+    };
+    const env = { ENCRYPTION_KEY: KEY, DB: { prepare: statement } } as unknown as AppEnv;
+    const actor = new PleosAuthActor(memoryStorage(), env, fake.fetch as typeof fetch);
+    owner.actor = actor;
+
+    expect(await actor.token(ACCOUNT)).toEqual({ ok: true, token: "adopted-token" });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.sql).toContain("AND secret_enc = ?");
+    expect(writes[0]!.params).toContain(row.secret_enc);
+  });
 });

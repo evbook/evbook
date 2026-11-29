@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, spyOn } from "bun:test";
 import type { AppEnv } from "../env";
 import type { ActorStorage } from "../ports";
-import { createNodeActors, type ActorFactory, type NodeActors } from "./actors";
+import { alarmRetryMs, createNodeActors, type ActorFactory, type NodeActors } from "./actors";
 
 /**
  * The runtime's plumbing under probes: storage round-trips, alarm persistence
@@ -214,6 +214,14 @@ describe("alarm timing", () => {
       await actors.shutdown();
     }
     expect(probe.alarms).toEqual([]);
+  });
+});
+
+describe("a failing alarm", () => {
+  it("is retried later and later, up to an hour apart, and never dropped", () => {
+    expect([1, 2, 3, 4].map(alarmRetryMs)).toEqual([30_000, 60_000, 120_000, 240_000]);
+    expect(alarmRetryMs(8)).toBe(3_600_000);
+    expect(alarmRetryMs(500)).toBe(3_600_000);
   });
 });
 

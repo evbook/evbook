@@ -24,9 +24,9 @@ function stub() {
 
 async function uploadAndStart(days = 1, label = `${TESSIE_VIN}.zip`): Promise<ImportJobDto> {
   const zip = await tessieZip(days);
-  await stub().begin(label);
+  const id = await stub().begin(label);
   for (let offset = 0; offset < zip.length; offset += SLICE_BYTES) {
-    await stub().append(zip.subarray(offset, offset + SLICE_BYTES));
+    await stub().append(id, offset, zip.subarray(offset, offset + SLICE_BYTES));
   }
   return stub().start({ carName: "Bro" });
 }
@@ -156,9 +156,9 @@ describe("running an import as a job", () => {
 
   it("carries the geocoding cache between slices, and drops it at the end", async () => {
     const zip = await tessieZip(21);
-    await stub().begin(`${TESSIE_VIN}.zip`);
+    const id = await stub().begin(`${TESSIE_VIN}.zip`);
     for (let offset = 0; offset < zip.length; offset += SLICE_BYTES) {
-      await stub().append(zip.subarray(offset, offset + SLICE_BYTES));
+      await stub().append(id, offset, zip.subarray(offset, offset + SLICE_BYTES));
     }
     // No geocoder is reachable, so every lookup fails — and a failure is exactly
     // what must be remembered, or each slice retries the same dead points.
@@ -328,8 +328,8 @@ describe("running an import as a job", () => {
   });
 
   it("fails clearly when the upload is not an export it knows", async () => {
-    await stub().begin("notes.zip");
-    await stub().append(new TextEncoder().encode("just some text"));
+    const id = await stub().begin("notes.zip");
+    await stub().append(id, 0, new TextEncoder().encode("just some text"));
     const job = await stub().start({});
 
     expect(job.phase).toBe("failed");

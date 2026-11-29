@@ -103,8 +103,8 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
     if (!body) return c.json({ error: "empty_body", message: "Send the export as the request body." }, 400);
 
     const label = c.req.query("filename") ?? "export.zip";
-    await stub.begin(label);
-    const received = await receive(stub, body, 0);
+    const uploadId = await stub.begin(label);
+    const received = await receive(stub, body, uploadId, 0);
     if ("error" in received) return c.json(received, received.status);
     if (c.req.query("more") === "true") return c.json(await stub.status(), 202);
     return startImport(c.env, c.req.query.bind(c.req));
@@ -130,7 +130,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
       await body.pipeTo(new WritableStream());
       return c.json({ error: "bad_offset", message: `Expected the part starting at byte ${size}.` }, 409);
     }
-    const received = await receive(stub, body, size);
+    const received = await receive(stub, body, existing.id, size);
     if ("error" in received) return c.json(received, received.status);
     if (c.req.query("more") === "true") return c.json(await stub.status(), 202);
     return startImport(c.env, c.req.query.bind(c.req));
@@ -211,12 +211,16 @@ type Stub = ReturnType<typeof importer>;
 async function receive(
   stub: Stub,
   body: ReadableStream<Uint8Array>,
+  uploadId: string,
   already: number,
-): Promise<{ total: number } | { error: string; message: string; status: 400 | 413 }> {
+): Promise<{ total: number } | { error: string; message: string; status: 400 | 409 | 413 }> {
   const reader = body.getReader();
   let pending: Uint8Array[] = [];
   let pendingBytes = 0;
   let total = 0;
+  /** Where the next piece goes. */
+  let offset = already;
+  let refused = false;
 
   const flush = async () => {
     if (pendingBytes === 0) return;
@@ -228,7 +232,11 @@ async function receive(
     }
     pending = [];
     pendingBytes = 0;
-    await stub.append(slice);
+    if (!(await stub.append(uploadId, offset, slice))) {
+      refused = true;
+      throw new Error("refused");
+    }
+    offset += slice.length;
   };
 
   try {
@@ -255,6 +263,16 @@ async function receive(
     }
     await flush();
   } catch (error) {
+    if (refused) {
+      // Another request got there first (the same part twice), or the upload
+      // was cancelled or replaced: that upload is not this request's to discard.
+      await reader.cancel().catch(() => {});
+      return {
+        error: "bad_offset",
+        message: "This part no longer fits the upload: it was sent twice, or the upload was replaced.",
+        status: 409,
+      };
+    }
     await stub.discard();
     const message = error instanceof Error ? error.message : String(error);
     return { error: "upload_failed", message, status: 400 };
@@ -268,16 +286,23 @@ async function receive(
 }
 
 async function startImport(env: AppEnv, query: (name: string) => string | undefined): Promise<Response> {
-  const job = await importer(env).start({
-    sourceId: query("source"),
-    vin: query("vin"),
-    carId: numberParam(query("carId")),
-    carName: query("name"),
-    since: numberParam(query("since")),
-    until: numberParam(query("until")),
-    geocode: query("geocode") === "true",
-    geocodeRadiusMeters: numberParam(query("geocodeRadius")),
-  });
+  const job = await importer(env)
+    .start({
+      sourceId: query("source"),
+      vin: query("vin"),
+      carId: numberParam(query("carId")),
+      carName: query("name"),
+      since: numberParam(query("since")),
+      until: numberParam(query("until")),
+      geocode: query("geocode") === "true",
+      geocodeRadiusMeters: numberParam(query("geocodeRadius")),
+    })
+    // Discarded while it was starting: there is no job to report.
+    .catch(async (error: unknown) => {
+      if (await importer(env).status()) throw error;
+      return null;
+    });
+  if (!job) return Response.json({ error: "not_uploading", message: "The upload was discarded." }, { status: 409 });
   return Response.json(job, { status: job.phase === "failed" ? 422 : 202 });
 }
 

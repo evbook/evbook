@@ -46,6 +46,13 @@ describe("openSqlite", () => {
     expect(await db.prepare("SELECT COUNT(*) AS n FROM t").first("n")).toBe(1);
   });
 
+  it("binds what D1 binds, and refuses undefined and objects as D1 does", async () => {
+    const { db } = fresh();
+    expect(await db.prepare("SELECT ? AS x").bind(true).first("x")).toBe(1);
+    expect(() => db.prepare("INSERT INTO t (v) VALUES (?)").bind(undefined).run()).toThrow(/undefined/);
+    expect(() => db.prepare("INSERT INTO t (v) VALUES (?)").bind({ a: 1 }).run()).toThrow(/object/);
+  });
+
   it("keeps a bounded number of prepared statements", async () => {
     const { db } = fresh();
     // An import's multi-row INSERTs: every one a new SQL string.

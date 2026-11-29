@@ -150,7 +150,7 @@ export class PleosAuthActor {
     if (secret === null || !isPleosBrand(key.brand)) {
       if (stale()) return this.token(account);
       // The encryption key changed, or the row is not one this build wrote: as good as no key.
-      await this.refuse(account);
+      await this.refuse(account, key.secret_enc);
       return { ok: false, kind: "key_refused" };
     }
     const result = await new PleosClient(undefined, this.fetchImpl).token(key.brand, key.client_id, secret);
@@ -159,7 +159,9 @@ export class PleosAuthActor {
       const { kind, status, code, retryInMs } = result.error;
       console.warn(`[pleos] key ${account}: token refused, ${kind} (${status}${code ? ` / ${code}` : ""})`);
       if (kind === "key_refused") {
-        await this.refuse(account);
+        await this.refuse(account, key.secret_enc);
+        // A key put in while the refusal was being written is not the one refused.
+        if (stale()) return this.token(account);
         await this.forget();
         return { ok: false, kind: "key_refused" };
       }
@@ -174,12 +176,14 @@ export class PleosAuthActor {
     return { ok: true, token: result.value.token };
   }
 
-  private async refuse(account: string): Promise<void> {
+  /** Marks the key that was read refused — not one that has replaced it since. */
+  private async refuse(account: string, secretEnc: string): Promise<void> {
     const now = Date.now();
     await this.env.DB.prepare(
-      "UPDATE pleos_keys SET refused_at = ?, refused_reason = 'key_refused', updated_at = ? WHERE account = ?",
+      "UPDATE pleos_keys SET refused_at = ?, refused_reason = 'key_refused', updated_at = ? " +
+        "WHERE account = ? AND secret_enc = ?",
     )
-      .bind(now, now, account)
+      .bind(now, now, account, secretEnc)
       .run();
   }
 }

@@ -131,4 +131,42 @@ describe("AuthActor refresh", () => {
     expect(tokens).toEqual(["access-2", "access-2", true]);
     expect(urls).toHaveLength(1);
   });
+
+  it("does not bring back a pair signed out, or replace one signed in, while Tesla answered", async () => {
+    const storage = memoryStorage();
+    const stale = {
+      account: "default",
+      accessEnc: await encryptString(KEY, "access-1"),
+      refreshEnc: await encryptString(KEY, "refresh-1"),
+      issuer: "https://auth.tesla.com/oauth2/v3",
+      expiresAt: Date.now(),
+      lastRefreshAt: 0,
+    };
+    const actor = new AuthActor(storage, actorEnv());
+    // Tesla answers only once the owner has acted.
+    let answer: () => void = () => {};
+    spyOn(globalThis, "fetch").mockImplementation((async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 28_800 });
+    }) as typeof fetch);
+
+    await storage.put("auth", stale);
+    const refreshed = actor.forceRefresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await actor.signOut();
+    answer();
+    expect(await refreshed).toBe(false);
+    expect(storage.data.has("auth")).toBe(false);
+    expect(await storage.getAlarm()).toBeNull();
+
+    // And a sign-in that lands meanwhile keeps its own pair.
+    await storage.put("auth", stale);
+    const again = actor.forceRefresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const signedIn = { ...stale, refreshEnc: await encryptString(KEY, "refresh-new"), lastRefreshAt: 1 };
+    await storage.put("auth", signedIn);
+    answer();
+    await again;
+    expect(storage.data.get("auth")).toEqual(signedIn);
+  });
 });

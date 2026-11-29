@@ -131,10 +131,10 @@ to keep a car or two inside its allowances.
 | Entrypoint | `src/index.ts` | `src/platform/node/main.ts` (`server.ts` assembles it) |
 | Actors | Durable Objects; `src/do/*` are thin shells delegating each RPC to `src/actors/*` | `src/platform/node/actors.ts`: in-process objects, one promise-chain mutex each |
 | Actor storage | `ctx.storage` (satisfies `ActorStorage` as-is) | `actor_kv` and `actor_alarms` tables in the same SQLite file, bootstrap DDL rather than migrations |
-| Alarms | DO alarms | one `setTimeout` per actor, re-armed from `actor_alarms` at boot |
+| Alarms | DO alarms, each after `ensureMigrated` | one `setTimeout` per actor, re-armed from `actor_alarms` at boot; a handler that throws is retried from 30 s, doubling to hourly |
 | Database | D1 | `node:sqlite` (`sqlite.ts`), `batch()` as `BEGIN…COMMIT`, foreign keys on |
 | Blobs | D1 (`document_blobs`), or R2 bucket `BLOBS` when bound | SQLite, or files under `BLOBS_DIR` |
-| Cron | wrangler trigger | `cron.ts`: a `setTimeout` re-aligned to each minute boundary |
+| Cron | wrangler trigger | `cron.ts`: a `setTimeout` re-aligned to each minute boundary; the polls and the ten-minute sweeps run as separate jobs |
 | Config | wrangler vars + secrets | `process.env` (`config.ts`), same names, plus `PORT`, `DATABASE_PATH`, `ASSETS_DIR`, `BLOBS_DIR`, `MIGRATIONS_DIR` |
 
 `tsconfig.node.json` compiles everything under `src/api`, `src/db`, `src/core`,
@@ -364,15 +364,18 @@ clock per poll:
   and write `cars.next_due_at` one minute past it as a watchdog. That write is
   skipped while the stored value is within 30 s, so a 2.5 s loop does not write
   to the database every tick.
-- **60 s or more** (asleep, offline, suspended, backed off): delete the alarm
-  and write the exact deadline to `cars.next_due_at`. The object is evicted and
-  costs nothing until the cron calls `pollDue`.
+- **60 s or more** (asleep, offline, suspended, backed off): write any buffered
+  positions, delete the alarm and write the exact deadline to
+  `cars.next_due_at`. The object is evicted and costs nothing until the cron
+  calls `pollDue`.
 
 The cron reads every car's deadline in one query rather than waking each actor
 to ask, and gives itself half a minute of slack so a deadline landing just after
 a run does not wait a whole extra minute. `pollDue` declines when a live alarm is
-due within the minute, so a healthy fast loop is never polled twice; a lost
-alarm is picked up by the watchdog deadline. This is why the asleep cadence is
+due within the minute, so a healthy fast loop is never polled twice, and when
+the deadline it stored has moved past the cron's reach since the cron read it
+(a tick queued ahead of it went asleep or backed off); a lost alarm is picked
+up by the watchdog deadline. This is why the asleep cadence is
 60 s rather than TeslaMate's 30 s: it is what lets a parked car live entirely on
 the cron.
 

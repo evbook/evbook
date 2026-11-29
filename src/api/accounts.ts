@@ -157,7 +157,7 @@ export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
         .bind(name, label, Date.now())
         .run();
     }
-    await discoverCars(c.env, name);
+    await discoverCars(c.env, name, { restart: true });
     return c.json({ ok: true, account: name, cars: await listCars(c.env) });
   })
 

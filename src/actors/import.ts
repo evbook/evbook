@@ -95,8 +95,8 @@ export class ImportActor {
 
   // ---- upload ----
 
-  /** Clears any previous import and starts collecting bytes. */
-  async begin(label: string): Promise<void> {
+  /** Clears any previous import and starts collecting bytes; returns the upload's id. */
+  async begin(label: string): Promise<string> {
     await this.storage.deleteAlarm();
     await this.storage.deleteAll();
     const job: JobRecord = {
@@ -123,11 +123,21 @@ export class ImportActor {
     };
     await this.storage.put("job", job);
     await this.storage.put("size", 0);
+    return job.id;
   }
 
-  /** Appends part of the upload. Called repeatedly as the body streams in. */
-  async append(bytes: Uint8Array): Promise<void> {
+  /**
+   * Appends part of the upload, called repeatedly as a body streams in. Each
+   * piece names its upload and where it starts: the route's offset check runs
+   * before the body is read, so two requests for the same part both passed it
+   * and both appended, and a part still streaming after a cancel landed in the
+   * next upload.
+   */
+  async append(uploadId: string, at: number, bytes: Uint8Array): Promise<boolean> {
+    const job = await this.job();
+    if (job?.id !== uploadId || job.phase !== "uploading") return false;
     let size = (await this.storage.get<number>("size")) ?? 0;
+    if (size !== at) return false;
     const writes: Record<string, Uint8Array> = {};
 
     let offset = 0;
@@ -152,6 +162,7 @@ export class ImportActor {
 
     await this.storage.put(writes);
     await this.storage.put("size", size);
+    return true;
   }
 
   /** Bytes received so far — where the next part of a multi-part upload must start. */
@@ -195,10 +206,13 @@ export class ImportActor {
       if (car.how === "only-car") {
         notes.push(`the export carries no VIN — importing into the only car on record (${carId})`);
       }
-      await this.storage.put("baseline", await captureBaseline(this.env.DB));
+      const baseline = await captureBaseline(this.env.DB);
 
       // Knowing the period up front is what lets the UI show a percentage.
       const span = source.span ? await source.span(bundle) : null;
+
+      if (!(await this.stillStarting(job))) return this.superseded();
+      await this.storage.put("baseline", baseline);
 
       const started: JobRecord = {
         ...job,
@@ -218,10 +232,28 @@ export class ImportActor {
       await this.storage.setAlarm(Date.now() + this.tickDelayMs());
       return this.toDto(started, notes, false);
     } catch (error) {
+      // Not if it was cancelled or replaced meanwhile: failing it would undo that.
+      if (!(await this.stillStarting(job))) return this.superseded();
       // Nothing about this upload can be salvaged — a file that is not an export,
       // or no way to tell which car it belongs to.
       return this.fail(job, error, { keepUpload: false });
     }
+  }
+
+  /**
+   * Whether `job` is still the upload waiting to start. Starting awaits the
+   * database (the car, the baseline, a TeslaMate backup's bookkeeping), and on
+   * Cloudflare a cancel, a discard or a new upload can run in between.
+   */
+  private async stillStarting(job: JobRecord): Promise<boolean> {
+    return (await this.sameJob(job))?.phase === "uploading";
+  }
+
+  /** What a start that lost to a cancel, a discard or a new upload answers: the job as it now is. */
+  private async superseded(): Promise<ImportJobDto> {
+    const now = await this.status();
+    if (!now) throw new Error("the upload was discarded while the import was starting");
+    return now;
   }
 
   /**
@@ -248,6 +280,7 @@ export class ImportActor {
       warn: (message) => notes.push(message),
     });
     const progress = importer.progress(state, null, null);
+    if (!(await this.stillStarting(job))) return this.superseded();
     await this.storage.put("direct", state);
     const started: JobRecord = {
       ...job,

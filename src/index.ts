@@ -1,7 +1,6 @@
 import { app, runScheduled } from "./app";
-import { applyPending } from "./db/migrate";
-import type { AppEnv } from "./platform/env";
 import { toAppEnv } from "./platform/cloudflare/env";
+import { ensureMigrated } from "./platform/cloudflare/migrated";
 
 /**
  * The Cloudflare entrypoint: wrangler's `main`. The application itself lives
@@ -13,28 +12,6 @@ import { toAppEnv } from "./platform/cloudflare/env";
 export { AuthDO } from "./do/auth";
 export { VehicleDO } from "./do/vehicle";
 export { ImportDO } from "./do/import";
-
-/**
- * The worker's equivalent of the Node runtime's boot migrations: the first
- * event an isolate handles applies whatever the bundle carries before the app
- * sees the request. Settled long before most requests — a migrated database
- * costs one read here — and a failure is deliberately not cached, so the next
- * request retries instead of the isolate staying broken until eviction.
- */
-let migrated: Promise<void> | null = null;
-
-function ensureMigrated(env: AppEnv): Promise<void> {
-  migrated ??= applyPending(env.DB).then(
-    (applied) => {
-      if (applied.length > 0) console.log(`[db] applied ${applied.length} migration(s): ${applied.join(", ")}`);
-    },
-    (error) => {
-      migrated = null;
-      throw error;
-    },
-  );
-  return migrated;
-}
 
 export default {
   // The handler takes no ExecutionContext on purpose — the app awaits

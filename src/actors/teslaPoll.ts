@@ -61,6 +61,9 @@ interface Breaker {
 type Read = { kind: "data"; data: unknown } | { kind: "probe"; state: "online" | "asleep" | "offline" };
 type Fetched = { ok: true; read: Read } | { ok: false; error: TeslaError };
 
+/** Set when a 401 was answered with a forced refresh; a second 401 then waits. */
+const REFUSED_AFTER_REFRESH = "refusedAfterRefresh";
+
 export class TeslaPoller implements ProviderPoller {
   /** A drive is read every 2.5 s, on an alarm. */
   readonly minDelayMs = 0;
@@ -78,6 +81,7 @@ export class TeslaPoller implements ProviderPoller {
     const fetched = await this.fetchForPlan(new OwnerApi(auth.apiHost), auth.token, car.eid, fsm);
     if (!fetched.ok) return this.onError(fsm.state, fetched.error, car.account);
 
+    await this.storage.delete(REFUSED_AFTER_REFRESH);
     if (fetched.read.kind === "probe") {
       await this.resetBreaker("apiError");
       return { kind: "probe", state: fetched.read.state };
@@ -91,6 +95,7 @@ export class TeslaPoller implements ProviderPoller {
   /** The owner just signed in again: forget the old token and why the car was paused. */
   async restart(): Promise<void> {
     await this.storage.delete("authCache");
+    await this.storage.delete(REFUSED_AFTER_REFRESH);
     await this.resetBreaker("apiError");
     await this.resetBreaker("notFound");
   }
@@ -202,10 +207,17 @@ export class TeslaPoller implements ProviderPoller {
     switch (error.kind) {
       case "unauthorized": {
         await this.storage.delete("authCache");
+        // One forced refresh per refusal, then a pause: a fresh token Tesla
+        // still refuses would otherwise be refreshed and retried every five
+        // seconds, for every car, for as long as it lasted.
+        if (await this.storage.get<boolean>(REFUSED_AFTER_REFRESH)) {
+          await this.storage.delete(REFUSED_AFTER_REFRESH);
+          return { kind: "wait", untilMs: 5 * 60_000, error: "Tesla refuses this account's tokens" };
+        }
         const refreshed = await this.env.actors.auth(account).forceRefresh();
-        return refreshed
-          ? { kind: "wait", untilMs: 5_000, error: "Token refreshed, retrying" }
-          : { kind: "wait", untilMs: 5 * 60_000, error: "Tesla tokens are invalid" };
+        if (!refreshed) return { kind: "wait", untilMs: 5 * 60_000, error: "Tesla tokens are invalid" };
+        await this.storage.put(REFUSED_AFTER_REFRESH, true);
+        return { kind: "wait", untilMs: 5_000, error: "Token refreshed, retrying" };
       }
       case "too_many_requests":
       case "account_rate_limited":

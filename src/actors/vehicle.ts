@@ -26,6 +26,7 @@ import { Repo } from "../db/repo";
 import { pollerFor } from "./pollers";
 import {
   CRON_PERIOD_MS,
+  CRON_SLACK_MS,
   type CarCommand,
   type CommandResult,
   type PolledCar,
@@ -209,10 +210,17 @@ export class VehicleActor {
   pollDue(carId: number): Promise<void> {
     return this.serially(async () => {
       await this.storage.put("carId", carId);
+      const alarm = await this.storage.getAlarm();
+      const now = Date.now();
       // A live alarm means the fast loop owns this car — driving, charging, or
       // mid-wake. The cron's deadline is only a watchdog there; do not poll
       // twice. One long overdue was lost, and this is what heals it.
-      if (alarmOwnsLoop(await this.storage.getAlarm(), Date.now())) return;
+      if (alarmOwnsLoop(alarm, now)) return;
+      // The cron read a deadline this object has since moved: the tick it
+      // queued behind (or a suspend) went onto the cron's clock — asleep,
+      // suspended, a 429's back-off — and the wait is not over yet.
+      const due = await this.storage.get<number>("nextDueAt");
+      if (alarm === null && due !== undefined && due > now + CRON_SLACK_MS) return;
       await this.tickSafely();
     });
   }
@@ -240,6 +248,11 @@ export class VehicleActor {
   private async schedule(carId: number, delayMs: number): Promise<void> {
     const at = Date.now() + Math.max(0, delayMs);
     if (delayMs >= CRON_PERIOD_MS) {
+      // The buffer batches a loop faster than the cron. Off it, a buffered row
+      // would wait for the next poll — 21 minutes for the last position before
+      // a Tesla suspends. Not at the cost of the schedule: rows that cannot be
+      // written now stay buffered for the next flush.
+      await this.flushBuffer(this.repo(carId), true).catch(() => {});
       await this.storage.deleteAlarm();
       await this.setNextDue(carId, at, true);
     } else {
@@ -451,9 +464,6 @@ export class VehicleActor {
       const delayMs = result.nextAt === undefined ? undefined : result.nextAt - Date.now();
       await this.dispatch(carId, data, { type: "vehicle_data", data: result.data }, settings, { delayMs, minDelayMs });
     }
-    // The buffer batches a loop faster than the cron; a car read on the cron's
-    // clock alone has nothing to batch, and a parked car's row would wait.
-    if (minDelayMs >= CRON_PERIOD_MS) await this.flushBuffer(this.repo(carId), true);
   }
 
   /**
@@ -548,8 +558,10 @@ export class VehicleActor {
    */
   private async executeEffects(repo: Repo, decision: Decision, data: FsmData): Promise<number | null> {
     let openedId: number | null = null;
+    const effects = decision.effects;
 
-    for (const effect of decision.effects) {
+    for (let i = 0; i < effects.length; i++) {
+      const effect = effects[i]!;
       if (effect.type === "insert_position") {
         const driveId = effect.driveId === PENDING_ID ? openedId : effect.driveId;
         await this.pushBuffer({ driveId, attrs: effect.attrs });
@@ -572,9 +584,14 @@ export class VehicleActor {
         case "close_drive":
           await repo.closeDrive(effect.driveId, effect.seenAt);
           break;
-        case "open_charging_process":
-          openedId = await repo.openChargingProcess(effect.at, effect.position, effect.quietAt);
+        case "open_charging_process": {
+          // The session's first sample goes in with it (Repo.openChargingProcess).
+          const next = effects[i + 1];
+          const first = next?.type === "insert_charge" && next.cprocId === PENDING_ID ? next.attrs : undefined;
+          openedId = await repo.openChargingProcess(effect.at, effect.position, effect.quietAt, first);
+          if (first) i++;
           break;
+        }
         case "insert_charge": {
           const cprocId = effect.cprocId === PENDING_ID ? openedId : effect.cprocId;
           if (cprocId !== null) await repo.insertCharges(cprocId, [effect.attrs]);

@@ -290,6 +290,23 @@ describe("VehicleDO polling loop", () => {
     expect(await dueIn()).toBeGreaterThan(250_000);
   });
 
+  it("refreshes once when Tesla refuses the token, then pauses if it still does", async () => {
+    const pair = JSON.stringify({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 28_800 });
+    const calls = mockTesla([
+      { status: 401 },
+      { status: 200, body: pair },
+      { status: 401 },
+      { status: 200, body: pair },
+    ]);
+    await alarmNow();
+    expect(await alarmIn()).toBeLessThanOrEqual(5_000);
+    await alarmNow();
+    // The fresh token was refused too: no second refresh, and five minutes off.
+    expect(calls.filter((url) => url.includes("/token"))).toHaveLength(1);
+    expect(await alarmIn()).toBeNull();
+    expect(await dueIn()).toBeGreaterThan(250_000);
+  });
+
   it("waits on the cron, with no alarm armed, once the car has settled asleep", async () => {
     mockTesla([{ probe: "asleep" }]);
     await alarmNow();
@@ -347,6 +364,23 @@ describe("VehicleDO polling loop", () => {
       await Promise.all([actor.alarm(), actor.pollDue(CAR_ID)]);
     });
     expect(calls.filter((url) => url.includes("vehicle_data"))).toHaveLength(1);
+  });
+
+  it("keeps the back-off when the cron's call was queued behind the tick that set it", async () => {
+    mockTesla([{ data: parked() }]);
+    await alarmNow(); // start -> online
+    vi.restoreAllMocks();
+
+    // The alarm's tick is told to back off five minutes; the cron's call, which
+    // read the old deadline, waits behind it.
+    const calls = mockTesla([{ status: 429 }, { data: parked() }]);
+    await runInDurableObject(stub(), async (instance: VehicleDO, state) => {
+      await state.storage.deleteAlarm();
+      const actor = instance as unknown as { alarm(): Promise<void>; pollDue(id: number): Promise<void> };
+      await Promise.all([actor.alarm(), actor.pollDue(CAR_ID)]);
+    });
+    expect(calls).toHaveLength(1);
+    expect(await dueIn()).toBeGreaterThan(250_000);
   });
 
   it("ignores a stale payload entirely: nothing it says is kept", async () => {
@@ -423,6 +457,8 @@ describe("VehicleDO polling loop", () => {
     const accepted = await stub().suspendLogging();
     expect(accepted.ok).toBe(true);
     expect(await fsmState()).toBe("suspended");
+    // Suspended, the next poll is 21 minutes off: nothing waits in the buffer.
+    expect(await bufferLength()).toBe(0);
   });
 
   it("reports a summary the API can serve", async () => {

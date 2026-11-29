@@ -108,8 +108,8 @@ function world() {
 }
 
 async function upload(actor: ImportActor, label: string, bytes: Uint8Array): Promise<void> {
-  await actor.begin(label);
-  await actor.append(bytes);
+  const id = await actor.begin(label);
+  expect(await actor.append(id, 0, bytes)).toBe(true);
   const started = await actor.start({ carName: "Bro" });
   expect(started.phase).toBe("importing");
 }
@@ -147,6 +147,43 @@ const TABLES = ["charges", "charging_processes", "positions", "drives", "states"
 
 beforeEach(async () => {
   for (const table of TABLES) await env.DB.prepare(`DELETE FROM ${table}`).run();
+});
+
+describe("an upload in parts", () => {
+  it("takes a part once, however many requests bring it", async () => {
+    const w = world();
+    const id = await w.actor.begin("x.zip");
+    const part = new Uint8Array([1, 2, 3]);
+    // Both requests passed the route's offset check before either was read;
+    // their appends then reach the actor one after the other.
+    expect(await w.actor.append(id, 0, part)).toBe(true);
+    expect(await w.actor.append(id, 0, part)).toBe(false);
+    expect(await w.actor.uploadedBytes()).toBe(3);
+  });
+
+  it("keeps a part still streaming after a cancel out of the next upload", async () => {
+    const w = world();
+    const old = await w.actor.begin("old.zip");
+    await w.actor.discard();
+    await w.actor.begin("new.zip");
+    expect(await w.actor.append(old, 0, new Uint8Array([9]))).toBe(false);
+    expect(await w.actor.uploadedBytes()).toBe(0);
+  });
+});
+
+describe("starting an import", () => {
+  it("stays cancelled when cancelled while it was starting", async () => {
+    const w = world();
+    const id = await w.actor.begin(`${TESSIE_VIN}.zip`);
+    await w.actor.append(id, 0, await tessieZip(1));
+    w.interfere(async (call) => {
+      if (call === 1) await w.actor.cancel();
+    });
+    const job = await w.actor.start({ carName: "Bro" });
+    w.interfere(null);
+    expect(job.phase).toBe("cancelled");
+    expect((await w.actor.status())!.phase).toBe("cancelled");
+  });
 });
 
 describe("a slice interrupted by the user", () => {

@@ -202,8 +202,13 @@ export interface StartImportOptions {
 }
 
 export interface ImportHandle {
-  begin(label: string): Promise<void>;
-  append(bytes: Uint8Array): Promise<void>;
+  /** Starts a new upload, dropping any previous import; returns the id every part names. */
+  begin(label: string): Promise<string>;
+  /**
+   * Appends to upload `uploadId` at byte `offset`. False, and nothing written,
+   * when that is not the upload under way or not where it has got to.
+   */
+  append(uploadId: string, offset: number, bytes: Uint8Array): Promise<boolean>;
   uploadedBytes(): Promise<number>;
   start(options: StartImportOptions): Promise<ImportJobDto>;
   status(): Promise<ImportJobDto | null>;

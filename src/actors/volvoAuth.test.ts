@@ -115,6 +115,28 @@ describe("VolvoAuthActor", () => {
     expect(await actor.status()).toMatchObject({ connected: true, reauthReason: null, lastError: null });
   });
 
+  it("keeps a grant from a consent completed while the old one was being revoked", async () => {
+    const actor = await connected();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const passOn = fake.fetch as typeof fetch;
+    spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input instanceof Request ? input.url : input).endsWith("/revoke")) await held;
+      return passOn(input, init);
+    }) as typeof fetch);
+
+    const disconnected = actor.disconnect();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The owner connects again in another tab while Volvo answers the revoke.
+    const begun = await actor.beginAuthorization("https://x/api/v1/auth/volvo/callback");
+    if (!begun.ok) throw new Error(begun.error);
+    const { code, state } = fake.consent(begun.url);
+    expect(await actor.completeAuthorization(state, code)).toEqual({ ok: true });
+    release();
+    await disconnected;
+    expect(await actor.status()).toMatchObject({ connected: true });
+  });
+
   it("does not ask for a new consent on a change of client when there was no grant", async () => {
     const actor = new VolvoAuthActor(memoryStorage(), ENV);
     expect(await actor.setCredentials(FAKE_CLIENT)).toEqual({ ok: true });

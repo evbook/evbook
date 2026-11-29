@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { VehicleActor } from "../actors/vehicle";
 import { toAppEnv } from "../platform/cloudflare/env";
+import { ensureMigrated } from "../platform/cloudflare/migrated";
 
 /**
  * Cloudflare shell around `VehicleActor`: the class the VEHICLE_DO binding
@@ -47,7 +48,9 @@ export class VehicleDO extends DurableObject<Env> {
     return this.actor.sendDestination(text);
   }
 
-  override alarm() {
+  override async alarm() {
+    // An alarm can be the first thing this isolate runs after a deploy.
+    await ensureMigrated(toAppEnv(this.env));
     return this.actor.alarm();
   }
 }
