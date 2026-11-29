@@ -104,3 +104,21 @@ export function classify(status: number, body: string, retryAfter: string | null
   if (status === 403) return { kind: "forbidden", status, message };
   return { kind: "unavailable", status, message };
 }
+
+/** The words the car card shows for a failure kind; never the vendor's message, which carries the VIN. */
+export const FAILURE_TEXT: Record<VolvoErrorKind | "token", string> = {
+  quota: "Volvo's daily call quota is used up for part of the API",
+  key_refused: "Volvo refused the API key (vcc-api-key) — check it in Settings",
+  unauthorized: "Volvo no longer accepts the sign-in — reconnect in Settings",
+  token: "Not connected to Volvo — connect in Settings",
+  rate_limited: "Rate limited by Volvo",
+  // Seen on a Cypriot EX30 that Home Assistant reads fine: the refusal follows
+  // the Volvo application the sign-in went through, not only the car.
+  // Volvo judges the market by where the call comes from: a Cypriot EX30
+  // was refused from Cloudflare (whose egress geolocates to the US) and read
+  // fine from Cyprus.
+  market: "Volvo refuses this car's market for calls from where this EVBook runs — see docs/volvo.md (VOLVO_API_HOST)",
+  not_found: "Volvo does not know this car on the connected account",
+  forbidden: "Volvo refused part of the API for this car",
+  unavailable: "Volvo's API did not answer",
+};

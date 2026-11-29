@@ -7,7 +7,7 @@ import { VolvoClient } from "../core/volvo/api";
 import type { AppEnv } from "../platform/env";
 import type { AccountDto, VolvoCredentialsInput } from "@shared/api-types";
 import type { AccountAdapter } from "./accountAdapter";
-import { DEMO_REFUSAL, isDemo } from "./demo";
+import { rejectInDemo } from "./demo";
 import { jsonObject, stringField } from "./jsonBody";
 
 /**
@@ -163,23 +163,20 @@ export const volvoAccounts: AccountAdapter = {
 };
 
 export const volvoRoutes = new Hono<{ Bindings: AppEnv }>()
-  .get("/volvo", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .get("/volvo", rejectInDemo(), async (c) => {
     return c.json({
       ...(await c.env.actors.volvo().status()),
       redirectUri: redirectUriOf(c.req.raw, c.env.peerAddress),
     });
   })
 
-  .put("/volvo/credentials", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .put("/volvo/credentials", rejectInDemo(), async (c) => {
     const result = await c.env.actors.volvo().setCredentials(credentialsInput(await jsonObject(c.req)));
     if (!result.ok) return c.json({ error: "invalid_credentials", message: result.error }, 422);
     return c.json(await c.env.actors.volvo().status());
   })
 
-  .delete("/volvo/credentials", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .delete("/volvo/credentials", rejectInDemo(), async (c) => {
     await c.env.actors.volvo().clearCredentials();
     await switchOff(c.env, "volvo", VOLVO_ACCOUNT);
     await c.env.DB.prepare("DELETE FROM accounts WHERE name = ?").bind(VOLVO_ACCOUNT).run();
@@ -187,22 +184,19 @@ export const volvoRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   /** Revoke the grant; the credentials stay so reconnecting is one click. */
-  .delete("/volvo/connection", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .delete("/volvo/connection", rejectInDemo(), async (c) => {
     await c.env.actors.volvo().disconnect();
     await switchOff(c.env, "volvo", VOLVO_ACCOUNT);
     return c.body(null, 204);
   })
 
   /** List the grant's cars again, e.g. after fixing the API key. */
-  .post("/volvo/vehicles", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/volvo/vehicles", rejectInDemo(), async (c) => {
     const result = await enrollVolvoCars(c.env);
     return c.json(result, result.outcome === "connected" ? 200 : 409);
   })
 
-  .get("/auth/volvo/start", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .get("/auth/volvo/start", rejectInDemo(), async (c) => {
     // A GET that writes — a pending flow, the state cookie — so a link on
     // another site must not start it: that would end a consent the owner has
     // under way in another tab. The browser says where a navigation came from.
@@ -222,8 +216,7 @@ export const volvoRoutes = new Hono<{ Bindings: AppEnv }>()
     return c.redirect(begun.url, 302);
   })
 
-  .get("/auth/volvo/callback", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .get("/auth/volvo/callback", rejectInDemo(), async (c) => {
     const state = c.req.query("state") ?? "";
     const code = c.req.query("code") ?? "";
     const cookie = getCookie(c, STATE_COOKIE);

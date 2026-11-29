@@ -65,20 +65,12 @@ function hookedDatabase(db: SqlDatabase, before: () => Promise<void>): SqlDataba
         await before();
         return statement.all();
       },
-      raw: async (options?: { columnNames?: boolean }) => {
-        await before();
-        return statement.raw(options as never);
-      },
     }) as unknown as SqlStatement;
   return {
     prepare: (sql: string) => wrap(db.prepare(sql)),
     batch: async (statements: SqlStatement[]) => {
       await before();
       return db.batch(statements.map((s) => (s as unknown as Record<symbol, SqlStatement>)[inner] ?? s));
-    },
-    exec: async (sql: string) => {
-      await before();
-      return db.exec(sql);
     },
   } as unknown as SqlDatabase;
 }

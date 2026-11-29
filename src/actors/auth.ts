@@ -71,11 +71,6 @@ export class AuthActor {
     };
   }
 
-  /** Current access token, refreshing first if it is (nearly) expired. */
-  async getAccessToken(): Promise<string | null> {
-    return (await this.access())?.token ?? null;
-  }
-
   /**
    * Token, API host and expiry in one call, for a poller that caches the
    * answer. Fetching them separately is two wakes of this actor per poll —
@@ -86,12 +81,6 @@ export class AuthActor {
     const access = await this.access();
     if (!access) return null;
     return { token: access.token, apiHost: this.apiHostOf(access.auth), expiresAt: access.auth.expiresAt };
-  }
-
-  /** Owner API host for this account's region. */
-  async getApiHost(): Promise<string> {
-    if (this.env.TESLA_API_HOST) return this.env.TESLA_API_HOST;
-    return this.apiHostOf(await this.storage.get<StoredAuth>("auth"));
   }
 
   /** The stored pair, refreshed first if its access token is (nearly) expired, and that token in the clear. */

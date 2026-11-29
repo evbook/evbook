@@ -183,12 +183,6 @@ export interface SkodaCarDto {
   lastError: string | null;
 }
 
-/** POST /api/v1/skoda/cars: a key the owner created in the MySkoda app, for one car. */
-export interface SkodaCarInput {
-  vin: string;
-  apiKey: string;
-}
-
 /** The three makes the Pleos Vehicle Data API reads, as its `Brand` header names them. */
 export const PLEOS_BRANDS = ["hyundai", "kia", "genesis"] as const;
 export type PleosBrand = (typeof PLEOS_BRANDS)[number];

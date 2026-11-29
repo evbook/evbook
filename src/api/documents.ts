@@ -5,7 +5,7 @@ import type { DocumentCategory, DocumentDto, DocumentStorage } from "@shared/api
 import { sqlBlobs } from "../db/blobs";
 import type { AppEnv } from "../platform/env";
 import type { BlobStore } from "../platform/ports";
-import { isDemo } from "./demo";
+import { rejectInDemo } from "./demo";
 import { readGlobalSettings } from "./settings";
 
 /**
@@ -115,9 +115,7 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   /** The file as the raw request body; car, category and filename as query params. */
-  .post("/documents", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_UPLOAD_REFUSAL, 403);
-
+  .post("/documents", rejectInDemo(DEMO_UPLOAD_REFUSAL), async (c) => {
     const category = Category.safeParse(c.req.query("category"));
     if (!category.success) {
       return c.json(
@@ -203,9 +201,7 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
    * document itself. A document without one is fine — the list shows a
    * placeholder — so the client fires this and does not fret over failures.
    */
-  .post("/documents/:id/thumbnail", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_UPLOAD_REFUSAL, 403);
-
+  .post("/documents/:id/thumbnail", rejectInDemo(DEMO_UPLOAD_REFUSAL), async (c) => {
     const id = c.req.param("id");
     const row = await c.env.DB.prepare("SELECT blob_store, thumb_key FROM documents WHERE id = ?")
       .bind(id)
@@ -292,8 +288,7 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
     });
   })
 
-  .delete("/documents/:id", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_UPLOAD_REFUSAL, 403);
+  .delete("/documents/:id", rejectInDemo(DEMO_UPLOAD_REFUSAL), async (c) => {
     const id = c.req.param("id");
     const row = await c.env.DB.prepare("SELECT blob_key, thumb_key, blob_store FROM documents WHERE id = ?")
       .bind(id)

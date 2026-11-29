@@ -9,7 +9,6 @@ function table() {
   const batches: number[] = [];
   const db: SqlDatabase = {
     prepare: (sql) => local.db.prepare(sql),
-    exec: (sql) => local.db.exec(sql),
     batch: (statements: SqlStatement[]) => {
       batches.push(statements.length);
       return local.db.batch(statements);

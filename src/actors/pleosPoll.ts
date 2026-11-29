@@ -1,3 +1,4 @@
+import { redactVin } from "../core/provider/vin";
 import { PleosClient, type Endpoint } from "../core/pleos/api";
 import { FAILURE_TEXT, type PleosFailure } from "../core/pleos/errors";
 import { VOLATILE_KEYS, clockAhead, isCharging, isDriving, normalize, type PleosView } from "../core/pleos/normalize";
@@ -210,7 +211,7 @@ export class PleosPoller implements ProviderPoller {
       if (!result.ok) {
         const { kind, status, code, message, retryInMs } = result.error;
         console.warn(
-          `[pleos] car ${carId} ${endpoint}: ${kind} (${status}${code ? ` / ${code}` : ""}) ${message.split(vin).join("…")}`,
+          `[pleos] car ${carId} ${endpoint}: ${kind} (${status}${code ? ` / ${code}` : ""}) ${redactVin(message, vin)}`,
         );
         if (kind === "no_data") {
           state.reads[endpoint] = "no_data";

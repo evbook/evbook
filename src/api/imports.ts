@@ -3,7 +3,7 @@ import { listSources } from "../core/import/sources";
 import { purgeImport } from "../core/import/purge";
 import type { ImportJobDto, ImportRecordDto, ImportSourceDto } from "@shared/api-types";
 import type { AppEnv } from "../platform/env";
-import { DEMO_REFUSAL, isDemo } from "./demo";
+import { rejectInDemo } from "./demo";
 import { routeId } from "./query";
 
 /**
@@ -60,8 +60,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   /** Stops a running import, keeping the upload so it can be resumed. */
-  .delete("/imports/current", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .delete("/imports/current", rejectInDemo(), async (c) => {
     const stub = importer(c.env);
     if (c.req.query("discard") === "true") await stub.discard();
     else await stub.cancel();
@@ -69,8 +68,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   /** Carries on from where a stopped or failed import got to. */
-  .post("/imports/current/resume", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/imports/current/resume", rejectInDemo(), async (c) => {
     try {
       return c.json(await importer(c.env).resume(), 202);
     } catch (error) {
@@ -85,8 +83,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
    * part: the rest follow through `/imports/current/parts`, and the last one
    * starts the import.
    */
-  .post("/imports", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/imports", rejectInDemo(), async (c) => {
     const stub = importer(c.env);
     const existing = await stub.status();
     if (existing && (existing.phase === "importing" || existing.phase === "uploading")) {
@@ -115,8 +112,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
    * the previous part ended, so a retried or reordered part cannot corrupt the
    * file; the part without `more=true` starts the import.
    */
-  .post("/imports/current/parts", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/imports/current/parts", rejectInDemo(), async (c) => {
     const stub = importer(c.env);
     const existing = await stub.status();
     const body = c.req.raw.body;
@@ -187,8 +183,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
    * this deletes for a while and answers 202 with `done: false` when there is
    * more; ask again until it says `done: true`.
    */
-  .delete("/imports/history/:id", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .delete("/imports/history/:id", rejectInDemo(), async (c) => {
     const id = routeId(c.req.param("id"));
     if (id === null) return c.json({ error: "invalid_id" }, 400);
     const row = await c.env.DB.prepare("SELECT id, status FROM imports WHERE id = ?")

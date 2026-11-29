@@ -48,14 +48,11 @@ export interface SqlStatement {
   first<T = Record<string, unknown>>(): Promise<T | null>;
   run<T = Record<string, unknown>>(): Promise<SqlResult<T>>;
   all<T = Record<string, unknown>>(): Promise<SqlResult<T>>;
-  raw<T = unknown[]>(options: { columnNames: true }): Promise<[string[], ...T[]]>;
-  raw<T = unknown[]>(options?: { columnNames?: false }): Promise<T[]>;
 }
 
 export interface SqlDatabase {
   prepare(query: string): SqlStatement;
   batch<T = unknown>(statements: SqlStatement[]): Promise<SqlResult<T>[]>;
-  exec(query: string): Promise<{ count: number; duration: number }>;
 }
 
 /**
@@ -127,9 +124,7 @@ export interface AuthHandle {
   signIn(accessToken: string, refreshToken: string, account?: string): Promise<{ ok: boolean; error?: string }>;
   signOut(): Promise<void>;
   status(): Promise<TeslaAuthStatus>;
-  getAccessToken(): Promise<string | null>;
   getAccessContext(): Promise<{ token: string; apiHost: string; expiresAt: number } | null>;
-  getApiHost(): Promise<string>;
   forceRefresh(): Promise<boolean>;
 }
 

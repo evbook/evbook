@@ -36,9 +36,12 @@ const PeriodQuery = RangeQuery.extend({
   weekStart: queryNumber(z.number().int().min(1).max(7)).default(1),
 });
 
-const ChargeLevelQuery = RangeQuery.extend({
+const OdometerQuery = RangeQuery.extend({
   /** Upper bound on returned buckets; the width is snapped up to suit. */
   points: queryNumber(z.number().int().min(10).max(2000)).default(400),
+});
+
+const ChargeLevelQuery = OdometerQuery.extend({
   /** The level a car is "sitting high" at, in percent. */
   highSoc: queryNumber(z.number().int().min(1).max(100)).default(80),
 });
@@ -147,7 +150,7 @@ export const statsRoutes = new Hono<{ Bindings: AppEnv }>()
 
   /** The odometer over a window. One car only — two cars have two odometers. */
   .get("/stats/odometer", async (c) => {
-    const parsed = ChargeLevelQuery.safeParse(c.req.query());
+    const parsed = OdometerQuery.safeParse(c.req.query());
     if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
     const { carId, points } = parsed.data;
     if (carId === undefined) return c.json({ error: "invalid_request", message: "carId is required" }, 400);

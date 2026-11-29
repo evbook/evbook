@@ -76,7 +76,7 @@ describe("AuthActor issuer", () => {
     const actor = new AuthActor(memoryStorage(), actorEnv());
     await actor.signIn(fakeJwt({ iss: "https://auth.tesla.cn/oauth2/v3" }), "refresh-1");
     expect(urls).toEqual(["https://auth.tesla.cn/oauth2/v3/token"]);
-    expect(await actor.getApiHost()).toBe("https://owner-api.vn.cloud.tesla.cn");
+    expect((await actor.getAccessContext())?.apiHost).toBe("https://owner-api.vn.cloud.tesla.cn");
   });
 
   it("stops refreshing at a foreign issuer stored before the restriction", async () => {
@@ -127,8 +127,12 @@ describe("AuthActor refresh", () => {
     });
     const actor = new AuthActor(storage, actorEnv());
     // Two cars and the alarm at once, as a Durable Object lets them in while Tesla answers.
-    const tokens = await Promise.all([actor.getAccessToken(), actor.getAccessToken(), actor.forceRefresh()]);
-    expect(tokens).toEqual(["access-2", "access-2", true]);
+    const [a, b, forced] = await Promise.all([
+      actor.getAccessContext(),
+      actor.getAccessContext(),
+      actor.forceRefresh(),
+    ]);
+    expect([a?.token, b?.token, forced]).toEqual(["access-2", "access-2", true]);
     expect(urls).toHaveLength(1);
   });
 

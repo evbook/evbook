@@ -12,7 +12,7 @@ import {
   type PleosKeyInput,
 } from "@shared/api-types";
 import { keyAccounts, type AccountAdapter } from "./accountAdapter";
-import { DEMO_REFUSAL, isDemo } from "./demo";
+import { rejectInDemo } from "./demo";
 import { jsonObject } from "./jsonBody";
 
 /**
@@ -174,14 +174,12 @@ async function enrol(env: AppEnv, account: string, checked: Extract<Checked, { o
 }
 
 export const pleosRoutes = new Hono<{ Bindings: AppEnv }>()
-  .get("/pleos", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .get("/pleos", rejectInDemo(), async (c) => {
     return c.json(await listPleosAccounts(c.env));
   })
 
   /** A new key: checked with a token and the list of its cars, then stored and its cars logged. */
-  .post("/pleos/keys", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/pleos/keys", rejectInDemo(), async (c) => {
     const parsed = parseInput(await jsonObject(c.req));
     if (typeof parsed === "string") return c.json({ error: "invalid_request", message: parsed }, 400);
     const existing = await c.env.DB.prepare("SELECT account FROM pleos_keys WHERE brand = ? AND client_id = ?")
@@ -228,8 +226,7 @@ export const pleosRoutes = new Hono<{ Bindings: AppEnv }>()
    * the same make, checked the same way, then swapped in. Cars it covers that
    * EVBook did not log yet are added.
    */
-  .put("/pleos/keys/:account", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .put("/pleos/keys/:account", rejectInDemo(), async (c) => {
     const account = c.req.param("account");
     const row = await c.env.DB.prepare("SELECT brand FROM pleos_keys WHERE account = ?")
       .bind(account)

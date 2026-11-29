@@ -100,7 +100,8 @@ app.use("/api/*", rejectCrossSiteWrites);
 // Everything else under /api requires a valid session.
 app.use("/api/v1/*", async (c, next) => {
   const path = c.req.path;
-  if (path === "/api/v1/session" || path === "/api/v1/auth/login") return next();
+  // GET /session is answered above, before this runs.
+  if (path === "/api/v1/auth/login") return next();
   if (!(await isAuthenticated(c.env, c.req.raw))) return c.json({ error: "unauthorized" }, 401);
   return next();
 });

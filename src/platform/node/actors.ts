@@ -104,9 +104,7 @@ const AUTH_METHODS: Methods<AuthHandle> = {
   signIn: true,
   signOut: true,
   status: true,
-  getAccessToken: true,
   getAccessContext: true,
-  getApiHost: true,
   forceRefresh: true,
 };
 const VOLVO_METHODS: Methods<VolvoHandle> = {

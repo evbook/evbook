@@ -13,7 +13,7 @@ import {
 } from "@shared/api-types";
 import { ACCOUNTS_PAGE, type AccountAdapter, type AccountRow, type AccountShell } from "./accountAdapter";
 import { discoverCars, listCars } from "./cars";
-import { DEMO_REFUSAL, isDemo } from "./demo";
+import { rejectInDemo } from "./demo";
 import { jsonObject, stringField } from "./jsonBody";
 import { pleosAccounts } from "./pleos";
 import { skodaAccounts } from "./skoda";
@@ -139,8 +139,7 @@ export async function accountsForShell(
 }
 
 export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
-  .get("/accounts", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .get("/accounts", rejectInDemo(), async (c) => {
     return c.json(await listAccounts(c.env));
   })
 
@@ -152,8 +151,7 @@ export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
    *   - otherwise the original account, while that is not connected;
    *   - otherwise a new one beside it.
    */
-  .post("/accounts/tesla", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/accounts/tesla", rejectInDemo(), async (c) => {
     const body: Partial<Record<keyof TeslaAccountInput, unknown>> = await jsonObject(c.req);
     const access = stringField(body, "access");
     const refresh = stringField(body, "refresh");
@@ -193,8 +191,7 @@ export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
    * Forget an account added beside the original ones: sign a further Tesla
    * account out, or drop a Škoda's key. Its cars and their history stay.
    */
-  .delete("/accounts/:name", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .delete("/accounts/:name", rejectInDemo(), async (c) => {
     const name = c.req.param("name");
     if (PROVIDERS.some((provider) => ACCOUNT_ADAPTERS[provider].builtIn?.includes(name))) {
       return c.json({ error: "invalid_account", message: "Disconnect this account from its own card" }, 400);

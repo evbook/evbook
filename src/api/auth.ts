@@ -5,7 +5,7 @@ import { beginLogin, clientKey, loginSucceeded, retryAfterSeconds } from "../cor
 import type { AppConfig, AppEnv } from "../platform/env";
 import { switchOff } from "./carLogging";
 import { discoverCars, listCars } from "./cars";
-import { DEMO_REFUSAL, isDemo } from "./demo";
+import { rejectInDemo } from "./demo";
 import { jsonObject, stringField } from "./jsonBody";
 
 export const SESSION_COOKIE = "evbook_session";
@@ -78,8 +78,7 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
     return c.json({ ok: true });
   })
 
-  .post("/auth/tesla", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/auth/tesla", rejectInDemo(), async (c) => {
     const body = await jsonObject(c.req);
     const access = stringField(body, "access");
     const refresh = stringField(body, "refresh");
@@ -93,8 +92,7 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
     return c.json({ ok: true, cars: await listCars(c.env) });
   })
 
-  .delete("/auth/tesla", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .delete("/auth/tesla", rejectInDemo(), async (c) => {
     await c.env.actors.auth().signOut();
     await switchOff(c.env, "tesla", "default");
     return c.json({ ok: true });
