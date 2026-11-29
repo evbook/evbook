@@ -279,6 +279,27 @@ describe("geofence tariffs", () => {
     expect(await costOf(chargeId)).toMatchObject({ cost_cents: null, cost_source: null });
   });
 
+  it("finishes a move whose re-match failed when the same edit is sent again", async () => {
+    const cookie = await login();
+    const chargeId = await seedCharge(CAR_ID, { startAt: EVENING });
+    const id = await create(cookie, { tariff: [flat("2026-01-01", 0.3)] });
+    expect(await costOf(chargeId)).toMatchObject({ cost_cents: 330 });
+    // The move committed, queued with its re-match, and then the re-match
+    // failed before it reached the session.
+    await env.DB.batch([
+      env.DB.prepare("UPDATE geofences SET latitude = 48.1, longitude = 11.5 WHERE id = ?").bind(id),
+      env.DB.prepare("UPDATE settings SET geofences_rematch = geofences_rematch + 1 WHERE id = 1"),
+    ]);
+
+    // The owner sends the same edit again: the place no longer looks moved.
+    await update(cookie, id, { latitude: 48.1, longitude: 11.5, tariff: [flat("2026-01-01", 0.3)] });
+    expect(await costOf(chargeId)).toMatchObject({ cost_cents: null, cost_source: null });
+    const settings = await env.DB.prepare("SELECT geofences_rematch FROM settings WHERE id = 1").first<{
+      geofences_rematch: number;
+    }>();
+    expect(settings!.geofences_rematch).toBe(0);
+  });
+
   it("converts a flat price from before tariffs into one dated price on first read", async () => {
     const cookie = await login();
     const first = await seedCharge(CAR_ID, { startAt: Date.UTC(2026, 2, 1, 23, 30) });

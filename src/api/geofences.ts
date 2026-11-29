@@ -2,20 +2,21 @@ import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
 import type { GeofenceDto, TariffPriceDto } from "@shared/api-types";
-import { findGeofence, type GeofenceLike } from "@shared/geofence";
 import { dayStart, sortPrices, tariffProblem } from "@shared/tariff";
 import { isValidTimeZone, localDate } from "@shared/zone";
 import {
   accountTimeZone,
+  tariffOf,
   BUDGET_ON_EDIT,
-  markPlaceStale,
   PLACE_COLUMNS,
+  type PlaceRow,
+  markPlaceStale,
+  markStale,
   repriceScope,
   repriceStale,
-  tariffOf,
-  type PlaceRow,
 } from "../db/pricing";
-import type { SqlDatabase, SqlStatement } from "../platform/ports";
+import type { SqlDatabase } from "../platform/ports";
+import { queueRematch, rematchIfQueued } from "../db/geofenceMatch";
 import { routeId } from "./query";
 
 const Time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/, "a time as HH:MM");
@@ -142,79 +143,6 @@ async function toDto(
   };
 }
 
-async function allGeofences(db: SqlDatabase): Promise<GeofenceLike[]> {
-  const rows = await db.prepare("SELECT id, latitude, longitude, radius FROM geofences").all<GeofenceLike>();
-  return rows.results;
-}
-
-/**
- * Re-match every drive endpoint and charging session against the current set of
- * geofences. TeslaMate does this with raw SQL per affected circle; recomputing
- * the affected rows in TypeScript is clearer and geofence counts are tiny. Only
- * the rows whose match changed are written.
- *
- * A session that lands in a different place (or none) is queued for repricing:
- * it now falls under another tariff.
- */
-async function reapplyGeofences(db: SqlDatabase): Promise<void> {
-  const geofences = await allGeofences(db);
-
-  const drives = await db
-    .prepare(
-      "SELECT d.id, d.start_geofence_id, d.end_geofence_id, sp.latitude AS s_lat, sp.longitude AS s_lon, " +
-        "ep.latitude AS e_lat, ep.longitude AS e_lon " +
-        "FROM drives d LEFT JOIN positions sp ON sp.id = d.start_position_id " +
-        "LEFT JOIN positions ep ON ep.id = d.end_position_id",
-    )
-    .all<{
-      id: number;
-      start_geofence_id: number | null;
-      end_geofence_id: number | null;
-      s_lat: number | null;
-      s_lon: number | null;
-      e_lat: number | null;
-      e_lon: number | null;
-    }>();
-
-  const statements: SqlStatement[] = [];
-  for (const drive of drives.results) {
-    const start = findGeofence({ latitude: drive.s_lat, longitude: drive.s_lon }, geofences)?.id ?? null;
-    const end = findGeofence({ latitude: drive.e_lat, longitude: drive.e_lon }, geofences)?.id ?? null;
-    if (start === drive.start_geofence_id && end === drive.end_geofence_id) continue;
-    statements.push(
-      db
-        .prepare("UPDATE drives SET start_geofence_id = ?, end_geofence_id = ? WHERE id = ?")
-        .bind(start, end, drive.id),
-    );
-  }
-
-  const sessions = await db
-    .prepare(
-      "SELECT cp.id, cp.geofence_id, p.latitude, p.longitude FROM charging_processes cp " +
-        "LEFT JOIN positions p ON p.id = cp.position_id",
-    )
-    .all<{ id: number; geofence_id: number | null; latitude: number | null; longitude: number | null }>();
-
-  for (const session of sessions.results) {
-    const match = findGeofence(session, geofences)?.id ?? null;
-    if (match === session.geofence_id) continue;
-    statements.push(
-      db
-        .prepare(
-          "UPDATE charging_processes SET geofence_id = ?, " +
-            "cost_stale = CASE WHEN end_date_at IS NOT NULL AND (cost_source IS NULL OR cost_source <> 'manual') " +
-            "THEN 1 ELSE cost_stale END WHERE id = ?",
-        )
-        .bind(match, session.id),
-    );
-  }
-
-  // D1 batches are atomic, but must be chunked to stay within statement limits.
-  for (let i = 0; i < statements.length; i += 50) {
-    await db.batch(statements.slice(i, i + 50));
-  }
-}
-
 function columns(g: Body) {
   return [
     g.name,
@@ -258,16 +186,17 @@ export const geofenceRoutes = new Hono<{ Bindings: AppEnv }>()
     const g = parsed.data;
     const db = c.env.DB;
     const now = Date.now();
-    const row = await db
+    const row = db
       .prepare(
         "INSERT INTO geofences (name, latitude, longitude, radius, timezone, charger_power_kw, ac_efficiency, " +
           "dc_efficiency, tariff, inserted_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
       )
-      .bind(...columns(g), JSON.stringify(g.tariff ?? []), now, now)
-      .first<{ id: number }>();
-    await reapplyGeofences(db);
-    const repricing = await repriceStale(db, BUDGET_ON_EDIT, row?.id ?? null);
-    return c.json({ id: row?.id ?? null, repricing: repricing.remaining }, 201);
+      .bind(...columns(g), JSON.stringify(g.tariff ?? []), now, now);
+    const [inserted] = await db.batch([row, queueRematch(db)]);
+    const id = (inserted?.results[0] as { id: number } | undefined)?.id ?? null;
+    await rematchIfQueued(db);
+    const repricing = await repriceStale(db, BUDGET_ON_EDIT, id);
+    return c.json({ id, repricing: repricing.remaining }, 201);
   })
 
   .put("/geofences/:id", async (c) => {
@@ -285,13 +214,16 @@ export const geofenceRoutes = new Hono<{ Bindings: AppEnv }>()
     const beforeTariff = sortPrices(await tariffOf(db, before, beforeZone));
     const tariff: TariffPriceDto[] = g.tariff ?? beforeTariff;
 
-    await db
+    // Which place a point falls in depends on the circles alone; a new name,
+    // zone, tariff or efficiency moves nothing.
+    const moved = before.latitude !== g.latitude || before.longitude !== g.longitude || before.radius !== g.radius;
+    const update = db
       .prepare(
         "UPDATE geofences SET name = ?, latitude = ?, longitude = ?, radius = ?, timezone = ?, " +
           "charger_power_kw = ?, ac_efficiency = ?, dc_efficiency = ?, tariff = ?, updated_at = ? WHERE id = ?",
       )
-      .bind(...columns(g), JSON.stringify(tariff), Date.now(), id)
-      .run();
+      .bind(...columns(g), JSON.stringify(tariff), Date.now(), id);
+    await db.batch(moved ? [update, queueRematch(db)] : [update]);
 
     const afterZone = g.timezone ?? accountZone;
     const scope = repriceScope(
@@ -313,10 +245,9 @@ export const geofenceRoutes = new Hono<{ Bindings: AppEnv }>()
     // Read in the zone each range's days were billed in: a zone change is
     // always "all", so the two only differ when no range is given.
     await markPlaceStale(db, id, scope, afterZone);
-    // Which place a point falls in depends on the circles alone; a new name,
-    // zone, tariff or efficiency moves nothing.
-    const moved = before.latitude !== g.latitude || before.longitude !== g.longitude || before.radius !== g.radius;
-    if (moved) await reapplyGeofences(db);
+    // Also when this edit moved nothing: it may be the retry of one whose
+    // re-match failed part way.
+    await rematchIfQueued(db);
     const repricing = await repriceStale(db, BUDGET_ON_EDIT);
     return c.json({ id, repricing: repricing.remaining });
   })
@@ -326,16 +257,18 @@ export const geofenceRoutes = new Hono<{ Bindings: AppEnv }>()
     if (id === null) return c.json({ error: "invalid_id" }, 400);
     const db = c.env.DB;
     // Its sessions lose their place, and with it their tariff.
-    await db
-      .prepare(
-        "UPDATE charging_processes SET cost_stale = 1 WHERE geofence_id = ? AND end_date_at IS NOT NULL " +
-          "AND (cost_source IS NULL OR cost_source <> 'manual')",
-      )
-      .bind(id)
-      .run();
-    const result = await db.prepare("DELETE FROM geofences WHERE id = ?").bind(id).run();
-    if (!result.meta.changes) return c.json({ error: "not_found" }, 404);
-    await reapplyGeofences(db);
+    await markStale(
+      db,
+      db
+        .prepare(
+          "UPDATE charging_processes SET cost_stale = 1 WHERE geofence_id = ? AND end_date_at IS NOT NULL " +
+            "AND (cost_source IS NULL OR cost_source <> 'manual')",
+        )
+        .bind(id),
+    );
+    const [result] = await db.batch([db.prepare("DELETE FROM geofences WHERE id = ?").bind(id), queueRematch(db)]);
+    if (!result?.meta.changes) return c.json({ error: "not_found" }, 404);
+    await rematchIfQueued(db);
     await repriceStale(db, BUDGET_ON_EDIT);
     return c.body(null, 204);
   });

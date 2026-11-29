@@ -63,6 +63,13 @@ export interface DirectImporter<S> {
   prepare(db: SqlDatabase, bundle: ImportBundle, options: DirectOptions): Promise<S>;
   slice(db: SqlDatabase, bundle: ImportBundle, state: S, control: DirectControl): Promise<{ state: S; done: boolean }>;
   progress(state: S, position: number | null, size: number | null): DirectProgress;
+  /**
+   * Where a slice starts from, and the imports whose rows it writes. A slice
+   * commits batch after batch but its state is saved once, at the end: one
+   * killed in between (an eviction, a deploy) left rows the saved state does
+   * not know about. The next slice finds the same `cursor` and removes them.
+   */
+  checkpoint(state: S): { cursor: string; importIds: number[] };
 }
 
 const importers: Record<string, DirectImporter<unknown>> = {

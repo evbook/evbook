@@ -187,5 +187,31 @@ export const MIGRATIONS: readonly BundledMigration[] = [
     "statements": [
       "CREATE TABLE login_failures (\n  client TEXT PRIMARY KEY,\n  failures INTEGER NOT NULL,\n  last_at INTEGER NOT NULL,\n  locked_until INTEGER\n)"
     ]
+  },
+  {
+    "name": "0015_pricing_rev.sql",
+    "statements": [
+      "ALTER TABLE settings ADD COLUMN pricing_rev INTEGER NOT NULL DEFAULT 0"
+    ]
+  },
+  {
+    "name": "0016_nullable_charge_readings.sql",
+    "statements": [
+      "CREATE TABLE charges_new (\n  id INTEGER PRIMARY KEY,\n  charging_process_id INTEGER NOT NULL REFERENCES charging_processes(id) ON DELETE CASCADE,\n  date_at INTEGER NOT NULL,\n  battery_level INTEGER,\n  usable_battery_level INTEGER,\n  charge_energy_added REAL,\n  charger_power INTEGER,\n  charger_voltage INTEGER,\n  charger_actual_current INTEGER,\n  charger_phases INTEGER,\n  charger_pilot_current INTEGER,\n  conn_charge_cable TEXT,\n  fast_charger_present INTEGER,\n  fast_charger_brand TEXT,\n  fast_charger_type TEXT,\n  ideal_battery_range_km REAL,\n  rated_battery_range_km REAL,\n  not_enough_power_to_heat INTEGER,\n  battery_heater INTEGER,\n  battery_heater_on INTEGER,\n  battery_heater_no_power INTEGER,\n  outside_temp REAL,\n  battery_temp_min REAL,\n  battery_temp_max REAL,\n  import_id INTEGER\n)",
+      "INSERT INTO charges_new (id, charging_process_id, date_at, battery_level, usable_battery_level, charge_energy_added,\n  charger_power, charger_voltage, charger_actual_current, charger_phases, charger_pilot_current, conn_charge_cable,\n  fast_charger_present, fast_charger_brand, fast_charger_type, ideal_battery_range_km, rated_battery_range_km,\n  not_enough_power_to_heat, battery_heater, battery_heater_on, battery_heater_no_power, outside_temp,\n  battery_temp_min, battery_temp_max, import_id)\nSELECT id, charging_process_id, date_at, battery_level, usable_battery_level, charge_energy_added,\n  charger_power, charger_voltage, charger_actual_current, charger_phases, charger_pilot_current, conn_charge_cable,\n  fast_charger_present, fast_charger_brand, fast_charger_type, ideal_battery_range_km, rated_battery_range_km,\n  not_enough_power_to_heat, battery_heater, battery_heater_on, battery_heater_no_power, outside_temp,\n  battery_temp_min, battery_temp_max, import_id\nFROM charges",
+      "DROP TABLE charges",
+      "ALTER TABLE charges_new RENAME TO charges",
+      "CREATE INDEX charges_charging_process_id_date_at ON charges (charging_process_id, date_at)",
+      "CREATE INDEX charges_import_id ON charges (import_id) WHERE import_id IS NOT NULL",
+      "UPDATE charges SET\n  charge_energy_added = NULLIF(charge_energy_added, 0),\n  charger_power = NULLIF(charger_power, 0),\n  ideal_battery_range_km = NULLIF(ideal_battery_range_km, 0)\nWHERE charging_process_id IN\n  (SELECT cp.id FROM charging_processes cp JOIN cars c ON c.id = cp.car_id WHERE c.provider = 'pleos')",
+      "UPDATE settings SET pricing_rev = pricing_rev + 1 WHERE id = 1",
+      "UPDATE charging_processes SET\n  charge_energy_used = NULL,\n  cost_stale = CASE WHEN end_date_at IS NOT NULL AND (cost_source IS NULL OR cost_source <> 'manual')\n    THEN 1 ELSE cost_stale END\nWHERE charge_energy_used = 0 AND car_id IN (SELECT id FROM cars WHERE provider = 'pleos')"
+    ]
+  },
+  {
+    "name": "0017_geofence_rematch.sql",
+    "statements": [
+      "ALTER TABLE settings ADD COLUMN geofences_rematch INTEGER NOT NULL DEFAULT 0"
+    ]
   }
 ];

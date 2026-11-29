@@ -293,8 +293,11 @@ async function pass(
       seen.add(table);
       const at = control.position?.() ?? null;
       if (at !== null && !state.blocks[table]) state.blocks[table] = { start: at, end: null };
-      if (ready(table)) {
-        if (state.current?.table !== table) state.current = { table, rows: 0 };
+      // One table at a time holds the cursor. A table left part-way by an
+      // earlier slice resumes later in this stream, so another that becomes
+      // ready before it waits for the next stream rather than take its place.
+      if (ready(table) && (state.current === null || state.current.table === table)) {
+        if (state.current === null) state.current = { table, rows: 0 };
         writer = new TableWriter(db, state, table, new CopyColumns(event.header), control.batchRows);
       }
       continue;
@@ -450,4 +453,9 @@ export const teslamateImporter: DirectImporter<TeslaMateState> = {
   prepare,
   slice,
   progress,
+  // Every committed batch moves one of these, and nothing else is committed.
+  checkpoint: (state) => ({
+    cursor: JSON.stringify([state.phase, state.purge, state.done, state.current, state.passes]),
+    importIds: state.cars.map((car) => car.importId),
+  }),
 };

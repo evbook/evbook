@@ -509,11 +509,11 @@ export async function getCharge(
       date_at: number;
       battery_level: number | null;
       usable_battery_level: number | null;
-      charge_energy_added: number;
-      charger_power: number;
+      charge_energy_added: number | null;
+      charger_power: number | null;
       charger_voltage: number | null;
       charger_actual_current: number | null;
-      ideal_battery_range_km: number;
+      ideal_battery_range_km: number | null;
       rated_battery_range_km: number | null;
       outside_temp: number | null;
       battery_temp_min: number | null;
@@ -530,9 +530,10 @@ export async function getCharge(
   */
   const rows = samples.results;
   let first = 0;
-  while (first < rows.length && rows[first]!.charger_power <= 0) first++;
+  const drawing = (row: (typeof rows)[number]) => (row.charger_power ?? 0) > 0;
+  while (first < rows.length && !drawing(rows[first]!)) first++;
   let last = rows.length - 1;
-  while (last > first && rows[last]!.charger_power <= 0) last--;
+  while (last > first && !drawing(rows[last]!)) last--;
   const trimmed = first < rows.length ? rows.slice(first, last + 1) : rows;
 
   const dto = toDto(row);

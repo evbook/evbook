@@ -211,7 +211,12 @@ describe("elevation enrichment", () => {
 
   it("is a no-op for an import, which replays history", async () => {
     const terrain = stubTerrain();
-    const importRepo = new ImportRepo(env.DB, CAR_ID, { enabled: false });
+    const importRepo = new ImportRepo(
+      env.DB,
+      CAR_ID,
+      { enabled: false },
+      { statesAbove: 0, before: Number.MAX_SAFE_INTEGER },
+    );
     const driveId = await openDriveAlong(importRepo, [
       { latitude: 52.52, longitude: 13.4 },
       { latitude: 52.53, longitude: 13.41 },

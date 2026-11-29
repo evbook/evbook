@@ -104,7 +104,10 @@ export async function runImport(options: RunImportOptions): Promise<ImportReport
   if (car.how === "only-car") warn(`the export carries no VIN — importing into the only car on record (${carId})`);
   const baseline = await captureBaseline(db);
 
-  const repo = new ImportRepo(db, carId, options.geocode ?? { enabled: false });
+  const repo = new ImportRepo(db, carId, options.geocode ?? { enabled: false }, {
+    statesAbove: baseline.states,
+    before: startedAt,
+  });
   const settings = await repo.getCarSettings();
 
   const { state } = await replay(source.snapshots(options.bundle, snapshotOptions), repo, {
@@ -124,6 +127,7 @@ export async function runImport(options: RunImportOptions): Promise<ImportReport
       ? 0
       : await clearOverlap(db, carId, counters.firstAt, (counters.lastAt ?? counters.firstAt) + 1_000, baseline);
   if (replaced > 0) warn(`replaced ${replaced} row(s) that already covered part of this period`);
+  await repo.closeImportedState();
   await rewindSweeps(db);
 
   return {
@@ -360,8 +364,14 @@ export async function clearOverlap(
     db
       .prepare("DELETE FROM drives WHERE id <= ? AND car_id = ? AND start_date_at BETWEEN ? AND ?")
       .bind(baseline.drives, carId, from, to),
+    // A drive that began before the period and ran into it is kept, so its
+    // track is too: its distance and its end position are made of it. The drives
+    // that go are deleted above, which leaves their positions without one.
     db
-      .prepare("DELETE FROM positions WHERE id <= ? AND car_id = ? AND date_at BETWEEN ? AND ?")
+      .prepare(
+        "DELETE FROM positions WHERE id <= ? AND car_id = ? AND date_at BETWEEN ? AND ? " +
+          "AND NOT EXISTS (SELECT 1 FROM drives d WHERE d.id = positions.drive_id)",
+      )
       .bind(baseline.positions, carId, from, to),
     db
       .prepare("DELETE FROM states WHERE id <= ? AND car_id = ? AND start_date_at BETWEEN ? AND ?")
@@ -409,6 +419,31 @@ export async function clearSliceAttempt(
       .bind(mark.updates, carId, before),
   ];
   const results = await db.batch(statements);
+  return results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0);
+}
+
+/**
+ * Undoes what a killed attempt at a direct (TeslaMate) slice committed: the rows
+ * of these imports above `mark`. A direct import writes nothing else that a
+ * retry would duplicate — addresses are upserted, and geofences are matched to
+ * the ones already there.
+ */
+export async function clearDirectAttempt(db: SqlDatabase, importIds: number[], mark: ImportBaseline): Promise<number> {
+  if (importIds.length === 0) return 0;
+  const ids = importIds.map(() => "?").join(", ");
+  const tables: [string, number][] = [
+    ["charges", mark.charges],
+    ["positions", mark.positions],
+    ["charging_processes", mark.chargingProcesses],
+    ["drives", mark.drives],
+    ["states", mark.states],
+    ["updates", mark.updates],
+  ];
+  const results = await db.batch(
+    tables.map(([table, above]) =>
+      db.prepare(`DELETE FROM ${table} WHERE id > ? AND import_id IN (${ids})`).bind(above, ...importIds),
+    ),
+  );
   return results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0);
 }
 

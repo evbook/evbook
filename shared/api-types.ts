@@ -837,8 +837,10 @@ export interface ChargeSampleDto {
   at: number;
   batteryLevel: number | null;
   usableBatteryLevel: number | null;
-  energyAddedKwh: number;
-  powerKw: number;
+  /** Null when the car does not report it (a Pleos car never does). */
+  energyAddedKwh: number | null;
+  /** Null when the car does not report it — not 0 kW. */
+  powerKw: number | null;
   voltage: number | null;
   current: number | null;
   rangeKm: number | null;

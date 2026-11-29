@@ -223,6 +223,33 @@ describe("a slice that fails partway", () => {
     expect(retried).toEqual(await totals());
   });
 
+  it("is retried without writing its rows twice when a direct slice is killed before saving its state", async () => {
+    const w = world();
+    await upload(w.actor, "teslamate.bck", new TextEncoder().encode(NEW_DUMP));
+    const before = structuredClone(w.memory.data.get("direct"));
+
+    // The slice commits its drives, then dies: an eviction or a deploy, so its
+    // state is never saved — not even by the `finally` that a mere throw runs.
+    let killed = false;
+    w.interfere(async () => {
+      if (killed || (await count("drives")) === 0) return;
+      killed = true;
+      throw new Error("evicted");
+    });
+    await w.actor.alarm();
+    w.interfere(null);
+    expect(killed).toBe(true);
+    w.memory.data.set("direct", before);
+
+    await runToCompletion(w);
+    expect((await w.actor.status())!.phase).toBe("done");
+    const retried = await totals();
+
+    for (const table of TABLES) await env.DB.prepare(`DELETE FROM ${table}`).run();
+    await runImport({ db: env.DB, bundle: memoryBundle("teslamate.bck", { "teslamate.bck": NEW_DUMP }) });
+    expect(retried).toEqual(await totals());
+  });
+
   it("keeps rows dated after the job started — the live logger's, not the attempt's", async () => {
     const w = world();
     await upload(w.actor, `${TESSIE_VIN}.zip`, await tessieZip(21));

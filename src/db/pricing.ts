@@ -3,7 +3,7 @@ import { priceCharge, type ChargeForPricing, type PlacePricing } from "../core/d
 import { modalFastChargerType } from "../core/derive/energy";
 import { changedDays, dayStart, sortPrices, type DateRange } from "@shared/tariff";
 import { isValidTimeZone, localDate } from "@shared/zone";
-import type { SqlDatabase } from "../platform/ports";
+import type { SqlDatabase, SqlStatement } from "../platform/ports";
 
 /**
  * Charging costs in the database: reading a place's tariff, pricing a session
@@ -21,6 +21,12 @@ import type { SqlDatabase } from "../platform/ports";
  *
  * A manual cost is never marked and never written; a legacy one is replaced
  * only by the identical figure (see migration 0008).
+ *
+ * Every marking moves `settings.pricing_rev` on in the same batch (`markStale`),
+ * and every write checks the revision read before the inputs still stands. A
+ * batch that read a place's tariff before an edit therefore cannot write over
+ * the edit's result, nor clear the mark it set; its sessions stay stale for the
+ * next batch.
  */
 
 export const BUDGET_ON_EDIT = 60;
@@ -139,8 +145,32 @@ interface ChargeRow {
   model: string | null;
 }
 
-/** Places read once per batch, not once per session. */
-export type PlaceCache = Map<number, PlacePricing | null>;
+/**
+ * Places read once per batch, not once per session, and the pricing revision
+ * they were read under — taken before anything else, so a change that lands
+ * after it is seen by the writes.
+ */
+export interface PlaceCache {
+  rev: number | null;
+  places: Map<number, PlacePricing | null>;
+}
+
+export function placeCache(): PlaceCache {
+  return { rev: null, places: new Map() };
+}
+
+/** Runs `statements` (each marking sessions stale) with the revision moved on first, in one batch. */
+export async function markStale(db: SqlDatabase, ...statements: SqlStatement[]): Promise<void> {
+  await db.batch([db.prepare("UPDATE settings SET pricing_rev = pricing_rev + 1 WHERE id = 1"), ...statements]);
+}
+
+async function pricingRev(db: SqlDatabase): Promise<number> {
+  const row = await db.prepare("SELECT pricing_rev FROM settings WHERE id = 1").first<{ pricing_rev: number }>();
+  return row?.pricing_rev ?? 0;
+}
+
+/** The write guard: nothing the price depends on changed since `rev` was read. */
+const UNCHANGED = "(SELECT pricing_rev FROM settings WHERE id = 1) = ?";
 
 /**
  * Prices one session and stores the result — unless its cost is manual, or
@@ -149,8 +179,10 @@ export type PlaceCache = Map<number, PlacePricing | null>;
 export async function repriceCharge(
   db: SqlDatabase,
   id: number,
-  cache: PlaceCache = new Map(),
+  cache: PlaceCache = placeCache(),
 ): Promise<{ min: number; max: number } | null> {
+  cache.rev ??= await pricingRev(db);
+  const rev = cache.rev;
   const row = await db
     .prepare(
       `SELECT cp.id, cp.car_id, cp.start_date_at, cp.end_date_at, cp.start_after_at, cp.start_before_at,
@@ -168,14 +200,16 @@ export async function repriceCharge(
   const stored = () =>
     row.cost_cents == null ? null : { min: row.cost_cents, max: row.cost_max_cents ?? row.cost_cents };
   if (row.cost_source === "manual" || row.end_date_at == null) {
-    await db.prepare("UPDATE charging_processes SET cost_stale = 0 WHERE id = ?").bind(id).run();
+    await db.prepare(`UPDATE charging_processes SET cost_stale = 0 WHERE id = ? AND ${UNCHANGED}`).bind(id, rev).run();
     return stored();
   }
 
   let place: PlacePricing | null = null;
   if (row.geofence_id != null) {
-    if (!cache.has(row.geofence_id)) cache.set(row.geofence_id, await placePricing(db, row.geofence_id));
-    place = cache.get(row.geofence_id) ?? null;
+    if (!cache.places.has(row.geofence_id)) {
+      cache.places.set(row.geofence_id, await placePricing(db, row.geofence_id));
+    }
+    place = cache.places.get(row.geofence_id) ?? null;
   }
 
   const samples = await db
@@ -232,17 +266,20 @@ export async function repriceCharge(
       await db
         .prepare(
           "UPDATE charging_processes SET cost_source = 'tariff', cost_detail = ?, cost_stale = 0 " +
-            "WHERE id = ? AND cost_source = 'legacy'",
+            `WHERE id = ? AND cost_source = 'legacy' AND ${UNCHANGED}`,
         )
-        .bind(JSON.stringify(priced.detail), id)
+        .bind(JSON.stringify(priced.detail), id, rev)
         .run();
     } else {
-      await db.prepare("UPDATE charging_processes SET cost_stale = 0 WHERE id = ?").bind(id).run();
+      await db
+        .prepare(`UPDATE charging_processes SET cost_stale = 0 WHERE id = ? AND ${UNCHANGED}`)
+        .bind(id, rev)
+        .run();
     }
     return old;
   }
 
-  await writeCost(db, id, priced);
+  await writeCost(db, id, priced, rev);
   return priced ? { min: priced.min, max: priced.max } : null;
 }
 
@@ -250,14 +287,15 @@ async function writeCost(
   db: SqlDatabase,
   id: number,
   priced: { min: number; max: number; detail: CostDetailDto } | null,
+  rev: number,
 ): Promise<void> {
   // The guard repeats the manual check in the statement itself, so an owner's
   // figure saved between the read above and this write still wins.
-  await db
+  const written = await db
     .prepare(
       "UPDATE charging_processes SET cost_cents = ?, cost_max_cents = ?, cost_source = ?, cost_detail = ?, " +
         "cost_billed_kwh = NULL, cost_note = NULL, cost_stale = 0 " +
-        "WHERE id = ? AND (cost_source IS NULL OR cost_source = 'tariff')",
+        `WHERE id = ? AND (cost_source IS NULL OR cost_source = 'tariff') AND ${UNCHANGED}`,
     )
     .bind(
       priced?.min ?? null,
@@ -265,7 +303,19 @@ async function writeCost(
       priced ? "tariff" : null,
       priced ? JSON.stringify(priced.detail) : null,
       id,
+      rev,
     )
+    .run();
+  if (written.meta.changes > 0) return;
+  // Priced against inputs that have changed since. A session that was not
+  // queued — one priced as it closed — is queued now, so the sweep prices it
+  // under the new ones.
+  await db
+    .prepare(
+      "UPDATE charging_processes SET cost_stale = 1 WHERE id = ? AND end_date_at IS NOT NULL " +
+        "AND (cost_source IS NULL OR cost_source = 'tariff')",
+    )
+    .bind(id)
     .run();
 }
 
@@ -315,7 +365,7 @@ export async function repriceStale(
     )
     .bind(geofenceId, limit)
     .all<{ id: number }>();
-  const cache: PlaceCache = new Map();
+  const cache = placeCache();
   for (const row of rows.results) await repriceCharge(db, row.id, cache);
   return { repriced: rows.results.length, remaining: await staleCount(db, geofenceId) };
 }
@@ -342,20 +392,23 @@ export async function markPlaceStale(
     "UPDATE charging_processes SET cost_stale = 1 WHERE geofence_id = ? AND end_date_at IS NOT NULL " +
     "AND (cost_source IS NULL OR cost_source <> 'manual')";
   if (days === "all") {
-    await db.prepare(base).bind(geofenceId).run();
+    await markStale(db, db.prepare(base).bind(geofenceId));
     return;
   }
-  for (const range of days) {
-    await db
-      .prepare(`${base} AND start_date_at >= ? AND (? IS NULL OR start_date_at < ?)`)
-      .bind(
-        geofenceId,
-        dayStart(range.from, timeZone),
-        range.until,
-        range.until == null ? null : dayStart(range.until, timeZone),
-      )
-      .run();
-  }
+  if (days.length === 0) return;
+  await markStale(
+    db,
+    ...days.map((range) =>
+      db
+        .prepare(`${base} AND start_date_at >= ? AND (? IS NULL OR start_date_at < ?)`)
+        .bind(
+          geofenceId,
+          dayStart(range.from, timeZone),
+          range.until,
+          range.until == null ? null : dayStart(range.until, timeZone),
+        ),
+    ),
+  );
 }
 
 /** What an edit to a place's pricing has to reprice. */

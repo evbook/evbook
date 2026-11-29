@@ -3,6 +3,7 @@ import { directImporter, type DirectProgress } from "../core/import/direct";
 import { countingDatabase } from "../core/import/budget";
 import {
   captureBaseline,
+  clearDirectAttempt,
   clearOverlap,
   clearSliceAttempt,
   resolveCar,
@@ -378,13 +379,18 @@ export class ImportActor {
     // Places asked about in earlier slices, so the same home address is not
     // looked up once per slice.
     const known = job.geocode ? ((await this.storage.get<KnownPoint[]>("geocache")) ?? []) : [];
-    const repo = new ImportRepo(counting.db, job.carId!, {
-      enabled: job.geocode,
-      baseUrl: this.env.NOMINATIM_HOST,
-      radiusMeters: job.geocodeRadiusMeters ?? undefined,
-      known,
-      lastLookupAt: job.geocode ? ((await this.storage.get<number>("geoclock")) ?? 0) : 0,
-    });
+    const repo = new ImportRepo(
+      counting.db,
+      job.carId!,
+      {
+        enabled: job.geocode,
+        baseUrl: this.env.NOMINATIM_HOST,
+        radiusMeters: job.geocodeRadiusMeters ?? undefined,
+        known,
+        lastLookupAt: job.geocode ? ((await this.storage.get<number>("geoclock")) ?? 0) : 0,
+      },
+      { statesAbove: baseline.states, before: job.startedAt },
+    );
     const settings = await repo.getCarSettings();
 
     // A slice is not one transaction: an attempt that wrote rows and then failed
@@ -464,6 +470,7 @@ export class ImportActor {
     }
 
     if (result.done) {
+      await repo.closeImportedState();
       // The upload and the replay state have done their job; the report stays.
       await this.discardUpload();
       await this.storage.put("job", next);
@@ -484,6 +491,20 @@ export class ImportActor {
     const state = await this.storage.get<unknown>("direct");
     if (state === undefined) throw new Error("the import's progress was lost — upload the backup again");
     const warnings = new Set((await this.storage.get<string[]>("warnings")) ?? []);
+
+    // As with a replay slice (tick): an attempt killed after committing some
+    // batches never saved its state, so its retry starts from the same cursor
+    // and would write those rows again. The mark names them.
+    const { cursor, importIds } = importer.checkpoint(state);
+    const mark = await this.storage.get<DirectSliceMark>("directSlice");
+    if (mark && mark.cursor === cursor) {
+      await clearDirectAttempt(this.env.DB, importIds, mark.baseline);
+    } else {
+      await this.storage.put("directSlice", {
+        cursor,
+        baseline: await captureBaseline(this.env.DB),
+      } satisfies DirectSliceMark);
+    }
 
     // How far into the upload this slice has read, for the progress bar.
     let reached = 0;
@@ -593,6 +614,7 @@ export class ImportActor {
     await this.storage.delete("geoclock");
     await this.storage.delete("direct");
     await this.storage.delete("slice");
+    await this.storage.delete("directSlice");
   }
 
   /** Drops the upload a stopped import was holding in case it was resumed. */
@@ -660,6 +682,12 @@ export class ImportActor {
 /** The rows an attempt at a slice may leave behind: those above `baseline`, while the cursor is still `cursor`. */
 interface SliceMark {
   cursor: number | null;
+  baseline: ImportBaseline;
+}
+
+/** The same for a direct import, whose state has no single cursor: the importer names it. */
+interface DirectSliceMark {
+  cursor: string;
   baseline: ImportBaseline;
 }
 

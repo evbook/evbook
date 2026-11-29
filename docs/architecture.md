@@ -528,7 +528,9 @@ settings(id=1 singleton, unit_of_length CHECK(km|mi), unit_of_temperature CHECK(
      drive_origin_swept_before,     -- cursor of the one-off origin repair
      update_checked_at, update_latest_tag,
      telemetry_level DEFAULT 'off', telemetry_instance_id,
-     telemetry_last_version, telemetry_stats_at)
+     telemetry_last_version, telemetry_stats_at,
+     pricing_rev,                   -- moves on with every price input (db/pricing.ts)
+     geofences_rematch)             -- a change to the places not yet re-matched (db/geofenceMatch.ts)
 
 positions(id, car_id NOT NULL →cars CASCADE, drive_id →drives SET NULL,
      date_at NOT NULL, latitude, longitude, speed, power, odometer, elevation,
@@ -558,11 +560,11 @@ charging_processes(id, car_id NOT NULL, start_date_at NOT NULL, end_date_at,
 
 charges(id, charging_process_id NOT NULL →charging_processes CASCADE,
      date_at NOT NULL, battery_level, usable_battery_level,
-     charge_energy_added NOT NULL, charger_power NOT NULL,
+     charge_energy_added, charger_power,          -- NULL when not reported (0016)
      charger_voltage, charger_actual_current, charger_phases,
      charger_pilot_current, conn_charge_cable,
      fast_charger_present, fast_charger_brand, fast_charger_type,
-     ideal_battery_range_km NOT NULL, rated_battery_range_km,
+     ideal_battery_range_km, rated_battery_range_km,
      not_enough_power_to_heat, battery_heater, battery_heater_on, battery_heater_no_power,
      outside_temp, battery_temp_min, battery_temp_max)
   -- idx: (charging_process_id, date_at)

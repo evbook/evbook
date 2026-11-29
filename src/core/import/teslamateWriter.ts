@@ -368,8 +368,8 @@ export class TableWriter {
     this.batch.returningInsert(
       "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, charge_energy_added, charge_energy_used, " +
         "duration_min, start_battery_level, end_battery_level, start_ideal_range_km, end_ideal_range_km, " +
-        "start_rated_range_km, end_rated_range_km, outside_temp_avg, cost_cents, address_id, geofence_id, import_id) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "start_rated_range_km, end_rated_range_km, outside_temp_avg, cost_cents, cost_source, address_id, geofence_id, " +
+        "import_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [
         car.carId,
         start,
@@ -385,6 +385,9 @@ export class TableWriter {
         c.num(f, "end_rated_range_km"),
         c.num(f, "outside_temp_avg"),
         cost === null ? null : Math.round(cost * 100),
+        // The owner's own figure from TeslaMate. As 'legacy' a later repricing
+        // keeps it unless a tariff reproduces it (db/pricing.ts).
+        cost === null ? null : "legacy",
         this.mapped(this.state.addresses, f, "address_id"),
         this.mapped(this.state.geofences, f, "geofence_id"),
         car.importId,
@@ -508,8 +511,9 @@ export class TableWriter {
       at,
       c.int(f, "battery_level"),
       c.int(f, "usable_battery_level"),
-      c.num(f, "charge_energy_added") ?? 0,
-      c.int(f, "charger_power") ?? 0,
+      // TeslaMate never stores these empty; a column an old layout lacks stays unknown.
+      c.num(f, "charge_energy_added"),
+      c.int(f, "charger_power"),
       c.int(f, "charger_voltage"),
       c.int(f, "charger_actual_current"),
       c.int(f, "charger_phases"),
@@ -518,7 +522,7 @@ export class TableWriter {
       c.bool(f, "fast_charger_present"),
       c.text(f, "fast_charger_brand"),
       c.text(f, "fast_charger_type"),
-      c.num(f, "ideal_battery_range_km") ?? c.num(f, "rated_battery_range_km") ?? 0,
+      c.num(f, "ideal_battery_range_km") ?? c.num(f, "rated_battery_range_km"),
       c.num(f, "rated_battery_range_km"),
       c.bool(f, "not_enough_power_to_heat"),
       c.bool(f, "battery_heater"),

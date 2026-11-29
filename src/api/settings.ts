@@ -6,7 +6,7 @@ import { CURRENCY_CODES, DEFAULT_CURRENCY, isCurrencyCode } from "@shared/curren
 import { TELEMETRY_LEVELS, isTelemetryLevel } from "@shared/telemetry";
 import { recordVersionMilestones } from "../core/telemetry";
 import { isValidTimeZone } from "@shared/zone";
-import { BUDGET_ON_EDIT, repriceStale } from "../db/pricing";
+import { BUDGET_ON_EDIT, markStale, repriceStale } from "../db/pricing";
 import { DEMO_REFUSAL, isDemo } from "./demo";
 import { Repo } from "../db/repo";
 import type { SqlDatabase } from "../platform/ports";
@@ -175,11 +175,14 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
     // A place without its own zone prices in the account's: its sessions'
     // time-of-day tariffs now fall on other hours.
     if (patch.timezone !== undefined && patch.timezone !== before.timezone) {
-      await c.env.DB.prepare(
-        "UPDATE charging_processes SET cost_stale = 1 WHERE end_date_at IS NOT NULL " +
-          "AND (cost_source IS NULL OR cost_source <> 'manual') " +
-          "AND geofence_id IN (SELECT id FROM geofences WHERE timezone IS NULL)",
-      ).run();
+      await markStale(
+        c.env.DB,
+        c.env.DB.prepare(
+          "UPDATE charging_processes SET cost_stale = 1 WHERE end_date_at IS NOT NULL " +
+            "AND (cost_source IS NULL OR cost_source <> 'manual') " +
+            "AND geofence_id IN (SELECT id FROM geofences WHERE timezone IS NULL)",
+        ),
+      );
       await repriceStale(c.env.DB, BUDGET_ON_EDIT);
     }
 
@@ -239,14 +242,15 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
 
     // Free Supercharging prices the car's Supercharger sessions at nothing, or not.
     if (before && patch.freeSupercharging !== before.freeSupercharging) {
-      await c.env.DB.prepare(
-        "UPDATE charging_processes SET cost_stale = 1 WHERE car_id = ? AND end_date_at IS NOT NULL " +
-          "AND (cost_source IS NULL OR cost_source <> 'manual') " +
-          "AND EXISTS (SELECT 1 FROM charges ch WHERE ch.charging_process_id = charging_processes.id " +
-          "AND ch.fast_charger_type LIKE 'Tesla%')",
-      )
-        .bind(carId)
-        .run();
+      await markStale(
+        c.env.DB,
+        c.env.DB.prepare(
+          "UPDATE charging_processes SET cost_stale = 1 WHERE car_id = ? AND end_date_at IS NOT NULL " +
+            "AND (cost_source IS NULL OR cost_source <> 'manual') " +
+            "AND EXISTS (SELECT 1 FROM charges ch WHERE ch.charging_process_id = charging_processes.id " +
+            "AND ch.fast_charger_type LIKE 'Tesla%')",
+        ).bind(carId),
+      );
       await repriceStale(c.env.DB, BUDGET_ON_EDIT);
     }
 

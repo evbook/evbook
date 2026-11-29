@@ -138,6 +138,21 @@ describe("energy used", () => {
   it("returns null for a single sample", () => {
     expect(calculateEnergyUsed(samples(1))).toBeNull();
   });
+
+  it("is unknown, not zero, when no sample reports power (a Pleos car never does)", () => {
+    const rows = samples(4, {
+      charger_phases: null,
+      charger_actual_current: null,
+      charger_voltage: null,
+      charger_power: null,
+    });
+    expect(calculateEnergyUsed(rows)).toBeNull();
+  });
+
+  it("is zero for a session that reported drawing nothing", () => {
+    const rows = samples(4, { charger_phases: null, charger_power: 0 });
+    expect(calculateEnergyUsed(rows)).toBe(0);
+  });
 });
 
 describe("fast charger type", () => {

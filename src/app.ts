@@ -1,3 +1,4 @@
+import { rematchIfQueued } from "./db/geofenceMatch";
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { verifySession } from "./core/crypto";
@@ -222,6 +223,9 @@ export async function runScheduled(env: AppEnv, scheduledTime: number): Promise<
     // After it, always: a gap before a drive is the origin sweep's to explain
     // first, and this one waits until that sweep is done.
     await isolated("reconstructHiddenEvents", () => reconstructHiddenEvents(env.DB));
+    // A change to the places whose re-match did not finish (db/geofenceMatch.ts).
+    // Before repricing: a session that moves place is queued to be priced.
+    await isolated("rematchIfQueued", () => rematchIfQueued(env.DB));
     // Costs a tariff change, a moved place or the arrival of tariffs left
     // stale, a batch at a time (db/pricing.ts). After the sweep above, whose
     // reconstructed charges are priced as they are written.

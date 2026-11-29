@@ -29,7 +29,7 @@ async function reset() {
 }
 
 function repo() {
-  return new ImportRepo(env.DB, CAR_ID, { enabled: false });
+  return new ImportRepo(env.DB, CAR_ID, { enabled: false }, { statesAbove: 0, before: Number.MAX_SAFE_INTEGER });
 }
 
 function stream(snapshots: ImportSnapshot[]): AsyncIterable<ImportSnapshot> {
@@ -151,6 +151,8 @@ describe("replaying the state timeline", () => {
       snapshot(485, { shiftState: "P", odometer: 1000 }),
       snapshot(490, { shiftState: "P", odometer: 1000 }),
     ]);
+    // What the import does once the replay is over; the car has no other states.
+    await repo().closeImportedState();
 
     const states = await env.DB.prepare(
       "SELECT state, start_date_at, end_date_at FROM states ORDER BY start_date_at",

@@ -224,18 +224,31 @@ describe("a Pleos car's logger", () => {
     expect(await fsmState()).toBe("online");
 
     const session = await env.DB.prepare(
-      "SELECT end_date_at, charge_energy_added, start_battery_level, end_battery_level FROM charging_processes WHERE car_id = ?",
+      "SELECT id, end_date_at, charge_energy_added, charge_energy_used, start_battery_level, end_battery_level " +
+        "FROM charging_processes WHERE car_id = ?",
     )
       .bind(CAR_ID)
       .first<{
+        id: number;
         end_date_at: number | null;
         charge_energy_added: number | null;
+        charge_energy_used: number | null;
         start_battery_level: number;
         end_battery_level: number;
       }>();
     expect(session?.end_date_at).not.toBeNull();
     expect(session?.charge_energy_added).toBeNull();
+    // No power reported is not 0 kW: drawing 0 kWh would price it as free.
+    expect(session?.charge_energy_used).toBeNull();
     expect(session).toMatchObject({ start_battery_level: 64, end_battery_level: 72 });
+    const samples = await env.DB.prepare(
+      "SELECT COUNT(*) AS n, COUNT(charger_power) AS power, COUNT(charge_energy_added) AS energy " +
+        "FROM charges WHERE charging_process_id = ?",
+    )
+      .bind(session!.id)
+      .first<{ n: number; power: number; energy: number }>();
+    expect(samples!.n).toBeGreaterThan(0);
+    expect(samples).toMatchObject({ power: 0, energy: 0 });
   });
 
   it("does not take a scheduled charge or vehicle-to-load for a charge", async () => {

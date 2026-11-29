@@ -58,7 +58,9 @@ export function determinePhases(samples: ChargeSample[]): number | null {
  * session, or a phase count that does not fit the power), or the sample has no
  * phase count, current or voltage, the sample's charger_power is used — the
  * reported phase count alone doubles a US split-phase session that says 2.
- * Negative contributions are dropped, as in TeslaMate.
+ * Negative contributions are dropped, as in TeslaMate. A sample with no power
+ * to go by adds nothing, and a session with none is null: unmeasured, which is
+ * not the same as having drawn 0 kWh.
  */
 export function calculateEnergyUsed(samples: ChargeSample[]): number | null {
   if (samples.length === 0) return null;
@@ -73,8 +75,10 @@ export function calculateEnergyUsed(samples: ChargeSample[]): number | null {
     const hours = (cur.date_at - prev.date_at) / 3_600_000;
     const power =
       phases == null || cur.charger_phases == null || cur.charger_actual_current == null || cur.charger_voltage == null
-        ? (cur.charger_power ?? 0)
+        ? cur.charger_power
         : (cur.charger_actual_current * cur.charger_voltage * phases) / 1000;
+    // No power reported is not 0 kW: the sample says nothing about the energy.
+    if (power == null) continue;
     const energy = power * hours;
     if (energy >= 0) {
       total += energy;

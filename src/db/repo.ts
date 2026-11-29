@@ -99,7 +99,8 @@ export class Repo {
   constructor(
     /** Protected so the import's subclass can reuse the same connection. */
     protected db: SqlDatabase,
-    private carId: number,
+    /** Protected for the same reason. */
+    protected readonly carId: number,
     /** Fixture geocoder for local runs; empty or omitted means real Nominatim. */
     private geocoderBaseUrl?: string,
     /** Fixture terrain service for local runs; empty or omitted means real Open-Meteo. */

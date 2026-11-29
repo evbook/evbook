@@ -190,7 +190,7 @@ function PlacePriceHint({ charge }: { charge: ChargeDetailDto }) {
  */
 function supplyAtPeak(charge: ChargeDetailDto): string {
   const peak = charge.samples.reduce<ChargeSampleDto | null>(
-    (best, sample) => (best == null || sample.powerKw > best.powerKw ? sample : best),
+    (best, sample) => (sample.powerKw != null && (best == null || sample.powerKw > best.powerKw!) ? sample : best),
     null,
   );
   const parts = [
@@ -282,7 +282,7 @@ export function ChargeDetailPage() {
     at: s.at,
     power: s.powerKw,
     battery: s.batteryLevel,
-    energy: Math.round(s.energyAddedKwh * 10) / 10,
+    energy: s.energyAddedKwh == null ? null : Math.round(s.energyAddedKwh * 10) / 10,
     range: toDistance(s.rangeKm),
     voltage: s.voltage,
     current: s.current,
