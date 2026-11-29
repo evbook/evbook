@@ -181,6 +181,9 @@ export function Shell({
 
   async function signOut() {
     await api("/api/v1/auth/logout", { method: "DELETE" });
+    // Nothing read while signed in outlives the sign-out; the session is asked
+    // again, and says to show the sign-in page.
+    queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== "session" });
     await queryClient.invalidateQueries({ queryKey: ["session"] });
   }
 

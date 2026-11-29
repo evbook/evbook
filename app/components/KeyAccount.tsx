@@ -1,3 +1,4 @@
+import { ActionFailed } from "@/components/LoadFailed";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -10,14 +11,19 @@ import { Button } from "@/components/ui/button";
  * and what a replaced one brings back, differ.
  */
 
-/** Everything that reads a key's accounts, asked again after one is added, replaced or removed. */
-export function useKeyAccountsRefresh(queryKey: string): () => void {
+/**
+ * Everything that reads a key's accounts, asked again after one is added,
+ * replaced or removed. Settles once the session has its answer: a first car's
+ * page navigates on, and before the session knows an account is connected the
+ * app would show the first-run make picker for a moment.
+ */
+export function useKeyAccountsRefresh(queryKey: string): () => Promise<void> {
   const queryClient = useQueryClient();
-  return () => {
+  return async () => {
     void queryClient.invalidateQueries({ queryKey: [queryKey] });
     void queryClient.invalidateQueries({ queryKey: ["accounts"] });
     void queryClient.invalidateQueries({ queryKey: ["cars"] });
-    void queryClient.invalidateQueries({ queryKey: ["session"] });
+    await queryClient.invalidateQueries({ queryKey: ["session"] });
   };
 }
 
@@ -71,6 +77,7 @@ export function KeyActions({
         </div>
       )}
       {confirmRemove && <p className="text-xs text-muted-foreground">{removeNote}</p>}
+      <ActionFailed mutation={remove} what="remove the account" />
     </>
   );
 }

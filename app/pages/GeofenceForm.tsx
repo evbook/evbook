@@ -72,7 +72,13 @@ function GeofenceForm() {
   const [searchParams] = useSearchParams();
   const prefillLat = Number(searchParams.get("lat"));
   const prefillLon = Number(searchParams.get("lon"));
-  const hasPrefill = isNew && Number.isFinite(prefillLat) && Number.isFinite(prefillLon) && searchParams.has("lat");
+  // Both, or neither: Number(null) is 0, and a lone ?lat= put the pin on the prime meridian.
+  const hasPrefill =
+    isNew &&
+    searchParams.has("lat") &&
+    searchParams.has("lon") &&
+    Number.isFinite(prefillLat) &&
+    Number.isFinite(prefillLon);
 
   const { currency, timezone: accountZone } = useSettings();
 
@@ -180,6 +186,9 @@ function GeofenceForm() {
       // A tariff change reprices sessions, which every charge view shows.
       await queryClient.invalidateQueries({ queryKey: ["charges"] });
       await queryClient.invalidateQueries({ queryKey: ["charge"] });
+      // The car card's "where it is": kept for good otherwise, so naming the
+      // spot the car is parked at would not show until a reload.
+      await queryClient.invalidateQueries({ queryKey: ["place"] });
       navigate("/geofences");
     },
     onError: () => setError("Could not save this geo-fence. Check the name, radius and prices."),

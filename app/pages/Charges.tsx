@@ -1,3 +1,4 @@
+import { LoadFailed } from "@/components/LoadFailed";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import type { ChargeListDto, ChargeMapDto } from "@shared/api-types";
@@ -141,6 +142,7 @@ export function ChargesPage() {
           />
         }
       />
+      <LoadFailed queries={[charges, places]} />
 
       <FilterPanel
         state={filters}
@@ -243,7 +245,7 @@ export function ChargesPage() {
 
       <Card>
         <CardContent className="p-0">
-          {!loadingRows && rows.length === 0 ? (
+          {!loadingRows && rows.length === 0 && !charges.isError ? (
             <p className="p-6 text-sm text-muted-foreground">
               {hasActiveFilters(filters)
                 ? "No charging sessions match these filters."

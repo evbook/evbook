@@ -32,7 +32,7 @@ export function UpdateToast() {
       // not worth interrupting whatever is being read.
       role="status"
       aria-live="polite"
-      className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-sm rounded-xl border bg-popover p-4 shadow-overlay sm:inset-x-auto sm:left-auto sm:right-6"
+      className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-sm md:bottom-4 rounded-xl border bg-popover p-4 shadow-overlay sm:inset-x-auto sm:left-auto sm:right-6"
     >
       <div className="flex items-start gap-3">
         <ArrowUpCircle className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden="true" />

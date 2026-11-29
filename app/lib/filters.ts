@@ -412,6 +412,11 @@ function readPreset(raw: string | null, fallback: PresetKey): PresetKey {
   return RETIRED_PRESETS[raw] ?? fallback;
 }
 
+/** A range bound from the URL, or "" when it is not a number: `?distanceMin=abc` drew a NaN chip and sent NaN. */
+function numeric(raw: string | null): string {
+  return raw !== null && raw.trim() !== "" && Number.isFinite(Number(raw)) ? raw : "";
+}
+
 export function fromUrlParams(
   params: URLSearchParams,
   defaultSort: string,
@@ -435,7 +440,7 @@ export function fromUrlParams(
     kinds: (params.get("kinds") ?? "").split(",").filter((kind) => kind !== ""),
     trip: params.get("trip") ?? "",
     ranges: Object.fromEntries(
-      rangeKeys.map((key) => [key, { min: params.get(`${key}Min`) ?? "", max: params.get(`${key}Max`) ?? "" }]),
+      rangeKeys.map((key) => [key, { min: numeric(params.get(`${key}Min`)), max: numeric(params.get(`${key}Max`)) }]),
     ),
     sort: params.get("sort") ?? defaultSort,
     dir: params.get("dir") === "asc" ? "asc" : "desc",

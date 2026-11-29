@@ -1,3 +1,5 @@
+import { ActionFailed } from "@/components/LoadFailed";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
@@ -16,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SkeletonRows } from "@/components/TableSkeleton";
-import { useSettings } from "@/hooks/useAppSettings";
+import { useGeofences, useSettings } from "@/hooks/useAppSettings";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/PageHeader";
 import { newPlaceHref, PLACES_HREF } from "@/lib/placeLinks";
@@ -83,10 +85,7 @@ export function GeofencesPage() {
   // bigger limit re-fetches it whole, so rows can never repeat or go missing.
   const [placesLimit, setPlacesLimit] = useState(PLACES_PAGE);
 
-  const geofences = useQuery({
-    queryKey: ["geofences"],
-    queryFn: () => api<GeofenceDto[]>("/api/v1/geofences"),
-  });
+  const geofences = useGeofences();
   // Lifetime, so no window and no car picker — this page has neither.
   const places = useQuery({
     queryKey: ["place-stats", placesLimit],
@@ -106,6 +105,7 @@ export function GeofencesPage() {
       await queryClient.invalidateQueries({ queryKey: ["charges"] });
       // The places table on this very page names the geofence each spot is in.
       await queryClient.invalidateQueries({ queryKey: ["place-stats"] });
+      await queryClient.invalidateQueries({ queryKey: ["place"] });
     },
   });
 
@@ -142,6 +142,8 @@ export function GeofencesPage() {
           </Link>
         }
       />
+      <LoadFailed queries={[geofences, places]} />
+      <ActionFailed mutation={remove} what="delete the place" />
 
       <Card>
         <CardContent className="p-0">

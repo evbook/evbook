@@ -29,12 +29,12 @@ export function SkodaConnect({ timezone, onConnected }: { timezone: string; onCo
   const connect = useMutation({
     mutationFn: () =>
       api<{ ok: true }>("/api/v1/skoda/cars", { method: "POST", body: JSON.stringify({ vin, apiKey }) }),
-    onSuccess: () => {
+    onSuccess: async () => {
       setVin("");
       setApiKey("");
       setError(null);
       setAdding(false);
-      refresh();
+      await refresh();
       onConnected?.();
     },
     onError: (err) =>

@@ -1,3 +1,4 @@
+import { ActionFailed } from "@/components/LoadFailed";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment } from "react";
 import type { CarDto, CarSettingsDto } from "@shared/api-types";
@@ -81,6 +82,11 @@ export function CarSettingsCard({ car }: { car: CarDto }) {
         <CardHeader>
           <CardTitle>{title}</CardTitle>
         </CardHeader>
+        {save.isError && (
+          <CardContent className="pb-0">
+            <ActionFailed mutation={save} what="save the change" />
+          </CardContent>
+        )}
         <CardContent>
           <Skeleton className="h-40" />
         </CardContent>

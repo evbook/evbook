@@ -1,7 +1,9 @@
+import { useAppSettings, useCars } from "@/hooks/useAppSettings";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import type { CarDto, CarSummaryDto, GlobalSettingsDto, StateTimelineDto } from "@shared/api-types";
+import type { CarDto, CarSummaryDto, StateTimelineDto } from "@shared/api-types";
 import { api } from "@/lib/api";
 import { liveRefreshInterval } from "@/lib/liveRefresh";
 import { useCar } from "@/hooks/useCar";
@@ -45,11 +47,10 @@ export function OverviewPage() {
   // page, narrowed to the cars being logged.
   const { car: shown, choose } = useCar(isLogged);
 
-  const cars = useQuery({ queryKey: ["cars"], queryFn: () => api<CarDto[]>("/api/v1/cars") });
-  const settings = useQuery({
-    queryKey: ["settings"],
-    queryFn: () => api<GlobalSettingsDto>("/api/v1/settings"),
-  });
+  // The shared hooks, with their minute of staleTime: every visit to the page
+  // asked for both again.
+  const cars = useCars();
+  const settings = useAppSettings();
   const ctx = useRangeContext(settings.data?.timezone);
   const summaries = useQuery({
     queryKey: ["summaries"],
@@ -86,6 +87,9 @@ export function OverviewPage() {
       </div>
     );
   }
+
+  // A failed request is not "no cars": say so, with a way to ask again.
+  if (cars.isError) return <LoadFailed queries={[cars]} />;
 
   if (!cars.data?.length) {
     return (

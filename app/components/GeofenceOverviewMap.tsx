@@ -40,9 +40,15 @@ export function GeofenceOverviewMap({ geofences, onSelect, className }: Geofence
 
     // The card is laid out after the map is created, so Leaflet measures itself
     // before it has a size worth measuring; re-measure and re-fit once it does.
+    // Only until the owner takes the map in hand: refitting on every resize
+    // threw away their pan and zoom whenever a phone turned.
+    let handled = false;
+    const handle = () => (handled = true);
+    for (const type of ["pointerdown", "wheel", "keydown"])
+      container.current.addEventListener(type, handle, { once: true });
     const observer = new ResizeObserver(() => {
       instance.invalidateSize();
-      fitView.current();
+      if (!handled) fitView.current();
     });
     observer.observe(container.current);
 

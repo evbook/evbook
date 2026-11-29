@@ -73,7 +73,7 @@ function TyreRow({ summary, settings }: { summary: CarSummaryDto; settings: Glob
             className={cn(needsAttention(tyre.status) && "text-destructive")}
           >
             {i > 0 && <span className="text-muted-foreground"> · </span>}
-            {tyre.corner.toUpperCase()} {u.pressure(tyre.pressureBar, settings)}
+            {tyre.corner.toUpperCase()} {u.tyrePressure(tyre.pressureBar, settings)}
           </span>
         ))}
       </dd>

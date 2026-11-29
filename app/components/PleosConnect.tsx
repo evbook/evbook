@@ -54,13 +54,13 @@ export function PleosConnect({ onConnected }: { onConnected?: () => void }) {
         method: "POST",
         body: JSON.stringify({ brand, clientId, clientSecret }),
       }),
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
       setClientId("");
       setClientSecret("");
       setError(null);
       setNotice(skippedLine(result.skipped));
       setAdding(false);
-      refresh();
+      await refresh();
       onConnected?.();
     },
     onError: (err) => setError(failed(err)),
@@ -173,7 +173,7 @@ function PleosKeyRow({ account, onChanged }: { account: PleosAccountDto; onChang
         method: "PUT",
         body: JSON.stringify({ clientId, clientSecret }),
       }),
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
       setClientId("");
       setClientSecret("");
       setError(null);

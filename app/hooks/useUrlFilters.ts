@@ -56,11 +56,14 @@ export function useUrlFilters(
   const read = useCallback(
     (search: URLSearchParams): FilterState => {
       const state = fromUrlParams(search, defaultSort, keys ? keys.split(",") : [], defaultPreset);
+      // A page with no "all time" (History) read ?range=all as no range at all,
+      // and asked for dates it already had a default for.
+      if (!allowAll && state.preset === "all") state.preset = defaultPreset;
       const seeded = { ...state };
       if (remembered && !describesRange(search)) Object.assign(seeded, remembered);
       return seeded;
     },
-    [defaultSort, keys, defaultPreset, remembered],
+    [defaultSort, keys, defaultPreset, allowAll, remembered],
   );
 
   const state = useMemo(() => read(params), [read, params]);

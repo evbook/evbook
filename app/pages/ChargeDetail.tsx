@@ -1,3 +1,4 @@
+import { ActionFailed } from "@/components/LoadFailed";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
@@ -77,6 +78,9 @@ function CostEditor({ charge, currency }: { charge: ChargeDetailDto; currency: C
       window.setTimeout(() => setSaved(false), 2000);
       await queryClient.invalidateQueries({ queryKey: ["charge", String(charge.id)] });
       await queryClient.invalidateQueries({ queryKey: ["charges"] });
+      // Overview's last charge and month totals carry the cost too.
+      await queryClient.invalidateQueries({ queryKey: ["overview-last-charge"] });
+      await queryClient.invalidateQueries({ queryKey: ["overview-months"] });
     },
   });
 
@@ -146,6 +150,7 @@ function CostEditor({ charge, currency }: { charge: ChargeDetailDto; currency: C
             {saved ? "Saved" : save.isPending ? "Saving…" : "Save"}
           </Button>
         </form>
+        <ActionFailed mutation={save} what="save the cost" />
         <PlacePriceHint charge={charge} />
       </CardContent>
     </Card>

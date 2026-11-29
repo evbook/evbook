@@ -10,7 +10,7 @@ import type {
   PeriodStatsDto,
 } from "@shared/api-types";
 import { api } from "@/lib/api";
-import { cost, dayAndTime, toDateInput } from "@/lib/format";
+import { cost, dayAndTime, eventDuration, toDateInput } from "@/lib/format";
 import { formatDate } from "@/lib/datetime";
 import * as u from "@/lib/units";
 import { cn } from "@/lib/utils";
@@ -93,7 +93,7 @@ export function AtAGlance({
         title="Last drive"
         when={lastDrive ? dayAndTime(lastDrive.startAt, settings.timezone, now) : undefined}
         loading={drive.isLoading}
-        empty={!lastDrive ? "No drives logged yet." : undefined}
+        empty={drive.isError ? "Could not load this just now." : !lastDrive ? "No drives logged yet." : undefined}
         figure={lastDrive ? u.distance(lastDrive.distanceKm, settings, 1) : ""}
         caption={
           lastDrive && (
@@ -108,7 +108,8 @@ export function AtAGlance({
         meta={
           lastDrive
             ? [
-                lastDrive.durationMin != null ? u.duration(lastDrive.durationMin * 60) : null,
+                // A reconstructed drive's length is not known; a bounded one's is a range.
+                lastDrive.durationMin != null || lastDrive.reconstructed ? eventDuration(lastDrive, u.duration) : null,
                 lastDrive.consumptionKwhPer100km != null
                   ? u.consumption(lastDrive.consumptionKwhPer100km, settings)
                   : null,
@@ -123,13 +124,14 @@ export function AtAGlance({
         title="Last charge"
         when={lastCharge ? dayAndTime(lastCharge.startAt, settings.timezone, now) : undefined}
         loading={charge.isLoading}
-        empty={!lastCharge ? "No charging sessions yet." : undefined}
+        empty={charge.isError ? "Could not load this just now." : !lastCharge ? "No charging sessions yet." : undefined}
         figure={lastCharge ? u.energy(lastCharge.energyAddedKwh) : ""}
         caption={lastCharge && <Place label={lastCharge.label} region={lastCharge.region} inline />}
         meta={
           lastCharge
             ? [
-                lastCharge.currentType.toUpperCase(),
+                // Nobody saw a reconstructed charge: whether it was AC or DC is not known.
+                lastCharge.reconstructed ? null : lastCharge.currentType.toUpperCase(),
                 lastCharge.startBatteryLevel != null && lastCharge.endBatteryLevel != null
                   ? `${lastCharge.startBatteryLevel} → ${lastCharge.endBatteryLevel}%`
                   : null,
@@ -146,6 +148,8 @@ export function AtAGlance({
         title={monthName}
         when="So far"
         loading={months.isLoading}
+        // Not "0 km": a failed request is not an empty month.
+        empty={months.isError ? "Could not load this just now." : undefined}
         figure={u.distance(thisMonth?.distanceKm ?? 0, settings)}
         caption={
           <>
@@ -161,7 +165,13 @@ export function AtAGlance({
         icon={<BatteryFull />}
         title="Battery"
         loading={health.isLoading}
-        empty={health.data?.currentCapacityKwh == null ? "Not enough charging yet to measure the pack." : undefined}
+        empty={
+          health.isError
+            ? "Could not load this just now."
+            : health.data?.currentCapacityKwh == null
+              ? "Not enough charging yet to measure the pack."
+              : undefined
+        }
         figure={u.energy(health.data?.currentCapacityKwh)}
         caption="Usable capacity"
         meta={[

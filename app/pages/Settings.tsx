@@ -1,3 +1,4 @@
+import { LoadFailed } from "@/components/LoadFailed";
 import { useQuery } from "@tanstack/react-query";
 import type { CarDto, GlobalSettingsDto, MqttSettingsDto } from "@shared/api-types";
 import { api } from "@/lib/api";
@@ -40,13 +41,14 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Settings" description="Units, cars, data and the instance itself." />
+      <LoadFailed queries={[cars]} />
       <GlobalSettingsCard settings={settings} />
       <AppearanceCard />
       <FeaturesCard settings={settings} />
       <AccountsCard />
       {cars.data ? (
         cars.data.map((car) => <CarSettingsCard key={car.id} car={car} />)
-      ) : (
+      ) : cars.isError ? null : (
         <Card>
           <CardHeader>
             <Skeleton className="h-6 w-40" />

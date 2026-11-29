@@ -1,3 +1,4 @@
+import { LoadFailed } from "@/components/LoadFailed";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import type { ChargeLevelDto, StateTimelineDto, TimelineDto, TimelineEventKind } from "@shared/api-types";
@@ -113,9 +114,12 @@ export function HistoryPage() {
     <div className="space-y-6">
       <PageHeader
         title="History"
-        description={<>What the car has been doing, and how charged it was, in {units.timezone.replace("_", " ")}.</>}
+        description={
+          <>What the car has been doing, and how charged it was, in {units.timezone.replaceAll("_", " ")}.</>
+        }
         actions={<CarSwitcher cars={cars} value={carId} onChange={choose} />}
       />
+      <LoadFailed queries={[timeline, level]} />
 
       <DateRangeNav state={filters} onChange={setFilters} ctx={ctx} allowAll={ALLOW_ALL} />
 

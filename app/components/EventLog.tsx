@@ -103,8 +103,12 @@ function amount(event: TimelineEventDto, units: Units): string {
  */
 function ended(event: TimelineEventDto, timezone: string): string {
   if (event.endAt == null) return " → now";
-  if (isWide(event.endSpan) && sameDay(event.startAt, event.endAt, timezone)) {
-    return ` → ${timeSpan(event.endAt, event.endSpan, timezone)}`;
+  if (isWide(event.endSpan)) {
+    // An end known only to a range is said as one, on another day too: an
+    // exact time there would claim more than the readings do.
+    return sameDay(event.startAt, event.endAt, timezone)
+      ? ` → ${timeSpan(event.endAt, event.endSpan, timezone)}`
+      : ` → ${dateTimeSpan(event.endAt, event.endSpan, timezone)}`;
   }
   return ` → ${formatDate(event.endAt, sameDay(event.startAt, event.endAt, timezone) ? "time" : "dateTime", timezone)}`;
 }

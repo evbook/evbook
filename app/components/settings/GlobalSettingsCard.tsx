@@ -1,3 +1,4 @@
+import { ActionFailed } from "@/components/LoadFailed";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { GlobalSettingsDto } from "@shared/api-types";
 import { CURRENCY_CODES, currencyLabel, type CurrencyCode } from "@shared/currency";
@@ -31,6 +32,11 @@ export function GlobalSettingsCard({ settings }: { settings: GlobalSettingsDto }
         <CardTitle>General</CardTitle>
         <CardDescription>Units and display preferences. Changes save immediately.</CardDescription>
       </CardHeader>
+      {save.isError && (
+        <CardContent className="pb-0">
+          <ActionFailed mutation={save} what="save the change" />
+        </CardContent>
+      )}
       {/* Six settings: three units, then three preferences — which is the order
           they already came in, so the columns fall out along that seam. */}
       <CardContent className={cn(FIELD_GRID, "sm:grid-cols-2 lg:grid-cols-3")}>

@@ -1,3 +1,4 @@
+import { LoadFailed } from "@/components/LoadFailed";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ChargingStatsDto, DriveStatsDto, Period, PeriodStatsDto } from "@shared/api-types";
@@ -102,11 +103,12 @@ export function StatisticsPage() {
         title="Statistics"
         description={
           <>
-            Usage and cost over {span}, grouped by period, in {units.timezone.replace("_", " ")}.
+            Usage and cost over {span}, grouped by period, in {units.timezone.replaceAll("_", " ")}.
           </>
         }
         actions={<CarSwitcher cars={cars} value={carId} onChange={choose} />}
       />
+      <LoadFailed queries={[stats, charging, drives]} />
 
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1.5">

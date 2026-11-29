@@ -223,7 +223,7 @@ export function ChargeHeatmapCard({
       <CardHeader>
         <CardTitle className="text-base">When charging happens</CardTitle>
         <CardDescription>
-          Sessions started over {span}, by day and hour in {units.timezone.replace("_", " ")}.
+          Sessions started over {span}, by day and hour in {units.timezone.replaceAll("_", " ")}.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 overflow-x-auto">
