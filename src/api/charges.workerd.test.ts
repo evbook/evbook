@@ -99,9 +99,10 @@ describe("charges API", () => {
     // The seed draws 11 kWh for 10 added; a session counts the larger, as the list always has.
     expect(body.totals.pricedEnergyKwh).toBeCloseTo(11, 5);
 
-    // The map counts energy added, so its priced share does too.
+    // The map counts each session's energy as the list does (the larger of
+    // added and drawn: 11 and 31), and its priced share too.
     const map = await getJson<ChargeMapDto>(cookie, "/api/v1/charges/map");
-    expect(map.points[0]).toMatchObject({ energyKwh: 40, costCents: 400, pricedEnergyKwh: 10 });
+    expect(map.points[0]).toMatchObject({ energyKwh: 42, costCents: 400, pricedEnergyKwh: 11 });
   });
 
   it("classifies a session the car said had a fast charger as DC", async () => {
@@ -399,7 +400,8 @@ describe("charge place filter", () => {
     await seedCharge(PLACE_CAR, { startAt: T0 + DAY, energy: 40 });
 
     const body = await getJson<ChargeListDto>(cookie, `/api/v1/charges?geofenceId=${home}`);
-    expect(body.bounds.energyKwh).toEqual({ min: 10, max: 40 });
+    // The figures the list shows: the seed draws a tenth more than it adds.
+    expect(body.bounds.energyKwh).toEqual({ min: 11, max: 41 });
   });
 });
 
@@ -416,7 +418,7 @@ describe("charge map", () => {
 
     const body = await getJson<ChargeMapDto>(cookie, "/api/v1/charges/map");
     expect(body.points).toHaveLength(1);
-    expect(body.points[0]).toMatchObject({ count: 2, energyKwh: 25 });
+    expect(body.points[0]).toMatchObject({ count: 2, energyKwh: 27 });
     expect(body.points[0]!.latitude).toBeCloseTo(52.52, 3);
     expect(body.points[0]!.lastAt).toBe(T0 + DAY);
     expect(body.truncated).toBe(false);

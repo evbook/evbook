@@ -43,14 +43,19 @@ export async function reconstructHiddenEvents(db: SqlDatabase, now = Date.now())
   for (const car of cars.results) {
     const readings = await readingsFor(db, car.id, from - MAX_HIDDEN_SPAN_MS, to);
     const hidden = findHiddenEvents(readings).filter((e) => e.to.at > from && e.to.at <= to);
+    let lastTo: number | null = null;
     for (const event of hidden) {
-      if (recorded >= MAX_PER_RUN) {
+      // A drive and a charge hidden in one gap are written together: split by
+      // the budget, the next run found the gap spanned by the drive already
+      // written and never wrote the charge.
+      if (recorded >= MAX_PER_RUN && event.to.at !== lastTo) {
         // Budget spent: the rest of this window waits for the next run.
         reached = Math.min(reached, event.to.at - 1);
         break;
       }
       await record(db, car.id, event);
       recorded++;
+      lastTo = event.to.at;
     }
   }
 

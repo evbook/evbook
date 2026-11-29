@@ -102,7 +102,7 @@ export class Repo {
     /** Protected for the same reason. */
     protected readonly carId: number,
     /** Fixture geocoder for local runs; empty or omitted means real Nominatim. */
-    private geocoderBaseUrl?: string,
+    protected readonly geocoderBaseUrl?: string,
     /** Fixture terrain service for local runs; empty or omitted means real Open-Meteo. */
     private elevationBaseUrl?: string,
   ) {}
@@ -303,20 +303,30 @@ export class Repo {
            WINDOW w AS (ORDER BY date_at ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
            LIMIT 1
          ),
+         -- Each range from the readings that carry it. One filter on ideal range
+         -- for both dropped the rated one wherever ideal was missing (a Tessie
+         -- export without the deprecated column), rated-range owners included.
          r AS (
            SELECT
              FIRST_VALUE(ideal_battery_range_km) OVER w AS start_ideal_range_km,
-             LAST_VALUE(ideal_battery_range_km) OVER w AS end_ideal_range_km,
-             FIRST_VALUE(rated_battery_range_km) OVER w AS start_rated_range_km,
-             LAST_VALUE(rated_battery_range_km) OVER w AS end_rated_range_km
+             LAST_VALUE(ideal_battery_range_km) OVER w AS end_ideal_range_km
            FROM positions
            WHERE drive_id = ?1 AND ideal_battery_range_km IS NOT NULL AND odometer IS NOT NULL
            WINDOW w AS (ORDER BY date_at ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
            LIMIT 1
+         ),
+         rr AS (
+           SELECT
+             FIRST_VALUE(rated_battery_range_km) OVER w AS start_rated_range_km,
+             LAST_VALUE(rated_battery_range_km) OVER w AS end_rated_range_km
+           FROM positions
+           WHERE drive_id = ?1 AND rated_battery_range_km IS NOT NULL AND odometer IS NOT NULL
+           WINDOW w AS (ORDER BY date_at ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+           LIMIT 1
          )
          SELECT d.*, r.start_ideal_range_km, r.end_ideal_range_km,
-                r.start_rated_range_km, r.end_rated_range_km
-         FROM d LEFT JOIN r ON 1 = 1`,
+                rr.start_rated_range_km, rr.end_rated_range_km
+         FROM d LEFT JOIN r ON 1 = 1 LEFT JOIN rr ON 1 = 1`,
       )
       .bind(driveId)
       .first<{
@@ -497,6 +507,8 @@ export class Repo {
   async completeChargingProcess(
     cprocId: number,
     seenAt?: number,
+    /** False when the caller changes the session's span after and prices it then. */
+    price = true,
   ): Promise<{ energyAdded: number | null; durationMin: number | null }> {
     const samples = await this.db
       .prepare(
@@ -569,7 +581,7 @@ export class Repo {
 
     // The place's tariff over what was just aggregated; a cost the owner typed
     // in, or one kept from before tariffs, is left as it is (db/pricing.ts).
-    await repriceCharge(this.db, cprocId);
+    if (price) await repriceCharge(this.db, cprocId);
     await this.recalculateEfficiency();
     return { energyAdded, durationMin };
   }
@@ -586,7 +598,8 @@ export class Repo {
     // Marked before completing, so the efficiency recalculation there skips it.
     await this.db.prepare("UPDATE charging_processes SET reconstructed = 1 WHERE id = ?").bind(cprocId).run();
     await this.insertCharges(cprocId, charges);
-    await this.completeChargingProcess(cprocId);
+    // Priced once, below, once its span is the outage's.
+    await this.completeChargingProcess(cprocId, undefined, false);
     const times = charges.map((c) => c.date_at);
     const after = Math.min(at, ...times);
     const before = Math.max(at, ...times);

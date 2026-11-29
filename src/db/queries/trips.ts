@@ -14,10 +14,11 @@ import {
   END_REGION as DRIVE_END_REGION,
   JOINS as DRIVE_JOINS,
   START_LABEL as DRIVE_START_LABEL,
+  START_BATTERY,
   START_REGION as DRIVE_START_REGION,
   energyExpr,
 } from "./drives";
-import { HAS_ENERGY } from "./charges";
+import { HAS_ENERGY, SESSION_ENERGY_KWH } from "./charges";
 import type { SqlDatabase } from "../../platform/ports";
 
 /**
@@ -294,7 +295,7 @@ export async function listTrips(db: SqlDatabase, filters: TripFilters): Promise<
               ${DRIVE_START_LABEL} AS start_label, ${DRIVE_END_LABEL} AS end_label,
               ${DRIVE_START_REGION} AS start_region, ${DRIVE_END_REGION} AS end_region,
               d.start_geofence_id, d.end_geofence_id, d.start_address_id, d.end_address_id,
-              sp.battery_level AS start_battery_level, ep.battery_level AS end_battery_level,
+              ${START_BATTERY} AS start_battery_level, ep.battery_level AS end_battery_level,
               sp.latitude AS start_lat, sp.longitude AS start_lon,
               ep.latitude AS end_lat, ep.longitude AS end_lon
        FROM drives d ${DRIVE_JOINS}
@@ -310,7 +311,7 @@ export async function listTrips(db: SqlDatabase, filters: TripFilters): Promise<
   const charges = await db
     .prepare(
       `SELECT cp.start_date_at AS start_at,
-              cp.charge_energy_added AS energy_kwh, cp.cost_cents AS cost_cents,
+              ${SESSION_ENERGY_KWH} AS energy_kwh, cp.cost_cents AS cost_cents,
               cp.start_battery_level AS start_battery_level
        FROM charging_processes cp
        WHERE cp.car_id = ? AND cp.end_date_at IS NOT NULL AND ${HAS_ENERGY}

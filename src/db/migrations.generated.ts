@@ -213,5 +213,14 @@ export const MIGRATIONS: readonly BundledMigration[] = [
     "statements": [
       "ALTER TABLE settings ADD COLUMN geofences_rematch INTEGER NOT NULL DEFAULT 0"
     ]
+  },
+  {
+    "name": "0018_address_indexes.sql",
+    "statements": [
+      "CREATE INDEX IF NOT EXISTS drives_start_address_id ON drives (start_address_id) WHERE start_address_id IS NOT NULL",
+      "CREATE INDEX IF NOT EXISTS drives_end_address_id ON drives (end_address_id) WHERE end_address_id IS NOT NULL",
+      "CREATE INDEX IF NOT EXISTS charging_processes_address_id ON charging_processes (address_id) WHERE address_id IS NOT NULL",
+      "CREATE INDEX IF NOT EXISTS addresses_latitude_longitude ON addresses (latitude, longitude)"
+    ]
   }
 ];

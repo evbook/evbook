@@ -157,6 +157,11 @@ function energyNumber(field: unknown, units: Units): Reading<number> | null {
   return v === null ? null : { v, at: time(f.updatedAt) };
 }
 
+/** A reading inside the bounds it can physically have, else none. */
+function within(reading: Reading<number> | null, min: number, max: number): Reading<number> | null {
+  return reading !== null && reading.v >= min && reading.v <= max ? reading : null;
+}
+
 function energyEnum<T>(field: unknown, map: Record<string, T>): Reading<T> | null {
   const f = energyOk(field);
   if (!f || typeof f.value !== "string") return null;
@@ -214,13 +219,14 @@ export function normalizeEnergyState(raw: unknown): VolvoView {
   const r = obj(raw) ?? {};
   const minutes = energyNumber(r.estimatedChargingTimeToTargetBatteryChargeLevel, MINUTES);
   return {
-    soc: energyNumber(r.batteryChargeLevel, PERCENT),
+    soc: within(energyNumber(r.batteryChargeLevel, PERCENT), 0, 100),
     rangeKm: energyNumber(r.electricRange, DISTANCE),
     charging: energyEnum(r.chargingStatus, CHARGING),
     cable: energyEnum(r.chargerConnectionStatus, CABLE),
     chargeType: energyEnum(r.chargingType, CHARGE_TYPE),
-    powerKw: energyNumber(r.chargingPower, POWER_KW),
-    targetSoc: energyNumber(r.targetBatteryChargeLevel, PERCENT),
+    // Never negative: integrated into the session, a negative reading took energy away.
+    powerKw: within(energyNumber(r.chargingPower, POWER_KW), 0, Infinity),
+    targetSoc: within(energyNumber(r.targetBatteryChargeLevel, PERCENT), 0, 100),
     currentLimitA: energyNumber(r.chargingCurrentLimit, CURRENT),
     // 0 means "not charging", not "done in no time".
     minutesToTarget: minutes && minutes.v > 0 ? minutes : null,
@@ -398,20 +404,21 @@ export function normalizeDetails(raw: unknown): VolvoView {
   const year = num(d.modelYear);
   const capacity = num(d.batteryCapacityKWH);
   const registered = text(spec.firstRegistrationDate);
-  return {
-    details: {
-      model: text(descriptions.model),
-      modelYear: year !== null && year > 0 ? Math.round(year) : null,
-      batteryCapacityKwh: capacity !== null && capacity > 0 ? capacity : null,
-      colour: text(d.externalColour),
-      driveType: text(spec.driveType),
-      enginePowerKw: positive(spec.enginePowerKw),
-      firstRegistration: registered && /^\d{4}-\d{2}-\d{2}/.test(registered) ? registered.slice(0, 10) : null,
-      seats: positive(spec.numberOfSeats),
-      curbWeightKg: positive(spec.curbWeightKg),
-      grossWeightKg: positive(spec.grossWeightKg),
-    },
+  const details = {
+    model: text(descriptions.model),
+    modelYear: year !== null && year > 0 ? Math.round(year) : null,
+    batteryCapacityKwh: capacity !== null && capacity > 0 ? capacity : null,
+    colour: text(d.externalColour),
+    driveType: text(spec.driveType),
+    enginePowerKw: positive(spec.enginePowerKw),
+    firstRegistration: registered && /^\d{4}-\d{2}-\d{2}/.test(registered) ? registered.slice(0, 10) : null,
+    seats: positive(spec.numberOfSeats),
+    curbWeightKg: positive(spec.curbWeightKg),
+    grossWeightKg: positive(spec.grossWeightKg),
   };
+  // An answer with nothing in it is no answer: an all-empty block merged over
+  // the last good one would wipe it.
+  return Object.values(details).some((value) => value !== null) ? { details } : {};
 }
 
 export function normalize(endpoint: Endpoint, raw: unknown): VolvoView {

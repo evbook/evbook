@@ -280,8 +280,15 @@ async function pass(
   let endedEarly = false;
   state.passes++;
 
+  /** Whether this stream writes a table's block, as it reaches it. */
+  const writes = (table: Table) => ready(table) && (state.current === null || state.current.table === table);
   const events = copyEvents(bundle.lines(path), {
-    tables: new Set<string>(TESLAMATE_TABLES.filter((table) => !isDone(table))),
+    // Asked as each block begins, so a table whose references finish earlier
+    // in this stream is decoded, and one still blocked — `charges` on the first
+    // pass, hundreds of thousands of rows — is passed over unparsed.
+    tables: {
+      has: (table: string) => (TESLAMATE_TABLES as readonly string[]).includes(table) && writes(table as Table),
+    } as ReadonlySet<string>,
     skip: state.current ? { table: state.current.table, rows: state.current.rows } : undefined,
   });
 
@@ -296,7 +303,7 @@ async function pass(
       // One table at a time holds the cursor. A table left part-way by an
       // earlier slice resumes later in this stream, so another that becomes
       // ready before it waits for the next stream rather than take its place.
-      if (ready(table) && (state.current === null || state.current.table === table)) {
+      if (writes(table)) {
         if (state.current === null) state.current = { table, rows: 0 };
         writer = new TableWriter(db, state, table, new CopyColumns(event.header), control.batchRows);
       }

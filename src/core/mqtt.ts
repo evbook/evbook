@@ -67,7 +67,10 @@ export function topicName(field: keyof CarSummaryDto): string {
  */
 export function payloadOf(field: keyof CarSummaryDto, value: unknown): string {
   if (value === null || value === undefined) return "";
-  if (INSTANTS.has(field) && typeof value === "number") return new Date(value).toISOString();
+  // Not a valid instant (NaN, Infinity) is no value: toISOString throws on it.
+  if (INSTANTS.has(field) && typeof value === "number") {
+    return Number.isFinite(value) ? new Date(value).toISOString() : "";
+  }
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
   if (typeof value === "string") return value;

@@ -1,3 +1,4 @@
+import { SESSION_ENERGY_KWH } from "./charges";
 import { containsPattern, LIKE_CONTAINS } from "./like";
 import type {
   DriveDetailDto,
@@ -79,7 +80,7 @@ export const JOINS = `
  * The state of charge the drive began with. A reconstructed origin is a place,
  * not a reading, so for those it is the first sample that has one.
  */
-const START_BATTERY = `COALESCE(sp.battery_level, CASE WHEN d.origin_reconstructed = 1 THEN
+export const START_BATTERY = `COALESCE(sp.battery_level, CASE WHEN d.origin_reconstructed = 1 THEN
   (SELECT fp.battery_level FROM positions fp
    WHERE fp.drive_id = d.id AND fp.battery_level IS NOT NULL ORDER BY fp.date_at LIMIT 1) END)`;
 
@@ -323,8 +324,13 @@ export async function drivesRoute(db: SqlDatabase, filters: DriveFilters): Promi
   // two samples a few seconds apart.
   const points = await db
     .prepare(
+      // Every drive keeps its two ends whatever the stride: thinning by id alone
+      // could drop where a drive began or stopped, and the map then joined the
+      // wrong points.
       `SELECT p.latitude, p.longitude, p.elevation, p.speed FROM positions p
-       WHERE ${positionsIn} AND p.id % ? = 0
+       WHERE ${positionsIn} AND (p.id % ? = 0
+         OR p.id IN (SELECT start_position_id FROM drives WHERE id = p.drive_id)
+         OR p.id IN (SELECT end_position_id FROM drives WHERE id = p.drive_id))
        ORDER BY p.date_at`,
     )
     .bind(...where.params, stride)
@@ -340,14 +346,14 @@ export async function drivesRoute(db: SqlDatabase, filters: DriveFilters): Promi
     costCents: null as number | null,
   };
   if (span?.from_at != null && span.to_at != null) {
-    const carClause = filters.carId === undefined ? "" : " AND car_id = ?";
+    const carClause = filters.carId === undefined ? "" : " AND cp.car_id = ?";
     const carParams = filters.carId === undefined ? [] : [filters.carId];
     const row = await db
       .prepare(
-        `SELECT COUNT(*) AS count, SUM(charge_energy_added) AS energy, SUM(duration_min) AS duration_min,
-                SUM(cost_cents) AS cost_cents
-         FROM charging_processes
-         WHERE end_date_at IS NOT NULL AND start_date_at >= ? AND start_date_at <= ?${carClause}`,
+        `SELECT COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.duration_min) AS duration_min,
+                SUM(cp.cost_cents) AS cost_cents
+         FROM charging_processes cp
+         WHERE cp.end_date_at IS NOT NULL AND cp.start_date_at >= ? AND cp.start_date_at <= ?${carClause}`,
       )
       .bind(span.from_at, span.to_at, ...carParams)
       .first<{ count: number; energy: number | null; duration_min: number | null; cost_cents: number | null }>();

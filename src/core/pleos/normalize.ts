@@ -129,6 +129,12 @@ function bool(x: unknown): boolean | null {
   return typeof x === "boolean" ? x : null;
 }
 
+/** A charge limit: 0 is no limit set, and as one every plugged-in car would read as full. */
+function target(x: unknown): number | null {
+  const v = percent(x);
+  return v !== null && v > 0 ? v : null;
+}
+
 function percent(x: unknown): number | null {
   const v = numeric(x);
   return v !== null && v >= 0 && v <= 100 ? v : null;
@@ -166,8 +172,8 @@ function batteries(data: Json, at: number | null, seen: number, unknown: string[
     activity: reading(status !== null ? (ACTIVITY[status] ?? null) : null, at, seen),
     chargingFlag: reading(bool(charge?.charging), at, seen),
     dc: reading(status === null || !(status in ACTIVITY) ? null : status === "fastCharging", at, seen),
-    targetAc: reading(percent(targets?.standard), at, seen),
-    targetDc: reading(percent(targets?.quick), at, seen),
+    targetAc: reading(target(targets?.standard), at, seen),
+    targetDc: reading(target(targets?.quick), at, seen),
     minutesLeft: reading(minutes !== null && minutes >= 0 && minutes < 65_535 ? minutes : null, at, seen),
   };
 }

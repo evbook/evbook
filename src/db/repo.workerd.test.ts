@@ -128,6 +128,25 @@ describe("drive aggregation", () => {
     expect(drive.outside_temp_avg).toBeCloseTo(12.5, 5);
   });
 
+  it("keeps the rated range of positions that carry no ideal range", async () => {
+    const r = repo();
+    const driveId = await r.openDrive(T0);
+    const at = (i: number, km: number) => {
+      const attrs = createPosition(driving({ at: T0 + i * 60_000, odometer: km, ratedRange: 180 - i }));
+      return { driveId, attrs: { ...attrs, ideal_battery_range_km: null } };
+    };
+    await r.insertPositions([at(0, 1000), at(5, 1010)]);
+    await r.closeDrive(driveId);
+    const drive = (await env.DB.prepare(
+      "SELECT start_ideal_range_km, start_rated_range_km, end_rated_range_km FROM drives WHERE id = ?",
+    )
+      .bind(driveId)
+      .first<Record<string, number | null>>())!;
+    expect(drive.start_ideal_range_km).toBeNull();
+    expect(drive.start_rated_range_km).toBeCloseTo(289.68, 1);
+    expect(drive.end_rated_range_km).toBeCloseTo(281.64, 1);
+  });
+
   it("takes first and last by time, not by value", async () => {
     // Deliberately insert out of chronological order.
     const { r, driveId } = await recordDrive([

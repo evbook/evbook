@@ -27,7 +27,9 @@ const TariffWindow = z.object({
     .array(z.number().int().min(1).max(7))
     .min(1)
     .transform((days) => [...new Set(days)].sort((a, b) => a - b)),
-  start: Time,
+  // 24:00 ends a day; as a start it would be the next day's midnight, billed
+  // to the wrong weekday.
+  start: Time.refine((time) => time !== "24:00", "a window cannot start at 24:00"),
   end: Time,
   months: z
     .array(z.number().int().min(1).max(12))

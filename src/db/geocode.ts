@@ -19,6 +19,8 @@ export interface GeocodeContext {
   baseUrl?: string;
   /** Called immediately before every outbound request — see `Repo.beforeGeocodeRequest`. */
   beforeRequest: () => Promise<void>;
+  /** Told whether the POI layer answered, or was skipped because it could not (a 429). */
+  poiAnswered?: (answered: boolean) => void;
 }
 
 /**
@@ -43,7 +45,10 @@ export async function geocodeAddress(
   // response. Taking it as one means no second request — and no radius test,
   // which the POI layer's answer for something airport-sized can only fail.
   const own = ownPoiCategory(address);
-  if (own) return storeAddress(db, address, own, true);
+  if (own) {
+    context.poiAnswered?.(true);
+    return storeAddress(db, address, own, true);
+  }
 
   // What is *there* beats the road it opens onto. A stop is remembered by the
   // petrol station or the supermarket, not by a street that in this case does
@@ -51,6 +56,7 @@ export async function geocodeAddress(
   // why it is shorter when a real street address is the thing being displaced.
   const found = await resolvePoi(latitude, longitude, address, language, context);
   const poi = found.asked ? found.poi : null;
+  context.poiAnswered?.(found.asked);
   return storeAddress(db, poi ?? address, poi?.poi_category ?? null, found.asked);
 }
 
