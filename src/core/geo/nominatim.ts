@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { APP_VERSION } from "@shared/version";
 import { withDeadline } from "../deadline";
-import { haversineMeters } from "./geofence";
+import { haversineMeters } from "@shared/geofence";
 
 /**
  * Reverse geocoding via OSM Nominatim — the same provider TeslaMate uses.

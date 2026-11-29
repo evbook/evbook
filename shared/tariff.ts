@@ -26,6 +26,10 @@ import {
   startOfLocalDay,
 } from "./zone";
 
+/** Default share of grid energy that reaches the battery, when a place sets none. */
+export const DEFAULT_AC_EFFICIENCY = 0.88;
+export const DEFAULT_DC_EFFICIENCY = 0.95;
+
 /** The window index that means "no window": the base rate. */
 export const BASE = -1;
 

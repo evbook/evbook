@@ -5,7 +5,7 @@ import {
   findGeofence,
   haversineMeters,
   type GeofenceLike,
-} from "../core/geo/geofence";
+} from "@shared/geofence";
 import { oneLine, placeRegion, placeSpot } from "../db/queries/address";
 import { Repo } from "../db/repo";
 import type { AppEnv } from "../platform/env";

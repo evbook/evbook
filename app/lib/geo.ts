@@ -1,4 +1,4 @@
-import { haversineMeters } from "../../src/core/geo/geofence";
+import { haversineMeters } from "@shared/geofence";
 
 /** A place on the route the cursor marker can stand, and which way it faces. */
 export interface RouteCursor {

@@ -2,7 +2,7 @@ import type { CarAttrs, ChargeAttrs, PositionAttrs, TyreAttrs } from "../core/te
 import { estimateDriveOrigin, type ParkedPoint } from "../core/driveOrigin";
 import { calculateEnergyAdded, calculateEnergyUsed, type ChargeSample } from "../core/derive/energy";
 import { repriceCharge } from "./pricing";
-import { findGeofence, type GeofenceLike } from "../core/geo/geofence";
+import { findGeofence, type GeofenceLike } from "@shared/geofence";
 import {
   POI_RADIUS_M,
   ownPoiCategory,

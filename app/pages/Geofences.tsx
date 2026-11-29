@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { DEFAULT_CURRENCY, type CurrencyCode } from "@shared/currency";
 
 import { describePrice, priceOnDay } from "@/lib/tariff";
-import { localDate } from "../../src/core/zone";
+import { localDate } from "@shared/zone";
 import { GeofenceOverviewMap } from "@/components/GeofenceOverviewMap";
 import { Place } from "@/components/Place";
 import { StatTiles } from "@/components/StatTiles";

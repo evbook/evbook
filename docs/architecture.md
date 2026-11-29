@@ -210,7 +210,7 @@ duration around the clock and complicates the FSM. Consequences:
 
 ### 3.4 Geofence matching without `earthdistance`
 
-[`src/core/geo/geofence.ts`](../src/core/geo/geofence.ts) ports
+[`shared/geofence.ts`](../shared/geofence.ts) ports
 `within_geofence?` as a bounding-box prefilter (box derived from the radius in
 metres-per-degree at the geofence's latitude) plus an exact haversine test in
 TS; the nearest match wins. Geofence counts are tiny, so even a full scan per

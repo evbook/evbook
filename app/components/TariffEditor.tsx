@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { CurrencyCode } from "@shared/currency";
-import { BASE, weekGrid } from "../../src/core/tariff";
+import { BASE, weekGrid } from "@shared/tariff";
 import {
   blankPrice,
   blankWindow,

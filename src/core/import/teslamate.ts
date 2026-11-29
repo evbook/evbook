@@ -1,5 +1,5 @@
 import { Repo } from "../../db/repo";
-import { haversineMeters } from "../geo/geofence";
+import { haversineMeters } from "@shared/geofence";
 import { readTeslaMateCars, TESLAMATE_TABLES, type TeslaMateCar } from "./adapters/teslamate";
 import { resolveCar } from "./car";
 import { CopyColumns, copyEvents } from "./pgdump";

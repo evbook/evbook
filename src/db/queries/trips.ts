@@ -1,6 +1,6 @@
 import type { PreferredRange, TripDto, TripLegDto, TripsDto, TripStopDto } from "@shared/api-types";
 import { consumptionPer100km } from "../../core/derive/consumption";
-import { haversineMeters } from "../../core/geo/geofence";
+import { haversineMeters } from "@shared/geofence";
 import {
   detectTrips,
   normalizeTripDrives,

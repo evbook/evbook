@@ -1,4 +1,4 @@
-import { findGeofence } from "../../../core/geo/geofence";
+import { findGeofence } from "@shared/geofence";
 import type { AppEnv } from "../../env";
 import type { MqttCar, MqttSource } from "./publisher";
 

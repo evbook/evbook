@@ -69,6 +69,23 @@ export default tseslint.config(
     // at the top level is still the legacy eslintrc shape.
     extends: [reactHooks.configs.flat["recommended-latest"], query.configs["flat/recommended"]],
     languageOptions: { globals: globals.browser },
+    rules: {
+      // What both sides need lives in shared/. An import from src/ drags server
+      // code into the bundle and lets the two copies of a rule drift. The one
+      // exception is the import pipeline: the browser runs its detection on a file
+      // before uploading it.
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "(^|/)src/(?!core/import/)",
+              message: "The app imports server code only from src/core/import; move shared logic to shared/.",
+            },
+          ],
+        },
+      ],
+    },
   },
 
   // The service worker. Not part of the SPA's module graph — it is emitted

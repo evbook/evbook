@@ -5,7 +5,7 @@ import type { CarSettingsDto, GlobalSettingsDto } from "@shared/api-types";
 import { CURRENCY_CODES, DEFAULT_CURRENCY, isCurrencyCode } from "@shared/currency";
 import { TELEMETRY_LEVELS, isTelemetryLevel } from "@shared/telemetry";
 import { recordVersionMilestones } from "../core/telemetry";
-import { isValidTimeZone } from "../core/zone";
+import { isValidTimeZone } from "@shared/zone";
 import { BUDGET_ON_EDIT, repriceStale } from "../db/pricing";
 import { DEMO_REFUSAL, isDemo } from "./demo";
 import { Repo } from "../db/repo";
