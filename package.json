@@ -37,10 +37,10 @@
     "migrate:local": "wrangler d1 migrations apply evbook --local",
     "migrate:remote": "node scripts/migrate-remote.mjs",
     "migrate:remote:wrangler": "wrangler d1 migrations apply evbook --remote",
-    "e2e": "playwright test -c e2e/playwright.config.ts",
+    "e2e": "bun e2e/harness/parallel.mjs",
     "e2e:desktop": "playwright test -c e2e/playwright.config.ts --project desktop",
     "e2e:mobile": "playwright test -c e2e/playwright.config.ts --project mobile",
-    "e2e:report": "playwright show-report e2e/.artifacts/report",
+    "e2e:report": "playwright show-report e2e/.artifacts/desktop/report",
     "e2e:seed": "bun e2e/mocks/seed.mjs --db e2e/.state/app.sqlite --fresh",
     "e2e:stop": "bun e2e/harness/stop.mjs"
   },

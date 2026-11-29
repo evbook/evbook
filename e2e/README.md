@@ -7,10 +7,10 @@ account, no OpenStreetMap, no Nominatim, no Open-Meteo, no GitHub, no
 Cloudflare, no deployed anything.
 
 ```bash
-bun run e2e            # both viewports
+bun run e2e            # both viewports, side by side
 bun run e2e:desktop    # 1280×800 only
 bun run e2e:mobile     # 393×852 only (iPhone 16 portrait)
-bun run e2e:report     # open the HTML report
+bun run e2e:report     # open the desktop HTML report
 ```
 
 Each story writes its screenshots and screencast into its own folder — see
@@ -38,6 +38,14 @@ it relates to the unit tests next to the code.
 
 Ports and credentials are in [`harness/env.ts`](harness/env.ts) (the ports can be
 moved with `E2E_MOCK_PORT`, `E2E_APP_PORT`, `E2E_AUTH_PORT` and `E2E_LIVE_PORT`).
+
+`bun run e2e` runs the two viewports at once, each as a Playwright run of its own
+with a stack of its own ([`harness/parallel.mjs`](harness/parallel.mjs)): desktop
+on the ports above, mobile on the same ports plus 100, each with its own
+`.state/<viewport>/` and `.artifacts/<viewport>/`. The stories within a run still
+go one at a time, since they write to its database. It builds once, then starts
+both with `E2E_SKIP_BUILD=1`. `bun run e2e:desktop` and `e2e:mobile` run one, on
+the plain ports and folders.
 The suite passes its own `APP_PASSWORD` and `ENCRYPTION_KEY` in each server's
 environment, with the update check disabled, so it never reads your `.dev.vars`
 or `.env` and a run means the same thing on every machine.
@@ -46,7 +54,8 @@ or `.env` and a run means the same thing on every machine.
 <http://localhost:8788> by hand; `bun run e2e:stop` shuts it down.
 
 Logs from every child process, the generated `seed.sql`, the world `manifest.json`
-and the HTML report all land in `.artifacts/`.
+and the HTML report all land in `.artifacts/` (`.artifacts/<viewport>/` from
+`bun run e2e`).
 
 ## The mock world
 
@@ -113,8 +122,9 @@ bun run dev
 ## Screenshots and screencasts
 
 `story.shot("name")` writes `screens/<viewport>/NN-name.png`, numbered in the
-order the steps run, and attaches it to the HTML report. Videos are recorded for
-every story and copied to `video/<viewport>.webm` when it finishes.
+order the steps run, and attaches it to the HTML report. With `E2E_VIDEO=1`,
+every story is also recorded and copied to `video/<viewport>.webm` when it
+finishes; off by default, as recording was a good part of a run's time.
 
 Screenshots are **documentation, not visual regression baselines** — nothing
 compares them between runs. Dates in them track the seed moment, so they change

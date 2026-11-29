@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 import { APP_URL, ARTIFACT_DIR, STORIES_DIR, VIEWPORTS } from "./harness/env";
 
+const VIDEO = process.env.E2E_VIDEO === "1";
+
 /**
  * User-story suite for the local stack. `harness/global-setup.ts` builds the SPA,
  * seeds three local SQLite databases and starts the mock Tesla API plus three
@@ -33,8 +35,10 @@ export default defineConfig({
     screenshot: "off",
     locale: "en-GB",
     timezoneId: "Europe/Berlin",
-    // Screencast of every story, sized to the viewport under test.
-    video: { mode: "on", size: VIEWPORTS.desktop },
+    // Screencast of every story, sized to the viewport under test — with
+    // E2E_VIDEO=1. Recording every story was a good part of a run's time, and
+    // the screencasts are not kept in the repository.
+    video: VIDEO ? { mode: "on", size: VIEWPORTS.desktop } : "off",
   },
   projects: [
     {
@@ -42,7 +46,7 @@ export default defineConfig({
       use: {
         ...devices["Desktop Chrome"],
         viewport: VIEWPORTS.desktop,
-        video: { mode: "on", size: VIEWPORTS.desktop },
+        video: VIDEO ? { mode: "on", size: VIEWPORTS.desktop } : "off",
       },
     },
     {
@@ -54,7 +58,7 @@ export default defineConfig({
         deviceScaleFactor: 3,
         isMobile: true,
         hasTouch: true,
-        video: { mode: "on", size: VIEWPORTS.mobile },
+        video: VIDEO ? { mode: "on", size: VIEWPORTS.mobile } : "off",
       },
     },
   ],
