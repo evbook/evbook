@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import type { AppEnv } from "../env";
 import type { ActorStorage } from "../ports";
 import { createNodeActors, type ActorFactory, type NodeActors } from "./actors";
@@ -80,6 +80,20 @@ describe("storage", () => {
     expect(await storage.delete("size")).toBe(false);
   });
 
+  it("writes a multi-key put whole or not at all, and takes undefined as no value", async () => {
+    const { actors, probe } = probeWorld();
+    void actors.importer();
+    const storage = probe.storage;
+
+    // JSON cannot hold a bigint: the second entry throws after the first was written.
+    await expect(storage.put({ size: 2, job: { id: 1n } })).rejects.toThrow();
+    expect(await storage.get("size")).toBeUndefined();
+
+    await storage.put("size", 2);
+    await storage.put("size", undefined);
+    expect(await storage.get("size")).toBeUndefined();
+  });
+
   it("lists by prefix in key order, and deleteAll spares the alarm", async () => {
     const { actors, probe } = probeWorld();
     void actors.importer();
@@ -157,6 +171,49 @@ describe("alarms", () => {
     await until(() => probe.alarms.length === 1);
     // The row survives the throw so the retry (or a restart) can run it again.
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM actor_alarms").get()).toEqual({ n: 1 });
+  });
+});
+
+describe("alarm timing", () => {
+  it("keeps an alarm the handler re-arms for the very same millisecond", async () => {
+    const { sqlite, actors, probe } = probeWorld();
+    void actors.importer();
+    probe.calls.push(async () => probe.storage.setAlarm((await probe.storage.getAlarm())!));
+    await probe.storage.setAlarm(Date.now() + 10);
+    await until(() => probe.alarms.length === 2);
+    await until(() => (sqlite.prepare("SELECT COUNT(*) AS n FROM actor_alarms").get() as { n: number }).n === 0);
+  });
+
+  it("never fires an alarm moved later while its firing waited behind another call", async () => {
+    const { actors, probe } = probeWorld();
+    const importer = actors.importer() as unknown as { status(): Promise<unknown> };
+    let target = 0;
+    probe.calls.push(async () => {
+      // Holds the mutex past the first due time, then moves the alarm 300 ms on.
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      target = Date.now() + 300;
+      await probe.storage.setAlarm(target);
+    });
+    await probe.storage.setAlarm(Date.now() + 5);
+    await importer.status();
+    await until(() => probe.alarms.length === 1);
+    expect(probe.alarms[0]).toBeGreaterThanOrEqual(target);
+  });
+
+  it("arms a far-off alarm within setTimeout's range instead of firing it at once", async () => {
+    const { actors, probe } = probeWorld();
+    void actors.importer();
+    const timeouts = spyOn(globalThis, "setTimeout");
+    try {
+      await probe.storage.setAlarm(Date.now() + 30 * 24 * 3_600_000);
+      const delay = timeouts.mock.calls.at(-1)?.[1] ?? 0;
+      expect(delay).toBeGreaterThan(24 * 3_600_000);
+      expect(delay).toBeLessThanOrEqual(2 ** 31 - 1);
+    } finally {
+      timeouts.mockRestore();
+      await actors.shutdown();
+    }
+    expect(probe.alarms).toEqual([]);
   });
 });
 

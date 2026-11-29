@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { useAppSettings } from "@/hooks/useAppSettings";
 import { useCar } from "@/hooks/useCar";
 import { useSeedTimezone } from "@/hooks/useSeedTimezone";
+import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Popover } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -331,7 +332,23 @@ export function Shell({
         indicator, so the last row of a page is never under the bar.
       */}
       <main className={cn(CONTENT, "pb-[calc(6rem+env(safe-area-inset-bottom))] pt-6 md:pb-14 md:pt-10")}>
-        {settings.data ? children : <Skeleton className="h-96" />}
+        {settings.data ? (
+          children
+        ) : settings.isError ? (
+          // Failed rather than slow: say so and offer the retry, or the page
+          // would wait on a skeleton that never resolves.
+          <div className="flex flex-col items-center gap-3 py-16 text-center">
+            <p className="font-medium">Could not load your settings.</p>
+            <p className="max-w-sm text-sm text-muted-foreground">
+              Every page formats with them, so none can open yet.
+            </p>
+            <Button variant="outline" size="sm" disabled={settings.isFetching} onClick={() => void settings.refetch()}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <Skeleton className="h-96" />
+        )}
       </main>
 
       {/*

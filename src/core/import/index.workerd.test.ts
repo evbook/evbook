@@ -84,6 +84,17 @@ describe("running an import", () => {
     expect(await sweepGaps()).toBe(0);
   });
 
+  // The imported drives sit above wherever the sweeps had got to, so the CLI
+  // sends them back to the top just as the import job does.
+  it("sends the drive-origin and hidden-event sweeps back to the top", async () => {
+    await env.DB.prepare("UPDATE settings SET drive_origin_swept_before = 1, gaps_swept_until = 2 WHERE id = 1").run();
+    await runImport({ db: env.DB, bundle: tessieExport() });
+    const settings = await env.DB.prepare(
+      "SELECT drive_origin_swept_before AS origins, gaps_swept_until AS gaps FROM settings WHERE id = 1",
+    ).first();
+    expect(settings).toEqual({ origins: null, gaps: null });
+  });
+
   it("sets the LFP flag on a car whose VIN says the pack is lithium iron phosphate", async () => {
     const lfpVin = "LRW3E7FA8MC123456"; // position 7 is `F`
     const report = await runImport({ db: env.DB, bundle: memoryBundle(`${lfpVin}.zip`, tessieCsvFiles()) });

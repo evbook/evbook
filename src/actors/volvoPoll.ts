@@ -222,6 +222,8 @@ export class VolvoPoller implements ProviderPoller {
     const done = new Set<Endpoint>();
     let refreshed = false;
     let readSomething = false;
+    /** The battery endpoint answered: the only fresh word on charging power. */
+    let readEnergy = false;
     let notFound = 0;
     let refused = 0;
     let egressLogged = false;
@@ -257,6 +259,7 @@ export class VolvoPoller implements ProviderPoller {
 
       if (result.ok) {
         readSomething = true;
+        if (endpoint === "energy-state") readEnergy = true;
         state.lastFetched[endpoint] = now;
         await this.store(carId, state, endpoint, result.value, result.raw, now);
         state.view = mergeView(state.view, normalize(endpoint, result.value));
@@ -331,7 +334,11 @@ export class VolvoPoller implements ProviderPoller {
     }
     state.mode = modeOf(state.view);
     if (state.mode !== previousMode) transition = true;
-    state.session = nextSession(state.session, chargeSample(state.view), now, MAX_INTEGRATION_GAP_MS);
+    // Only a fresh power reading moves the session on: the last one held over a
+    // pass that could not read the battery (its quota spent, Volvo down) is a guess.
+    if (readEnergy) {
+      state.session = nextSession(state.session, chargeSample(state.view), now, MAX_INTEGRATION_GAP_MS);
+    }
     await save();
 
     if (state.readAt === null) {
@@ -339,10 +346,19 @@ export class VolvoPoller implements ProviderPoller {
       const error = state.failure ? FAILURE_TEXT[state.failure.kind] : "Waiting for Volvo";
       return { kind: "wait", untilMs: PACE_MS.parked, error };
     }
+    const nextAt = nextDueAt(state.lastFetched, state.mode, now, (endpoint) =>
+      Math.max(state.missingUntil[endpoint] ?? 0, state.quotaUntil[apiOf(endpoint)] ?? 0),
+    );
+    if (!readSomething) {
+      // Nothing answered this pass: the view is no newer than the last pass's,
+      // so there is nothing to hand the state machine. A failure met now is said.
+      const error = state.failure?.at === now ? FAILURE_TEXT[state.failure.kind] : undefined;
+      return { kind: "wait", untilMs: Math.max(0, nextAt - now), ...(error ? { error } : {}) };
+    }
     return {
       kind: "event",
       data: toVehicleData(state.view, { vin, at: now, sessionEnergyKwh: state.session?.energyKwh ?? null }),
-      nextAt: nextDueAt(state.lastFetched, state.mode, now),
+      nextAt,
       transition,
     };
   }

@@ -165,10 +165,16 @@ export function AtAGlance({
         figure={u.energy(health.data?.currentCapacityKwh)}
         caption="Usable capacity"
         meta={[
+          // At or below zero is measurements above the baseline — no loss
+          // detected, not a gain — as on the Health page.
           health.data?.degradationFromNewPercent != null
-            ? `${health.data.degradationFromNewPercent.toFixed(1)}% below new`
+            ? health.data.degradationFromNewPercent <= 0
+              ? "No loss measured yet"
+              : `${health.data.degradationFromNewPercent.toFixed(1)}% below new`
             : health.data?.degradationPercent != null
-              ? `${health.data.degradationPercent.toFixed(1)}% since first logged`
+              ? health.data.degradationPercent <= 0
+                ? "No loss measured yet"
+                : `${health.data.degradationPercent.toFixed(1)}% since first logged`
               : null,
           health.data?.currentRangeAt100Km != null
             ? `${u.distance(health.data.currentRangeAt100Km, settings)} at 100%`

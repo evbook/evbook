@@ -217,7 +217,11 @@ export class SkodaPoller implements ProviderPoller {
     else if (mode === "parked" && state.settleLeft > 0 && !transition) state.settleLeft -= 1;
     else if (mode !== "parked") state.settleLeft = 0;
     state.mode = mode;
-    state.session = nextSession(state.session, chargeSample(state.view), now, MAX_INTEGRATION_GAP_MS);
+    // Only a charging section in this answer moves the session on: one Škoda
+    // could not give (CHARGING_UNAVAILABLE) leaves the last power standing, a guess.
+    if (normalized.sections.charging === "available") {
+      state.session = nextSession(state.session, chargeSample(state.view), now, MAX_INTEGRATION_GAP_MS);
+    }
     await save();
 
     const delay = nextDelayMs({

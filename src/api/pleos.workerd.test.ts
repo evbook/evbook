@@ -160,6 +160,7 @@ describe("Pleos connection", () => {
     expect((await connect(cookie, { ...KEY, brand: "tesla" })).status).toBe(400);
     expect((await connect(cookie, { ...KEY, clientId: "a b" })).status).toBe(400);
     expect((await connect(cookie, { ...KEY, clientSecret: "" })).status).toBe(400);
+    expect((await authed(cookie, "/api/v1/pleos/keys", { method: "POST", body: "null" })).status).toBe(400);
     expect(fake.requests).toEqual([]);
   });
 

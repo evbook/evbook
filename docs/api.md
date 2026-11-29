@@ -248,4 +248,6 @@ the raw request body with the metadata in query parameters.
 | `GET /api/v1/telemetry/survey` | The survey to offer this instance, or null; `POST` settles it with answers or a dismissal |
 
 In demo mode, endpoints that would reach a real car or Tesla account, imports,
-document uploads and installs answer `403` with `demo_mode`.
+document uploads and installs answer `403` with `demo_mode`, as do switching a
+car's logging on or off, the MQTT settings, the telemetry level and the
+telemetry `POST`s.

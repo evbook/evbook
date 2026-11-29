@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
+import { queryNumber } from "./query";
 import { COUNTED_TABLES, dataHealth } from "../db/queries/dataHealth";
 import {
   batteryHealth,
@@ -25,9 +26,9 @@ import { readGlobalSettings } from "./settings";
 const DAY = 86_400_000;
 
 const RangeQuery = z.object({
-  carId: z.coerce.number().int().optional(),
-  from: z.coerce.number().int().optional(),
-  to: z.coerce.number().int().optional(),
+  carId: queryNumber(z.number().int()).optional(),
+  from: queryNumber(z.number().int()).optional(),
+  to: queryNumber(z.number().int()).optional(),
 });
 
 const PeriodQuery = RangeQuery.extend({
@@ -38,23 +39,23 @@ const PeriodQuery = RangeQuery.extend({
    * be told the same thing or a selected week straddles two of these buckets.
    * Monday by default, which is the ISO week and what every earlier client sent.
    */
-  weekStart: z.coerce.number().int().min(1).max(7).default(1),
+  weekStart: queryNumber(z.number().int().min(1).max(7)).default(1),
 });
 
 const ChargeLevelQuery = RangeQuery.extend({
   /** Upper bound on returned buckets; the width is snapped up to suit. */
-  points: z.coerce.number().int().min(10).max(2000).default(400),
+  points: queryNumber(z.number().int().min(10).max(2000)).default(400),
   /** The level a car is "sitting high" at, in percent. */
-  highSoc: z.coerce.number().int().min(1).max(100).default(80),
+  highSoc: queryNumber(z.number().int().min(1).max(100)).default(80),
 });
 
 const TyreQuery = z.object({
-  carId: z.coerce.number().int(),
+  carId: queryNumber(z.number().int()),
   range: z.enum(["7d", "30d", "12m"]).default("30d"),
 });
 
 const TimelineQuery = RangeQuery.extend({
-  limit: z.coerce.number().int().min(1).max(200).default(50),
+  limit: queryNumber(z.number().int().min(1).max(200)).default(50),
   /** Opaque `at.rank.id` from a previous page's `nextCursor`. */
   cursor: z.string().optional(),
   search: z.string().trim().max(100).optional(),
@@ -286,8 +287,9 @@ export const statsRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   .get("/stats/updates", async (c) => {
-    const carId = c.req.query("carId");
-    return c.json(await updateHistory(c.env.DB, carId ? Number(carId) : undefined));
+    const parsed = z.object({ carId: queryNumber(z.number().int().positive()).optional() }).safeParse(c.req.query());
+    if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
+    return c.json(await updateHistory(c.env.DB, parsed.data.carId));
   })
 
   /**
@@ -299,7 +301,7 @@ export const statsRoutes = new Hono<{ Bindings: AppEnv }>()
     // Through zod like every other route here. Hand-rolling it with `Number()` let
     // an empty `?carId=` through as car 0 — a car that does not exist, reported as
     // having nothing wrong with it.
-    const parsed = z.object({ carId: z.coerce.number().int().positive().optional() }).safeParse(c.req.query());
+    const parsed = z.object({ carId: queryNumber(z.number().int().positive()).optional() }).safeParse(c.req.query());
     if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
     return c.json(await dataHealth(c.env.DB, parsed.data.carId));
   })

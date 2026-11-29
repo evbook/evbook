@@ -95,6 +95,28 @@ describe("import routes", () => {
     expect(res.status).toBe(400);
   });
 
+  it("throws away an upload that failed, rather than keep bytes nothing can resume", async () => {
+    // A first part, then a second that arrives empty: the upload is dead, and
+    // it never got as far as choosing a car, so there is nothing to resume.
+    const first = await authed(cookie, "/api/v1/imports?more=true&filename=part.zip", {
+      method: "POST",
+      body: new Uint8Array([1, 2, 3]),
+    });
+    expect(first.status).toBe(202);
+    const empty = new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+    const second = await authed(cookie, "/api/v1/imports/current/parts?offset=3", {
+      method: "POST",
+      body: empty,
+      duplex: "half",
+    } as RequestInit);
+    expect(second.status).toBe(400);
+    expect(await getJson<ImportJobDto | null>(cookie, "/api/v1/imports/current")).toBeNull();
+  });
+
+  it("rejects an import id that is not a number", async () => {
+    expect((await authed(cookie, "/api/v1/imports/history/abc", { method: "DELETE" })).status).toBe(400);
+  });
+
   it("cancels a running import", async () => {
     expect((await upload()).status).toBe(202);
     const cancelled = await authed(cookie, "/api/v1/imports/current", { method: "DELETE" });

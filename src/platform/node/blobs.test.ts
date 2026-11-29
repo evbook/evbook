@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "bun:test";
 import { fileBlobs } from "./blobs";
 
@@ -36,5 +36,38 @@ describe("fileBlobs", () => {
     await expect(store.delete("../escape")).rejects.toThrow(/escapes/);
     // get swallows filesystem errors into null, but never reads outside.
     expect(await store.get("../../etc/passwd")).toBeNull();
+  });
+
+  it("works with a root spelled with a trailing slash or as a relative path", async () => {
+    const { root } = freshStore();
+    for (const spelling of [
+      `${root}${sep}`,
+      relative(process.cwd(), root) || ".",
+      `${relative(process.cwd(), root)}${sep}`,
+    ]) {
+      const store = fileBlobs(spelling);
+      await store.put("documents/b", new Uint8Array([7]), "image/webp");
+      expect(Array.from((await store.get("documents/b"))!)).toEqual([7]);
+      await store.delete("documents/b");
+    }
+    expect(existsSync(join(root, "documents", "b"))).toBe(false);
+
+    // BLOBS_DIR=. — the working directory itself.
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      await fileBlobs(".").put("documents/c", new Uint8Array([8]), "image/webp");
+    } finally {
+      process.chdir(cwd);
+    }
+    expect(existsSync(join(root, "documents", "c"))).toBe(true);
+  });
+
+  it("refuses a sibling directory that starts with the root's name", async () => {
+    const { root, store } = freshStore();
+    await expect(store.put(`../${root.split(sep).at(-1)}-other/x`, new Uint8Array([1]), "x")).rejects.toThrow(
+      /escapes/,
+    );
+    await expect(store.put(".", new Uint8Array([1]), "x")).rejects.toThrow(/escapes/);
   });
 });

@@ -15,21 +15,32 @@ function fromB64Url(s: string): Uint8Array {
   return bytes;
 }
 
-async function hmacKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
-    "sign",
-    "verify",
-  ]);
+/**
+ * The key sessions are signed with: HKDF of ENCRYPTION_KEY, salted with the
+ * password and labelled for this one use. Its own key, not ENCRYPTION_KEY
+ * itself, which also encrypts the stored credentials (`aesKey`, unchanged); and
+ * salted with the password, so changing APP_PASSWORD signs every session out
+ * without touching anything ENCRYPTION_KEY protects.
+ */
+async function sessionKey(secret: string, password: string): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: enc.encode(password), info: enc.encode("evbook-session") },
+    material,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign", "verify"],
+  );
 }
 
-/** Session cookie value: `<expiryEpochMs>.<b64url(hmac(expiry))>` */
-export async function signSession(secret: string, expiresAtMs: number): Promise<string> {
-  const key = await hmacKey(secret);
+/** Session cookie value: `<expiryEpochMs>.<b64url(hmac(expiry))>`, keyed by `sessionKey`. */
+export async function signSession(secret: string, password: string, expiresAtMs: number): Promise<string> {
+  const key = await sessionKey(secret, password);
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(String(expiresAtMs)));
   return `${expiresAtMs}.${toB64Url(sig)}`;
 }
 
-export async function verifySession(secret: string, cookie: string | undefined): Promise<boolean> {
+export async function verifySession(secret: string, password: string, cookie: string | undefined): Promise<boolean> {
   if (!cookie) return false;
   const dot = cookie.indexOf(".");
   if (dot < 1) return false;
@@ -37,7 +48,7 @@ export async function verifySession(secret: string, cookie: string | undefined):
   const sig = cookie.slice(dot + 1);
   if (!/^\d+$/.test(exp) || Number(exp) < Date.now()) return false;
   try {
-    const key = await hmacKey(secret);
+    const key = await sessionKey(secret, password);
     return await crypto.subtle.verify("HMAC", key, fromB64Url(sig).buffer as ArrayBuffer, enc.encode(exp));
   } catch {
     return false;

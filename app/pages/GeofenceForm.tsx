@@ -57,6 +57,14 @@ function optionalNumber(text: string, scale = 1): number | null | "invalid" {
 }
 
 export function GeofenceFormPage() {
+  // Keyed by the place, so moving from one geofence's URL to another's starts a
+  // fresh form: the route keeps the component mounted, and a form seeded from
+  // the first place would otherwise save its fields onto the second.
+  const { id } = useParams();
+  return <GeofenceForm key={id ?? "new"} />;
+}
+
+function GeofenceForm() {
   const { id } = useParams();
   const isNew = id === undefined || id === "new";
   const navigate = useNavigate();
@@ -136,8 +144,9 @@ export function GeofenceFormPage() {
       setReady(true);
       return;
     }
-    if (summaries.isSuccess) {
-      const located = summaries.data.find((s) => s.latitude != null && s.longitude != null);
+    // A failed request only loses the starting pin; the form opens on the default.
+    if (summaries.isSuccess || summaries.isError) {
+      const located = summaries.data?.find((s) => s.latitude != null && s.longitude != null);
       setForm((current) => ({
         ...current,
         latitude: located?.latitude ?? 52.52,
@@ -153,6 +162,7 @@ export function GeofenceFormPage() {
     accountZone,
     openedAt,
     summaries.isSuccess,
+    summaries.isError,
     summaries.data,
     hasPrefill,
     prefillLat,
@@ -180,7 +190,19 @@ export function GeofenceFormPage() {
     onError: () => setError("Could not save this geo-fence. Check the name, radius and prices."),
   });
 
-  if (!ready) return <Skeleton className="h-96" />;
+  if (!ready) {
+    if (!isNew && existing.isError) {
+      return (
+        <div className="space-y-3">
+          <p className="text-sm text-destructive">This geo-fence could not be loaded.</p>
+          <Link to="/geofences" className="text-sm underline underline-offset-2">
+            Back to geo-fences
+          </Link>
+        </div>
+      );
+    }
+    return <Skeleton className="h-96" />;
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();

@@ -21,10 +21,14 @@ const MAX_CONSECUTIVE_FAILURES = 5; // then require a fresh sign-in
 /**
  * Singleton actor owning the Tesla token pair — the port of TeslaMate's Api
  * GenServer + ETS cache. Tokens are AES-256-GCM encrypted with ENCRYPTION_KEY;
- * the alarm proactively refreshes at 75% of expires_in. The runtime guarantees
- * calls are serialized (a Durable Object on Cloudflare, a mutex on Node).
+ * the alarm proactively refreshes at 75% of expires_in. The Node runtime runs
+ * one call at a time, but a Durable Object takes the next call while this one
+ * awaits Tesla: every car on the account asks for a token, so refreshes are
+ * shared (`refresh`) rather than run side by side.
  */
 export class AuthActor {
+  private refreshing: Promise<StoredAuth | null> | null = null;
+
   constructor(
     protected readonly storage: ActorStorage,
     protected readonly env: AppEnv,
@@ -47,6 +51,7 @@ export class AuthActor {
     }
     await this.persist(issuer, result.value.access_token, result.value.refresh_token, result.value.expires_in, account);
     await this.storage.put("failures", 0);
+    await this.storage.delete("lastError");
     return { ok: true };
   }
 
@@ -110,7 +115,22 @@ export class AuthActor {
     if (auth) await this.refresh(auth);
   }
 
-  private async refresh(auth: StoredAuth): Promise<StoredAuth | null> {
+  /**
+   * One refresh at a time: a caller arriving while one is under way gets its
+   * answer, and one that read the pair before another refresh replaced it gets
+   * the new pair rather than spending the old refresh token again.
+   */
+  private refresh(seen: StoredAuth): Promise<StoredAuth | null> {
+    this.refreshing ??= this.refreshNow(seen).finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
+  }
+
+  private async refreshNow(seen: StoredAuth): Promise<StoredAuth | null> {
+    const auth = await this.storage.get<StoredAuth>("auth");
+    if (!auth) return null;
+    if (auth.lastRefreshAt !== seen.lastRefreshAt) return auth;
     const refreshToken = await decryptString(this.env.ENCRYPTION_KEY, auth.refreshEnc);
     // Checked again here, not only at sign-in: a pair stored before the issuer
     // was restricted keeps whatever host its token named, and this runs on

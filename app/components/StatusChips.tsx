@@ -4,10 +4,10 @@ import {
   ArrowDownToLine,
   DoorOpen,
   Fan,
+  Hourglass,
   Lock,
   LockOpen,
   Package,
-  PawPrint,
   Plug,
   Shield,
   Snowflake,
@@ -113,7 +113,7 @@ export function StatusChips({ summary, units }: { summary: CarSummaryDto; units:
   if (!summary.healthy)
     add("health", "Check failed", summary.lastError ?? "Health check failed", "fault", <AlertTriangle />);
   if (summary.state === "charging" && summary.chargerPower === 0) {
-    add("dogmode", "Waiting to charge", "Waiting to charge", "quiet", <PawPrint />);
+    add("waiting", "Waiting to charge", "Waiting to charge", "quiet", <Hourglass />);
   }
 
   if (chips.length === 0) return null;

@@ -111,10 +111,14 @@ export function DrivesPage() {
     enabled: carId !== "",
   });
 
-  // Only fetched once the map is opened.
+  // Only fetched once the map is opened. It covers everything the filters
+  // match, not the page on screen, so sorting or paging must not refetch it.
+  const densityQuery = new URLSearchParams(query);
+  for (const key of ["sort", "dir", "limit", "offset"]) densityQuery.delete(key);
+  const densityKey = densityQuery.toString();
   const density = useQuery({
-    queryKey: ["drives-density", query],
-    queryFn: () => api<DrivesDensityDto>(`/api/v1/drives/density?${query}`),
+    queryKey: ["drives-density", densityKey],
+    queryFn: () => api<DrivesDensityDto>(`/api/v1/drives/density?${densityKey}`),
     enabled: showMap && carId !== "",
   });
 
@@ -178,7 +182,17 @@ export function DrivesPage() {
       <PageHeader
         title="Drives"
         description="Every drive the car has logged."
-        actions={<CarSwitcher cars={cars} value={carId} onChange={choose} />}
+        actions={
+          <CarSwitcher
+            cars={cars}
+            value={carId}
+            onChange={(id) => {
+              choose(id);
+              // Another car's list starts at its first page, not this one's tenth.
+              setFilters({ page: 0 });
+            }}
+          />
+        }
       />
 
       <FilterPanel
@@ -396,7 +410,7 @@ export function DrivesPage() {
           <Button
             variant="outline"
             size="sm"
-            disabled={rows.length < PAGE_SIZE}
+            disabled={rows.length < PAGE_SIZE || (totals != null && (filters.page + 1) * PAGE_SIZE >= totals.count)}
             onClick={() => setFilters((current) => ({ page: current.page + 1 }))}
           >
             Next

@@ -222,6 +222,28 @@ describe("drive sorting", () => {
     expect(body.bounds.consumption).toEqual({ min: 8, max: 12 });
   });
 
+  it("sorts by the battery level the drive started with", async () => {
+    const cookie = await login();
+    await seedSortableDrives();
+    // Point each drive's start at a position carrying its own state of charge.
+    const drives = await env.DB.prepare("SELECT id FROM drives WHERE car_id = ? ORDER BY start_date_at")
+      .bind(SORT_CAR)
+      .all<{ id: number }>();
+    for (const [i, level] of [40, 90, 60].entries()) {
+      const id = drives.results[i]!.id;
+      const pos = await env.DB.prepare(
+        "INSERT INTO positions (car_id, drive_id, date_at, battery_level) VALUES (?, ?, ?, ?) RETURNING id",
+      )
+        .bind(SORT_CAR, id, TS + i * DAY - 1, level)
+        .first<{ id: number }>();
+      await env.DB.prepare("UPDATE drives SET start_position_id = ? WHERE id = ?").bind(pos!.id, id).run();
+    }
+    const asc = await getJson<DriveListDto>(cookie, "/api/v1/drives?sort=battery&dir=asc");
+    expect(asc.drives.map((d) => d.startBatteryLevel)).toEqual([40, 60, 90]);
+    const desc = await getJson<DriveListDto>(cookie, "/api/v1/drives?sort=battery&dir=desc");
+    expect(desc.drives.map((d) => d.startBatteryLevel)).toEqual([90, 60, 40]);
+  });
+
   it("rejects an unknown sort column", async () => {
     const cookie = await login();
     const res = await authed(cookie, "/api/v1/drives?sort=; DROP TABLE drives");
@@ -234,6 +256,13 @@ describe("drive sorting", () => {
   it("rejects an unknown direction", async () => {
     const cookie = await login();
     expect((await authed(cookie, "/api/v1/drives?dir=sideways")).status).toBe(400);
+  });
+
+  it("rejects an empty number rather than reading it as 0", async () => {
+    const cookie = await login();
+    for (const query of ["carId=", "to=", "minDistanceKm=", "limit="]) {
+      expect((await authed(cookie, `/api/v1/drives?${query}`)).status, query).toBe(400);
+    }
   });
 });
 

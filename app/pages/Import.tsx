@@ -7,6 +7,7 @@ import { detectSources } from "../../src/core/import/sources";
 import type { SourceDetection } from "../../src/core/import/types";
 import { api, ApiRequestError } from "@/lib/api";
 import { number } from "@/lib/format";
+import { DEFAULT_UNITS, distance } from "@/lib/units";
 import { useAppSettings } from "@/hooks/useAppSettings";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -98,6 +99,8 @@ export function ImportPage() {
       queryClient.invalidateQueries({ queryKey: ["cars"] });
       queryClient.invalidateQueries({ queryKey: ["drives"] });
       queryClient.invalidateQueries({ queryKey: ["charges"] });
+      // Held for an hour on the overview; an imported history redraws it.
+      queryClient.invalidateQueries({ queryKey: ["overview-health"] });
     }
   }, [phase, queryClient]);
 
@@ -190,6 +193,7 @@ export function ImportPage() {
     await queryClient.invalidateQueries({ queryKey: ["import-history"] });
     await queryClient.invalidateQueries({ queryKey: ["drives"] });
     await queryClient.invalidateQueries({ queryKey: ["charges"] });
+    await queryClient.invalidateQueries({ queryKey: ["overview-health"] });
   }
 
   const needsCar = preflight !== null && preflight.source !== null && !preflight.direct && !preflight.detection?.vin;
@@ -375,6 +379,7 @@ function JobCard({
   onResume: () => void;
   onDiscard: () => void;
 }) {
+  const settings = useAppSettings();
   const running = RUNNING.includes(job.phase);
   const title =
     job.phase === "done"
@@ -449,8 +454,8 @@ function JobCard({
         {job.phase === "done" && (
           <div className="space-y-2 text-sm">
             <p>
-              {number(job.distanceKm, 0)} km driven and {number(job.energyAddedKwh, 0)} kWh charged are now in the
-              database.
+              {distance(job.distanceKm, settings.data ?? DEFAULT_UNITS)} driven and {number(job.energyAddedKwh, 0)} kWh
+              charged are now in the database.
               {job.replacedRows > 0
                 ? ` ${number(job.replacedRows, 0)} row(s) the car already had for this period were replaced.`
                 : ""}

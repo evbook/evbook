@@ -142,6 +142,22 @@ describe("drive aggregation", () => {
     expect(drive.start_km).toBeLessThan(drive.end_km);
   });
 
+  it("keeps a drive whose first and last samples carry no odometer", async () => {
+    const { r, driveId } = await recordDrive([
+      { at: T0, odometer: 1000 },
+      { at: T0 + 5 * 60_000, odometer: 1010 },
+      { at: T0 + 10 * 60_000, odometer: 1020 },
+      { at: T0 + 15 * 60_000, odometer: 1030 },
+    ]);
+    await env.DB.prepare("UPDATE positions SET odometer = NULL WHERE date_at IN (?, ?)")
+      .bind(T0, T0 + 15 * 60_000)
+      .run();
+    const result = await r.closeDrive(driveId);
+    expect(result.deleted).toBe(false);
+    // Measured between the readings that have one: 10 miles.
+    expect(result.distance).toBeCloseTo(16.09, 1);
+  });
+
   it("discards a drive that never moved", async () => {
     const { r, driveId } = await recordDrive([
       { at: T0, odometer: 1000 },
@@ -520,6 +536,34 @@ describe("efficiency", () => {
       efficiency: number | null;
     }>())!;
     expect(car.efficiency).toBeNull();
+  });
+
+  async function session(i: number, startRange: number, endRange: number, reconstructed = 0) {
+    await env.DB.prepare(
+      "INSERT INTO charging_processes (car_id, start_date_at, charge_energy_added, duration_min, end_battery_level, " +
+        "start_rated_range_km, end_rated_range_km, reconstructed) VALUES (?, ?, 15, 60, 80, ?, ?, ?)",
+    )
+      .bind(CAR_ID, T0 + i * 86_400_000, startRange, endRange, reconstructed)
+      .run();
+  }
+  const efficiency = async () =>
+    (await env.DB.prepare("SELECT efficiency FROM cars WHERE id = ?")
+      .bind(CAR_ID)
+      .first<{ efficiency: number | null }>())!.efficiency;
+
+  it("is not masked by sessions that gained no range, nor pulled negative by ones that lost it", async () => {
+    for (let i = 0; i < 3; i++) await session(i, 100, 200);
+    // More sessions with no ratio (or a negative one) than with the real one.
+    for (let i = 3; i < 7; i++) await session(i, 150, 150);
+    for (let i = 7; i < 11; i++) await session(i, 200, 100);
+    await repo().recalculateEfficiency();
+    expect(await efficiency()).toBeCloseTo(0.15, 5);
+  });
+
+  it("leaves reconstructed sessions out", async () => {
+    for (let i = 0; i < 8; i++) await session(i, 100, 200, 1);
+    await repo().recalculateEfficiency();
+    expect(await efficiency()).toBeNull();
   });
 
   it("ignores short sessions and near-full batteries", async () => {

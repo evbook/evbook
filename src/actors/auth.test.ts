@@ -103,3 +103,32 @@ describe("AuthActor issuer", () => {
     expect(urls).toEqual(["http://localhost:9099/oauth2/v3/token"]);
   });
 });
+
+describe("AuthActor refresh", () => {
+  it("clears the last refresh failure on a fresh sign-in", async () => {
+    stubTokenEndpoint();
+    const storage = memoryStorage();
+    await storage.put("lastError", "refresh failed: unauthorized");
+    const actor = new AuthActor(storage, actorEnv());
+    expect((await actor.signIn(fakeJwt({ iss: "https://auth.tesla.com/oauth2/v3" }), "refresh-1")).ok).toBe(true);
+    expect((await actor.status()).lastError).toBeNull();
+  });
+
+  it("refreshes once for callers that arrive while a refresh is under way", async () => {
+    const urls = stubTokenEndpoint();
+    const storage = memoryStorage();
+    await storage.put("auth", {
+      account: "default",
+      accessEnc: await encryptString(KEY, "access-1"),
+      refreshEnc: await encryptString(KEY, "refresh-1"),
+      issuer: "https://auth.tesla.com/oauth2/v3",
+      expiresAt: Date.now(),
+      lastRefreshAt: 0,
+    });
+    const actor = new AuthActor(storage, actorEnv());
+    // Two cars and the alarm at once, as a Durable Object lets them in while Tesla answers.
+    const tokens = await Promise.all([actor.getAccessToken(), actor.getAccessToken(), actor.forceRefresh()]);
+    expect(tokens).toEqual(["access-2", "access-2", true]);
+    expect(urls).toHaveLength(1);
+  });
+});

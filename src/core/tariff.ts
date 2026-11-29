@@ -162,9 +162,11 @@ export function rateSlices(price: TariffPriceDto, timeZone: string, from: number
  */
 export function weekGrid(price: TariffPriceDto, month = 1): number[][] {
   // A week in a fixed year whose Monday is known, in the given month: the
-  // first Monday of that month in 2024, a leap year so February has its 29th.
-  const firstOfMonth = isoWeekday(2024, month, 1);
-  const monday = 1 + ((8 - firstOfMonth) % 7);
+  // first Monday of that month in 2024, a leap year so February has its 29th,
+  // after the 1st — Monday's early hours are Sunday's night, and on the 1st
+  // that night belongs to the month before.
+  const secondOfMonth = isoWeekday(2024, month, 2);
+  const monday = 2 + ((8 - secondOfMonth) % 7);
   const grid: number[][] = [];
   for (let d = 0; d < 7; d++) {
     const date = new Date(Date.UTC(2024, month - 1, monday + d));

@@ -40,6 +40,15 @@ describe("toVehicleData", () => {
     expect(stale.drive_state?.speed).toBeNull();
   });
 
+  it("keeps a fresh heading from an upload that carried no speed", () => {
+    const view = viewOf(ioniq5({ sentAt: T, heading: 135 }));
+    delete view.speedKmh;
+    const v = toVehicleData(view, { vin: "V", at: T });
+    expect(v.drive_state?.speed).toBeNull();
+    expect(v.drive_state?.heading).toBe(135);
+    expect(toVehicleData(view, { vin: "V", at: T + MOTION_STALE_MS + 1 }).drive_state?.heading).toBeNull();
+  });
+
   it("charges with no power and no energy figure, rather than a guessed one", () => {
     const v = data({ plugin: "connected", status: "fastCharging", charging: true, remainTime: 25 });
     expect(v.charge_state).toMatchObject({

@@ -714,7 +714,9 @@ function variantSpec(
         : rawDriveCode === "L"
           ? model === "Y"
             ? "F"
-            : rawDriveCode
+            : model === "3"
+              ? "C"
+              : rawDriveCode
           : rawDriveCode;
 
   if (model === "3") {

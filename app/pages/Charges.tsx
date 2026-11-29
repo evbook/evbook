@@ -131,7 +131,17 @@ export function ChargesPage() {
       <PageHeader
         title="Charges"
         description="Every charging session, what it added and what it cost."
-        actions={<CarSwitcher cars={cars} value={carId} onChange={choose} />}
+        actions={
+          <CarSwitcher
+            cars={cars}
+            value={carId}
+            onChange={(id) => {
+              choose(id);
+              // Another car's list starts at its first page, not this one's tenth.
+              setFilters({ page: 0 });
+            }}
+          />
+        }
       />
 
       <FilterPanel
@@ -352,7 +362,7 @@ export function ChargesPage() {
           <Button
             variant="outline"
             size="sm"
-            disabled={rows.length < PAGE_SIZE}
+            disabled={rows.length < PAGE_SIZE || (totals != null && (filters.page + 1) * PAGE_SIZE >= totals.count)}
             onClick={() => setFilters((current) => ({ page: current.page + 1 }))}
           >
             Next

@@ -34,6 +34,18 @@ describe("authentication", () => {
     expect(res.status).toBe(401);
   });
 
+  it("answers a body that is JSON but not an object as a wrong password, not a crash", async () => {
+    for (const body of ["null", "[]", "42", '{"password":7}']) {
+      const res = await SELF.fetch("https://x/api/v1/auth/login", { method: "POST", body });
+      expect(res.status, body).toBe(401);
+    }
+  });
+
+  it("refuses Tesla tokens sent as a JSON null", async () => {
+    const cookie = await login();
+    expect((await authed(cookie, "/api/v1/auth/tesla", { method: "POST", body: "null" })).status).toBe(400);
+  });
+
   it("guards every data endpoint", async () => {
     for (const path of ["/api/v1/cars", "/api/v1/settings", "/api/v1/summaries", "/api/v1/cars/1/settings"]) {
       const res = await SELF.fetch(`https://x${path}`);

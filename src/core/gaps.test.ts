@@ -43,6 +43,18 @@ describe("finding what happened while nothing was reading", () => {
     expect(found).toEqual([]);
   });
 
+  it("is not blinded by a zero-length event, whose end sorts before its start", () => {
+    // An abandoned charge closed with no samples ends where it starts.
+    const found = findHiddenEvents([
+      parked(T, 1000, 80),
+      end("charge", 3, "end", parked(T + H, 1000, 80)),
+      end("charge", 3, "start", parked(T + H, 1000, 80)),
+      parked(T + 2 * H, 1000, 80),
+      parked(T + 4 * H, 1040, 70),
+    ]);
+    expect(found).toEqual([expect.objectContaining({ kind: "drive", km: 40 })]);
+  });
+
   it("ignores noise: rounding, nudges, and a point or two of state of charge", () => {
     expect(findHiddenEvents([parked(T, 1000, 80), parked(T + H, 1000.3, 82)])).toEqual([]);
   });

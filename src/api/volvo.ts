@@ -6,6 +6,7 @@ import type { AppEnv } from "../platform/env";
 import type { AccountDto, VolvoCredentialsInput } from "@shared/api-types";
 import type { AccountAdapter } from "./accountAdapter";
 import { DEMO_REFUSAL, isDemo } from "./demo";
+import { jsonObject, stringField } from "./jsonBody";
 
 /**
  * Connecting a Volvo: the application's credentials, the Volvo ID consent
@@ -22,6 +23,9 @@ import { DEMO_REFUSAL, isDemo } from "./demo";
 const STATE_COOKIE = "evbook_volvo_state";
 const CALLBACK_PATH = "/api/v1/auth/volvo/callback";
 
+/** A host name or address with an optional port: nothing that could end the authority. */
+const FORWARDED_HOST = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
+
 /**
  * The callback URL to register on the developer portal and to send Volvo,
  * which must match byte for byte. On Workers the request URL is the public one;
@@ -29,9 +33,33 @@ const CALLBACK_PATH = "/api/v1/auth/volvo/callback";
  */
 export function redirectUriOf(req: Request): string {
   const url = new URL(req.url);
-  const host = req.headers.get("x-forwarded-host") ?? url.host;
-  const proto = req.headers.get("x-forwarded-proto") ?? url.protocol.replace(/:$/, "");
+  // The first entry is the hop nearest the browser; a value that is not a
+  // scheme or a host name is not one a proxy wrote, and the request's own stands.
+  const first = (name: string) => req.headers.get(name)?.split(",")[0]?.trim();
+  const forwardedHost = first("x-forwarded-host");
+  const forwardedProto = first("x-forwarded-proto")?.toLowerCase();
+  const host = forwardedHost && FORWARDED_HOST.test(forwardedHost) ? forwardedHost : url.host;
+  const proto =
+    forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : url.protocol.replace(/:$/, "");
   return `${proto}://${host}${CALLBACK_PATH}`;
+}
+
+/** The credentials form, keeping only fields of the types the actor reads. */
+function credentialsInput(body: Record<string, unknown>): VolvoCredentialsInput {
+  const scopes = body.scopes;
+  const mode = stringField(body, "mode");
+  return {
+    mode: mode === "own" || mode === "linked" ? mode : undefined,
+    clientId: stringField(body, "clientId"),
+    clientSecret: stringField(body, "clientSecret"),
+    apiKey: stringField(body, "apiKey"),
+    scopes:
+      typeof scopes === "string" || scopes === null
+        ? scopes
+        : Array.isArray(scopes)
+          ? scopes.filter((s): s is string => typeof s === "string")
+          : undefined,
+  };
 }
 
 /** Back to the Volvo connect page, which shows the outcome and what to do about it. */
@@ -117,8 +145,7 @@ export const volvoRoutes = new Hono<{ Bindings: AppEnv }>()
 
   .put("/volvo/credentials", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const body = await c.req.json<VolvoCredentialsInput>().catch((): VolvoCredentialsInput => ({}));
-    const result = await c.env.actors.volvo().setCredentials(body);
+    const result = await c.env.actors.volvo().setCredentials(credentialsInput(await jsonObject(c.req)));
     if (!result.ok) return c.json({ error: "invalid_credentials", message: result.error }, 422);
     return c.json(await c.env.actors.volvo().status());
   })

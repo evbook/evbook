@@ -3,30 +3,53 @@ import { decryptString, encryptString, safeEqual, signSession, verifySession } f
 
 describe("session cookies", () => {
   it("round-trips a valid session", async () => {
-    const cookie = await signSession("secret", Date.now() + 60_000);
-    expect(await verifySession("secret", cookie)).toBe(true);
+    const cookie = await signSession("secret", "password", Date.now() + 60_000);
+    expect(await verifySession("secret", "password", cookie)).toBe(true);
   });
 
   it("rejects expired sessions", async () => {
-    const cookie = await signSession("secret", Date.now() - 1);
-    expect(await verifySession("secret", cookie)).toBe(false);
+    const cookie = await signSession("secret", "password", Date.now() - 1);
+    expect(await verifySession("secret", "password", cookie)).toBe(false);
   });
 
   it("rejects tampered expiry", async () => {
-    const cookie = await signSession("secret", Date.now() + 60_000);
+    const cookie = await signSession("secret", "password", Date.now() + 60_000);
     const tampered = `${Date.now() + 999_999_999}.${cookie.split(".")[1]}`;
-    expect(await verifySession("secret", tampered)).toBe(false);
+    expect(await verifySession("secret", "password", tampered)).toBe(false);
   });
 
   it("rejects a different key", async () => {
-    const cookie = await signSession("secret", Date.now() + 60_000);
-    expect(await verifySession("other", cookie)).toBe(false);
+    const cookie = await signSession("secret", "password", Date.now() + 60_000);
+    expect(await verifySession("other", "password", cookie)).toBe(false);
+  });
+
+  it("signs every session out when the password changes", async () => {
+    const cookie = await signSession("secret", "password", Date.now() + 60_000);
+    expect(await verifySession("secret", "new password", cookie)).toBe(false);
+  });
+
+  it("is not a bare HMAC under ENCRYPTION_KEY", async () => {
+    // The key that encrypts the stored credentials signs nothing itself.
+    const expiresAt = Date.now() + 60_000;
+    const raw = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode("secret"),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", raw, new TextEncoder().encode(String(expiresAt))));
+    const b64 = btoa(String.fromCharCode(...sig))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replaceAll("=", "");
+    expect(await verifySession("secret", "password", `${expiresAt}.${b64}`)).toBe(false);
   });
 
   it("rejects garbage", async () => {
-    expect(await verifySession("secret", undefined)).toBe(false);
-    expect(await verifySession("secret", "")).toBe(false);
-    expect(await verifySession("secret", "abc.def")).toBe(false);
+    expect(await verifySession("secret", "password", undefined)).toBe(false);
+    expect(await verifySession("secret", "password", "")).toBe(false);
+    expect(await verifySession("secret", "password", "abc.def")).toBe(false);
   });
 });
 

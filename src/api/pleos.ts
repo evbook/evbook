@@ -13,6 +13,7 @@ import {
 } from "@shared/api-types";
 import { keyAccounts, type AccountAdapter } from "./accountAdapter";
 import { DEMO_REFUSAL, isDemo } from "./demo";
+import { jsonObject } from "./jsonBody";
 
 /**
  * Connecting a Hyundai, Kia or Genesis: the owner issues a personal key in
@@ -72,7 +73,7 @@ async function checkKey(input: PleosKeyInput): Promise<Checked> {
   return { ok: true, token: token.value, vehicles: vehicles.value };
 }
 
-function parseInput(body: Partial<PleosKeyInput>): PleosKeyInput | string {
+function parseInput(body: Record<string, unknown>): PleosKeyInput | string {
   if (!isPleosBrand(body.brand)) return "Choose Hyundai, Kia or Genesis.";
   const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
   const clientSecret = typeof body.clientSecret === "string" ? body.clientSecret.trim() : "";
@@ -181,7 +182,7 @@ export const pleosRoutes = new Hono<{ Bindings: AppEnv }>()
   /** A new key: checked with a token and the list of its cars, then stored and its cars logged. */
   .post("/pleos/keys", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const parsed = parseInput(await c.req.json<Partial<PleosKeyInput>>().catch(() => ({})));
+    const parsed = parseInput(await jsonObject(c.req));
     if (typeof parsed === "string") return c.json({ error: "invalid_request", message: parsed }, 400);
     const existing = await c.env.DB.prepare("SELECT account FROM pleos_keys WHERE brand = ? AND client_id = ?")
       .bind(parsed.brand, parsed.clientId)
@@ -234,7 +235,7 @@ export const pleosRoutes = new Hono<{ Bindings: AppEnv }>()
       .bind(account)
       .first<{ brand: string }>();
     if (!row || !isPleosBrand(row.brand)) return c.json({ error: "not_found" }, 404);
-    const body = await c.req.json<Partial<PleosKeyInput>>().catch((): Partial<PleosKeyInput> => ({}));
+    const body = await jsonObject(c.req);
     const parsed = parseInput({ ...body, brand: row.brand });
     if (typeof parsed === "string") return c.json({ error: "invalid_request", message: parsed }, 400);
     const other = await c.env.DB.prepare(

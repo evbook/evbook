@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
+import { queryNumber } from "./query";
 import {
   drivesDensity,
   drivesRoute,
@@ -13,23 +14,23 @@ import { readGlobalSettings } from "./settings";
 import type { SqlDatabase } from "../platform/ports";
 
 const Filters = z.object({
-  carId: z.coerce.number().int().optional(),
-  from: z.coerce.number().int().optional(),
-  to: z.coerce.number().int().optional(),
-  minDistanceKm: z.coerce.number().optional(),
-  maxDistanceKm: z.coerce.number().optional(),
-  minDurationMin: z.coerce.number().optional(),
-  maxDurationMin: z.coerce.number().optional(),
-  minConsumption: z.coerce.number().optional(),
-  maxConsumption: z.coerce.number().optional(),
-  startGeofenceId: z.coerce.number().int().optional(),
-  endGeofenceId: z.coerce.number().int().optional(),
+  carId: queryNumber(z.number().int()).optional(),
+  from: queryNumber(z.number().int()).optional(),
+  to: queryNumber(z.number().int()).optional(),
+  minDistanceKm: queryNumber(z.number()).optional(),
+  maxDistanceKm: queryNumber(z.number()).optional(),
+  minDurationMin: queryNumber(z.number()).optional(),
+  maxDurationMin: queryNumber(z.number()).optional(),
+  minConsumption: queryNumber(z.number()).optional(),
+  maxConsumption: queryNumber(z.number()).optional(),
+  startGeofenceId: queryNumber(z.number().int()).optional(),
+  endGeofenceId: queryNumber(z.number().int()).optional(),
   search: z.string().max(120).optional(),
   recorded: z.enum(["live", "reconstructed"]).optional(),
   sort: z.enum(["date", "distance", "duration", "speed", "consumption", "energy", "battery"]).default("date"),
   dir: z.enum(["asc", "desc"]).default("desc"),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-  offset: z.coerce.number().int().min(0).default(0),
+  limit: queryNumber(z.number().int().min(1).max(200)).default(50),
+  offset: queryNumber(z.number().int().min(0)).default(0),
 });
 
 function escapeXml(value: string): string {

@@ -239,6 +239,41 @@ describe("the MQTT publisher", () => {
     expect(t.last().ended).toBe(true);
   });
 
+  it("resolves reload only after a pass that read the settings it was called for", async () => {
+    let config: MqttConfig = ON;
+    let gate: Promise<void> | null = null;
+    const connections: FakeConnection[] = [];
+    control = startMqttPublisher({
+      config: async () => {
+        const read = config;
+        await gate;
+        return read;
+      },
+      source: { cars: async () => [] },
+      connect: (options) => {
+        const connection = new FakeConnection(options);
+        connections.push(connection);
+        return connection;
+      },
+      intervalMs: 60_000,
+    });
+    await settle();
+    expect(connections).toHaveLength(1);
+
+    // A pass has read the settings and is still going when Settings changes them.
+    let open!: () => void;
+    gate = new Promise((resolve) => (open = resolve));
+    const inFlight = control.reload();
+    await settle();
+    config = { ...ON, enabled: false };
+    const reloaded = control.reload();
+    open();
+    await reloaded;
+    expect(control.status().state).toBe("off");
+    expect(connections[0]?.ended).toBe(true);
+    await inFlight;
+  });
+
   it("says why when the settings cannot be read", async () => {
     const t = setup();
     await settle();

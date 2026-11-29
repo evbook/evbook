@@ -36,13 +36,29 @@ export const COUNTED_TABLES = [
 ] as const;
 
 /**
- * Longer than this open, and a drive, charge or install is not still happening.
+ * Longer than this open without a sample, and a drive, charge or install is not
+ * still happening. Measured from the last sample (see `lastHeard`), not the
+ * start: a Level 1 charge runs for two days, sampled all the while.
  *
  * Exported because three places have to agree on it: this card, the sweep that
  * closes what it finds (`db/repair`), and the History band, which must not let a
  * row this old go on painting itself over the present (`queries/stats`).
  */
 export const STALE_MS = 24 * 3_600_000;
+
+/**
+ * When an open span last heard from the car: its newest sample, or its start if
+ * it has none. An install has no samples of its own, so it is its start.
+ */
+export function lastHeard(table: string, alias: string): string {
+  if (table === "drives") {
+    return `COALESCE((SELECT MAX(date_at) FROM positions WHERE drive_id = ${alias}.id), ${alias}.start_date_at)`;
+  }
+  if (table === "charging_processes") {
+    return `COALESCE((SELECT MAX(date_at) FROM charges WHERE charging_process_id = ${alias}.id), ${alias}.start_date_at)`;
+  }
+  return `${alias}.start_date_at`;
+}
 
 /** At most this many listed; the count says how many there really are. */
 const LIST_LIMIT = 20;
@@ -83,7 +99,7 @@ function branch(opts: {
   const { alias } = opts;
   const newer = `EXISTS (SELECT 1 FROM ${opts.table} n
         WHERE n.car_id = ${alias}.car_id AND n.start_date_at > ${alias}.start_date_at)`;
-  const stale = opts.staleAfter ? ` OR ${alias}.start_date_at < ?1` : "";
+  const stale = opts.staleAfter ? ` OR ${lastHeard(opts.table, alias)} < ?1` : "";
 
   return `SELECT '${opts.kind}' AS kind, ${alias}.id AS id, ${alias}.car_id AS car_id,
                  ${alias}.start_date_at AS start_at, ${opts.label} AS label,
@@ -113,13 +129,15 @@ export async function dataHealth(db: SqlDatabase, carId?: number, now = Date.now
     The newest sample, and how it is found matters. `MAX(date_at)` with no car to
     pin it cannot use `positions_car_id_date_at` — the index is on (car_id, date_at)
     — so it was a second full scan of the biggest table in the database, on top of
-    the counts above. Ids are handed out in time order, which `drivesRoute` already
-    relies on for its stride sampling, so the last row by id is the newest sample and
-    costs one index seek. With a car to pin, `MAX` does use the index and stays.
+    the counts above. Nor is the last row by id the newest: an import writes years
+    of history after live logging began. So each car's newest, one index seek per
+    car, and the latest of those. With a car to pin, `MAX` uses the index directly.
   */
   const sample =
     carId === undefined
-      ? db.prepare("SELECT date_at AS at FROM positions ORDER BY id DESC LIMIT 1").first<{ at: number | null }>()
+      ? db
+          .prepare("SELECT MAX((SELECT MAX(date_at) FROM positions p WHERE p.car_id = c.id)) AS at FROM cars c")
+          .first<{ at: number | null }>()
       : db
           .prepare("SELECT MAX(date_at) AS at FROM positions WHERE car_id = ?")
           .bind(carId)

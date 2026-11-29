@@ -7,6 +7,7 @@ import surveysJson from "@shared/surveys.json";
 import type { AppEnv } from "../platform/env";
 import type { SqlDatabase } from "../platform/ports";
 import { readTelemetryLevel, recordEvent, reportError } from "../core/telemetry";
+import { DEMO_REFUSAL, isDemo } from "./demo";
 
 /**
  * The browser's side of telemetry: crash reports, the feedback box behind the
@@ -78,6 +79,12 @@ export async function surveyState(
 }
 
 export const telemetryRoutes = new Hono<{ Bindings: AppEnv }>()
+  // A demo's visitors are not its owner, and the client never asks them
+  // (Shell.tsx): nothing they send is the owner's telemetry to keep.
+  .use("/telemetry/*", async (c, next) => {
+    if (c.req.method !== "GET" && isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+    return next();
+  })
   /**
    * A crash the client caught. Answers 204 whatever the level says: whether
    * anything was recorded is the owner's setting speaking, not an error, and

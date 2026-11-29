@@ -146,13 +146,20 @@ export async function* inflate(
     },
   );
   const streamReader = stream.getReader();
+  let finished = false;
   try {
     for (;;) {
       const { done, value } = await streamReader.read();
-      if (done) return;
+      if (done) {
+        finished = true;
+        return;
+      }
       if (value) yield value as Uint8Array;
     }
   } finally {
+    // A caller that stops early (a detector reading one header line) leaves the
+    // pipe mid-flight: cancelling it is what stops the reads and lets the source go.
+    if (!finished) await streamReader.cancel().catch(() => {});
     streamReader.releaseLock();
   }
 }

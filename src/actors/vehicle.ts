@@ -78,6 +78,14 @@ const WATCHDOG_GRACE_MS = 60_000;
  */
 const NEXT_DUE_WRITE_SLACK_MS = 30_000;
 
+/**
+ * Whether the cron should leave a car to its alarm: one is armed, due within
+ * the cron's period, and not so far overdue that it has evidently been lost.
+ */
+export function alarmOwnsLoop(alarm: number | null, now: number): boolean {
+  return alarm !== null && alarm - now < CRON_PERIOD_MS && alarm > now - WATCHDOG_GRACE_MS;
+}
+
 /** What the poller needs to know about its car, read once per tick. */
 interface CarRow {
   eid: number | null;
@@ -118,15 +126,29 @@ function initialFsm(now: number): FsmData {
  * read of the car is its provider's poller's (actors/providerPoll.ts); this
  * class runs a pass, hands what it read to the reducer, executes the returned
  * effects against the database, and drives the polling loop on the alarm or
- * the cron. It names no provider. The runtime serializes
- * calls (a Durable Object on Cloudflare, a mutex on Node) — the FSM
- * read-modify-write depends on that.
+ * the cron. It names no provider.
+ *
+ * The FSM read-modify-write must not interleave. The Node runtime runs one
+ * call at a time, but a Durable Object only holds its input gate across
+ * storage: while a tick awaits a fetch, D1 or another object, workerd will
+ * deliver the next call — the cron's `pollDue` finding no alarm (workerd
+ * consumes it as the handler starts) would run a second tick on top. So every
+ * call that ticks or writes the state machine goes through `serially`.
  */
 export class VehicleActor {
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(
     protected readonly storage: ActorStorage,
     protected readonly env: AppEnv,
   ) {}
+
+  /** Run `fn` after every call queued before it has finished; a throw does not jam the queue. */
+  private serially<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
 
   private async carId(): Promise<number | null> {
     return (await this.storage.get<number>("carId")) ?? null;
@@ -154,7 +176,11 @@ export class VehicleActor {
   }
 
   /** Idempotent: registers the car and makes sure it is on one of the clocks. */
-  async ensureRunning(carId: number): Promise<void> {
+  ensureRunning(carId: number): Promise<void> {
+    return this.serially(() => this.ensureRunningNow(carId));
+  }
+
+  private async ensureRunningNow(carId: number): Promise<void> {
     await this.storage.put("carId", carId);
     const armed = (await this.storage.getAlarm()) !== null;
     const due = await this.storage.get<number>("nextDueAt");
@@ -163,7 +189,11 @@ export class VehicleActor {
   }
 
   /** Poll a polled provider's car now, forgetting why it stopped or waited — the owner just acted. */
-  async restartPolling(carId: number): Promise<void> {
+  restartPolling(carId: number): Promise<void> {
+    return this.serially(() => this.restartPollingNow(carId));
+  }
+
+  private async restartPollingNow(carId: number): Promise<void> {
     await this.storage.put("carId", carId);
     await this.poller(await this.carRow(carId))?.restart();
     await this.storage.delete("lastError");
@@ -175,13 +205,15 @@ export class VehicleActor {
    * reads those deadlines from D1 precisely so it does not have to wake every
    * object to ask, so this is only called when there is work to do.
    */
-  async pollDue(carId: number): Promise<void> {
-    await this.storage.put("carId", carId);
-    const alarm = await this.storage.getAlarm();
-    // A live alarm means the fast loop owns this car — driving, charging, or
-    // mid-wake. The cron's deadline is only a watchdog there; do not poll twice.
-    if (alarm !== null && alarm - Date.now() < CRON_PERIOD_MS) return;
-    await this.alarm();
+  pollDue(carId: number): Promise<void> {
+    return this.serially(async () => {
+      await this.storage.put("carId", carId);
+      // A live alarm means the fast loop owns this car — driving, charging, or
+      // mid-wake. The cron's deadline is only a watchdog there; do not poll
+      // twice. One long overdue was lost, and this is what heals it.
+      if (alarmOwnsLoop(await this.storage.getAlarm(), Date.now())) return;
+      await this.tickSafely();
+    });
   }
 
   /**
@@ -189,8 +221,11 @@ export class VehicleActor {
    * it back from storage: the deadline to clear lives in D1, and an object that
    * has never run — or was reset — would otherwise have no idea which row it is.
    */
-  async stop(carId: number): Promise<void> {
-    await this.unschedule(carId);
+  stop(carId: number): Promise<void> {
+    return this.serially(async () => {
+      await this.flushBuffer(this.repo(carId), true);
+      await this.unschedule(carId);
+    });
   }
 
   /**
@@ -257,7 +292,11 @@ export class VehicleActor {
   }
 
   /** Manual suspend — TeslaMate's PUT /api/car/:id/logging/suspend. */
-  async suspendLogging(): Promise<{ ok: boolean; reason?: string }> {
+  suspendLogging(): Promise<{ ok: boolean; reason?: string }> {
+    return this.serially(() => this.suspendLoggingNow());
+  }
+
+  private async suspendLoggingNow(): Promise<{ ok: boolean; reason?: string }> {
     const carId = await this.carId();
     if (carId === null) return { ok: false, reason: "Car is not being logged" };
     const provider = (await this.carRow(carId))?.provider;
@@ -276,6 +315,8 @@ export class VehicleActor {
     if (blocker) return { ok: false, reason: BLOCKER_MESSAGES[blocker] };
 
     const repo = this.repo(carId);
+    // Buffered rows first, so the suspend position is the last one written.
+    await this.flushBuffer(repo, true);
     await repo.insertPositions([{ driveId: null, attrs: createPosition(data.lastResponse) }]);
     const next: FsmState = { name: "suspended", prev: data.state };
     await this.storage.put("fsm", {
@@ -287,7 +328,11 @@ export class VehicleActor {
     return { ok: true };
   }
 
-  async resumeLogging(): Promise<{ ok: boolean }> {
+  resumeLogging(): Promise<{ ok: boolean }> {
+    return this.serially(() => this.resumeLoggingNow());
+  }
+
+  private async resumeLoggingNow(): Promise<{ ok: boolean }> {
     const carId = await this.carId();
     if (carId === null) return { ok: false };
     const data = await this.fsm();
@@ -301,7 +346,11 @@ export class VehicleActor {
    * User-commanded wake: the one place EVBook deliberately wakes the car rather
    * than avoiding it.
    */
-  async wake(): Promise<{ ok: boolean; reason?: string }> {
+  wake(): Promise<{ ok: boolean; reason?: string }> {
+    return this.serially(() => this.wakeNow());
+  }
+
+  private async wakeNow(): Promise<{ ok: boolean; reason?: string }> {
     const carId = await this.carId();
     if (carId === null) return { ok: false, reason: "Car is not being logged" };
     const car = await this.carRow(carId);
@@ -343,7 +392,11 @@ export class VehicleActor {
     return poller.send(this.polledCar(carId, car), command);
   }
 
-  async alarm(): Promise<void> {
+  alarm(): Promise<void> {
+    return this.serially(() => this.tickSafely());
+  }
+
+  private async tickSafely(): Promise<void> {
     try {
       await this.tick();
     } catch (error) {
@@ -361,6 +414,7 @@ export class VehicleActor {
     const repo = this.repo(carId);
     const settings = await repo.getCarSettings();
     if (!settings.enabled) {
+      await this.flushBuffer(repo, true);
       await this.unschedule(carId);
       return;
     }
@@ -449,20 +503,22 @@ export class VehicleActor {
     let nextState = decision.next;
     if (openedId !== null) nextState = resolvePendingId(nextState, openedId);
 
-    const isVehicleData = event?.type === "vehicle_data";
+    // A stale payload the reducer discarded is not a reading: nothing learnt from it.
+    const seen = decision.discarded ? null : event;
+    const isVehicleData = seen?.type === "vehicle_data";
     const next: FsmData = {
       state: nextState,
       lastUsedAt: decision.resetLastUsed ? now : data.lastUsedAt,
       lastStateChangeAt: decision.stateChanged ? now : data.lastStateChangeAt,
-      lastResponse: isVehicleData ? event.data : data.lastResponse,
-      onlineProbeStreak: this.nextProbeStreak(data, event),
-      ...quietReadings(data, event, now),
+      lastResponse: isVehicleData ? seen.data : data.lastResponse,
+      onlineProbeStreak: this.nextProbeStreak(data, seen),
+      ...quietReadings(data, seen, now),
     };
     await this.storage.put("fsm", next);
 
     if (isVehicleData) {
-      await this.maybeStorePositionHeartbeat(repo, next, event.data);
-      await this.maybeStoreTyreReading(repo, event.data);
+      await this.maybeStorePositionHeartbeat(repo, next, seen.data);
+      await this.maybeStoreTyreReading(repo, seen.data);
     }
 
     if (!opts.defer) {

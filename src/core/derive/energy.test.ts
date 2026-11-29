@@ -114,6 +114,21 @@ describe("energy used", () => {
     expect(calculateEnergyUsed(rows)).toBeCloseTo(2.5, 2);
   });
 
+  it("uses charger_power, not the reported phase count, when the phases are inconclusive", () => {
+    // Too short to determine phases; a US split-phase charger reporting 2 phases
+    // at 240 V / 32 A is 7.68 kW, not 15.36.
+    const rows = samples(4, { charger_phases: 2, charger_voltage: 240, charger_actual_current: 32, charger_power: 8 });
+    expect(calculateEnergyUsed(rows)).toBeCloseTo(8 * (3 / 60), 2);
+  });
+
+  it("uses charger_power where a sample has no current or voltage", () => {
+    const rows = samples(20, { charger_power: 11 });
+    rows[10]!.charger_actual_current = null;
+    rows[11]!.charger_voltage = null;
+    const perMinute = (16 * 230 * 3) / 1000 / 60;
+    expect(calculateEnergyUsed(rows)).toBeCloseTo(17 * perMinute + 2 * (11 / 60), 2);
+  });
+
   it("ignores samples that would contribute negative energy", () => {
     const rows = samples(4, { charger_phases: null, charger_power: 50 });
     rows[2]!.charger_power = -50;

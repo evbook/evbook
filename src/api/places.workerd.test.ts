@@ -42,5 +42,8 @@ describe("place API", () => {
     const cookie = await login();
     expect((await authed(cookie, "/api/v1/place?lat=91&lon=0")).status).toBe(400);
     expect((await authed(cookie, "/api/v1/place?lat=abc&lon=0")).status).toBe(400);
+    // Number("") is 0: empty parameters must not ask the geocoder about (0, 0).
+    expect((await authed(cookie, "/api/v1/place?lat=&lon=")).status).toBe(400);
+    expect((await authed(cookie, "/api/v1/place")).status).toBe(400);
   });
 });

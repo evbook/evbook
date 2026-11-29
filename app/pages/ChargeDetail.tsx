@@ -440,7 +440,11 @@ export function ChargeDetailPage() {
 
       <StatTiles
         stats={[
-          { label: "Energy added", value: u.energy(c.energyAddedKwh), hint: `${u.energy(c.energyUsedKwh)} drawn` },
+          {
+            label: "Energy added",
+            value: u.energy(c.energyAddedKwh),
+            hint: c.energyUsedKwh != null ? `${u.energy(c.energyUsedKwh)} drawn` : undefined,
+          },
           { label: "Duration", value: eventDuration(c, u.duration) },
           {
             label: "Battery",
@@ -573,7 +577,7 @@ export function ChargeDetailPage() {
             <CarMap latitude={c.latitude} longitude={c.longitude} className="h-full min-h-56 w-full" zoom={14} />
           </Card>
         )}
-        <CostEditor charge={c} currency={units.currency} />
+        <CostEditor key={c.id} charge={c} currency={units.currency} />
       </div>
     </div>
   );

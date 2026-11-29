@@ -15,6 +15,8 @@ interface DumpTable {
   name: string;
   /** Column to scope to one car, when the table has one. */
   carColumn: string | null;
+  /** How to scope to one car a table that reaches it through a parent instead. */
+  carScope?: string;
   /** Rows that may already exist on the target. */
   ignoreConflicts?: boolean;
 }
@@ -29,7 +31,12 @@ const TABLES: DumpTable[] = [
   { name: "drives", carColumn: "car_id" },
   { name: "positions", carColumn: "car_id" },
   { name: "charging_processes", carColumn: "car_id" },
-  { name: "charges", carColumn: null },
+  // Only the sessions dumped above: another car's would point at none.
+  {
+    name: "charges",
+    carColumn: null,
+    carScope: "charging_process_id IN (SELECT id FROM charging_processes WHERE car_id = ?)",
+  },
   { name: "states", carColumn: "car_id" },
   { name: "updates", carColumn: "car_id" },
 ];
@@ -57,10 +64,10 @@ export async function dumpSql(sqlite: DatabaseSync, carId: number, path: string)
     );
     if (columns.length === 0) continue;
 
-    const where = table.carColumn ? `WHERE ${table.carColumn} = ?` : "";
+    const scope = table.carColumn ? `${table.carColumn} = ?` : table.carScope;
     const rows = sqlite
-      .prepare(`SELECT ${columns.map(quoteIdentifier).join(", ")} FROM ${table.name} ${where}`)
-      .all(...(table.carColumn ? [carId] : [])) as Record<string, unknown>[];
+      .prepare(`SELECT ${columns.map(quoteIdentifier).join(", ")} FROM ${table.name} ${scope ? `WHERE ${scope}` : ""}`)
+      .all(...(scope ? [carId] : [])) as Record<string, unknown>[];
     if (rows.length === 0) continue;
 
     const prefix = `INSERT ${table.ignoreConflicts ? "OR IGNORE " : ""}INTO ${table.name} (${columns

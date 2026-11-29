@@ -15,7 +15,9 @@ import { latestTyreReading } from "../db/queries/tyres";
  *   - live summaries are synthesized from the database's latest samples
  *     instead of asking a Vehicle Durable Object that has never polled;
  *   - endpoints that talk to the Tesla API (wake, navigation, discovery,
- *     token sign-in, logging control, imports) answer `demo_mode` instead;
+ *     token sign-in, logging control, imports) answer `demo_mode` instead, as
+ *     do the writes that reach past the database: switching a car's logging
+ *     on or off, the MQTT broker, the telemetry level and telemetry reports;
  *   - the cron never wakes a logger.
  *
  * Reads — and writes that only touch the local database, like geofences,

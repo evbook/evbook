@@ -315,14 +315,15 @@ export async function chargingStats(
 
   // Average DC power at each 10 % of the pack. Restricted to samples that were
   // actually delivering, so the idle minutes at either end of a session do not drag
-  // the curve down.
+  // the curve down. DC is DC_SESSION's positive evidence: a missing phase count is
+  // common on AC too.
   const curve = await db
     .prepare(
       `SELECT (ch.battery_level / 10) * 10 AS band, AVG(ch.charger_power) AS avg_power, COUNT(*) AS samples
        FROM charges ch
        JOIN charging_processes cp ON cp.id = ch.charging_process_id
        WHERE ${cpWhere} AND ch.battery_level IS NOT NULL AND ch.charger_power > 0
-         AND ch.charger_phases IS NULL
+         AND ${DC_SESSION}
        GROUP BY band ORDER BY band`,
     )
     .bind(...params)
@@ -961,32 +962,38 @@ export async function batteryHealth(
   // trusting, the level the session opened on, and whether the heater ever ran.
   // `MIN(date_at)` is the lone aggregate in the tick CTE, so SQLite's bare
   // columns read from that earliest row — the moment the pack first showed each
-  // level.
+  // level. The heater is read from every sample, not those bare first rows: one
+  // that came on part-way through a percent would otherwise go unseen.
   const ticks = await db
     .prepare(
       `WITH tick AS (
          SELECT charging_process_id AS pid, battery_level AS level, MIN(date_at) AS at,
-                charge_energy_added AS energy, usable_battery_level AS usable,
-                battery_heater_on AS heater_on, battery_heater AS heater_alt
+                charge_energy_added AS energy, usable_battery_level AS usable
          FROM charges
          WHERE charging_process_id IN (SELECT id FROM charging_processes WHERE ${HEALTH_ELIGIBLE})
            AND battery_level IS NOT NULL
          GROUP BY charging_process_id, battery_level
        ),
+       heat AS (
+         SELECT charging_process_id AS pid,
+                MAX(MAX(COALESCE(battery_heater_on, 0), COALESCE(battery_heater, 0))) AS heated
+         FROM charges
+         WHERE charging_process_id IN (SELECT id FROM charging_processes WHERE ${HEALTH_ELIGIBLE})
+         GROUP BY charging_process_id
+       ),
        marked AS (
          SELECT tick.*,
                 ROW_NUMBER() OVER (PARTITION BY pid ORDER BY level) AS rn,
-                COUNT(*) OVER (PARTITION BY pid) AS n,
-                MAX(MAX(COALESCE(heater_on, 0), COALESCE(heater_alt, 0)))
-                  OVER (PARTITION BY pid) AS heated
+                COUNT(*) OVER (PARTITION BY pid) AS n
          FROM tick
        )
        SELECT lo.pid AS pid, head.level AS start_level, head.usable AS start_usable,
               lo.level AS from_level, lo.energy AS from_energy,
-              hi.level AS to_level, hi.energy AS to_energy, lo.heated AS heated
+              hi.level AS to_level, hi.energy AS to_energy, COALESCE(heat.heated, 0) AS heated
        FROM marked lo
        JOIN marked head ON head.pid = lo.pid AND head.rn = 1
        JOIN marked hi ON hi.pid = lo.pid AND hi.rn = hi.n - 1
+       LEFT JOIN heat ON heat.pid = lo.pid
        WHERE lo.rn = 2`,
     )
     .bind(opts.carId)
@@ -1093,13 +1100,15 @@ export async function vampireDrain(
   const rangeCol = opts.preferredRange === "ideal" ? "ideal_battery_range_km" : "rated_battery_range_km";
 
   // Idle stretches are the gaps between consecutive drives, ignoring any gap
-  // that contains a charge (which would mask the drain).
+  // that contains a charge (which would mask the drain). The stretch's last
+  // range is the latest reading that has one up to the next drive's start: a
+  // drive whose origin was reconstructed starts at a synthetic position with
+  // no range, and the parked reading it was copied from stands in.
   const rows = await db
     .prepare(
       `WITH ends AS (
          SELECT d.id, d.end_date_at AS from_at, d.end_position_id,
-                LEAD(d.start_date_at) OVER (ORDER BY d.start_date_at) AS to_at,
-                LEAD(d.start_position_id) OVER (ORDER BY d.start_date_at) AS next_position_id
+                LEAD(d.start_date_at) OVER (ORDER BY d.start_date_at, d.id) AS to_at
          FROM drives d WHERE d.car_id = ?1 AND d.end_date_at IS NOT NULL
        )
        SELECT e.from_at, e.to_at,
@@ -1108,7 +1117,11 @@ export async function vampireDrain(
               p1.latitude, p1.longitude
        FROM ends e
        JOIN positions p1 ON p1.id = e.end_position_id
-       JOIN positions p2 ON p2.id = e.next_position_id
+       JOIN positions p2 ON p2.id = (
+         SELECT p.id FROM positions p
+         WHERE p.car_id = ?1 AND p.date_at > e.from_at AND p.date_at <= e.to_at AND p.${rangeCol} IS NOT NULL
+         ORDER BY p.date_at DESC LIMIT 1
+       )
        WHERE e.to_at IS NOT NULL
          AND (e.to_at - e.from_at) >= ?2
          AND p1.${rangeCol} IS NOT NULL AND p2.${rangeCol} IS NOT NULL
@@ -1350,7 +1363,8 @@ export async function updateHistory(db: SqlDatabase, carId?: number): Promise<Up
     .all<{ id: number; car_id: number; start_date_at: number; end_date_at: number; version: string | null }>();
 
   return rows.results.map((r, index, all) => {
-    const previous = all[index + 1];
+    // The same car's previous install: with every car listed, the next row may be another's.
+    const previous = all.slice(index + 1).find((p) => p.car_id === r.car_id);
     return {
       id: r.id,
       carId: r.car_id,

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
-import { closeAbandonedSessions, repairDriveOrigins } from "./repair";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeAbandonedSessions, repairDriveOrigins, repairMissingAddresses } from "./repair";
 import { WAKE_WINDOW_MS } from "../core/driveOrigin";
 
 /**
@@ -117,6 +117,26 @@ describe("closing abandoned sessions", () => {
     const row = await charge(id);
     expect(row!.end_date_at).toBe(LAST_YEAR + 20 * 60_000);
     expect(row!.charge_energy_added).toBeGreaterThan(0);
+  });
+
+  it("leaves a two-day Level 1 charge that is still being sampled alone", async () => {
+    const id = await openCharge(NOW - 30 * HOUR, 2);
+    await env.DB.prepare(
+      "INSERT INTO charges (charging_process_id, date_at, battery_level, charge_energy_added, charger_power, " +
+        "ideal_battery_range_km) VALUES (?, ?, 70, 40, 1, 300)",
+    )
+      .bind(id, NOW - 10 * 60_000)
+      .run();
+
+    expect(await closeAbandonedSessions(env.DB, env.NOMINATIM_HOST, NOW)).toEqual({ closed: 0 });
+    expect((await charge(id))!.end_date_at).toBeNull();
+  });
+
+  it("closes a charge that has gone a day without a sample", async () => {
+    const id = await openCharge(NOW - 30 * HOUR, 3);
+
+    expect(await closeAbandonedSessions(env.DB, env.NOMINATIM_HOST, NOW)).toEqual({ closed: 1 });
+    expect((await charge(id))!.end_date_at).toBe(NOW - 30 * HOUR + 2 * 60_000);
   });
 
   it("collapses a charge that logged nothing to the instant it opened", async () => {
@@ -321,5 +341,48 @@ describe("drive origin sweep", () => {
     expect(await cursor()).toBe(ids[1]);
     expect(await repairDriveOrigins(env.DB, env.NOMINATIM_HOST)).toEqual({ examined: 1, repaired: 1 });
     expect(await cursor()).toBe(0);
+  });
+});
+
+describe("address repair", () => {
+  beforeEach(reset);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("spaces every geocoding request, the address and the POI lookup alike", { timeout: 20_000 }, async () => {
+    const at: number[] = [];
+    vi.stubGlobal("fetch", () => {
+      at.push(Date.now());
+      // A bare town: no road, no name, so the POI layer is asked too.
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            osm_id: 77,
+            osm_type: "relation",
+            lat: "52.5",
+            lon: "13.4",
+            name: "",
+            display_name: "Somewhere",
+            address: { city: "Somewhere", country: "Germany" },
+          }),
+      } as Response);
+    });
+    const start = await env.DB.prepare(
+      "INSERT INTO positions (car_id, date_at, latitude, longitude) VALUES (?, ?, 52.5, 13.4) RETURNING id",
+    )
+      .bind(CAR_ID, LAST_YEAR)
+      .first<{ id: number }>();
+    await env.DB.prepare(
+      "INSERT INTO drives (car_id, start_date_at, end_date_at, start_position_id, end_position_id) VALUES (?, ?, ?, ?, ?)",
+    )
+      .bind(CAR_ID, LAST_YEAR, LAST_YEAR + HOUR, start!.id, start!.id)
+      .run();
+
+    await repairMissingAddresses(env.DB, "http://geocoder.test");
+
+    expect(at.length).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(1_000);
   });
 });

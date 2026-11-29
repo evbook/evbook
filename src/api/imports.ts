@@ -189,6 +189,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
   .delete("/imports/history/:id", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
     const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id)) return c.json({ error: "invalid_id" }, 400);
     const row = await c.env.DB.prepare("SELECT id, status FROM imports WHERE id = ?")
       .bind(id)
       .first<{ id: number; status: string }>();
@@ -237,7 +238,7 @@ async function receive(
       total += value.byteLength;
       if (total > MAX_UPLOAD_BYTES || already + total > MAX_TOTAL_BYTES) {
         await reader.cancel();
-        await stub.cancel();
+        await stub.discard();
         return {
           error: "too_large",
           message:
@@ -253,13 +254,13 @@ async function receive(
     }
     await flush();
   } catch (error) {
-    await stub.cancel();
+    await stub.discard();
     const message = error instanceof Error ? error.message : String(error);
     return { error: "upload_failed", message, status: 400 };
   }
 
   if (total === 0) {
-    await stub.cancel();
+    await stub.discard();
     return { error: "empty_body", message: "The upload was empty.", status: 400 };
   }
   return { total };

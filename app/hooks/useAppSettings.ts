@@ -42,14 +42,19 @@ export function useAppSettings() {
  * cron, so this is a cheap read of what it already knows. Kept for an hour,
  * because the answer changes at most daily and every page mounts the shell.
  */
-export function useVersion({ watch = false }: { watch?: boolean } = {}) {
+export function useVersion({
+  watch = false,
+}: {
+  /** Whether to keep asking; a function is handed each answer, so it can say when to stop. */
+  watch?: boolean | ((info: VersionInfoDto | undefined) => boolean);
+} = {}) {
   return useQuery({
     queryKey: ["version"],
     queryFn: () => api<VersionInfoDto>("/api/v1/version"),
     staleTime: 60 * 60_000,
     // `watch` is somebody waiting for an update to land (hooks/useUpdateFlow.ts):
     // only then is it worth asking again before the hour is up.
-    refetchInterval: watch ? 5000 : false,
+    refetchInterval: (query) => ((typeof watch === "function" ? watch(query.state.data) : watch) ? 5000 : false),
   });
 }
 

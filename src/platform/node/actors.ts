@@ -51,6 +51,9 @@ const DRAIN_TIMEOUT_MS = 10_000;
 /** Backoff before re-running an alarm handler that threw, like workerd's retry. */
 const ALARM_RETRY_MS = 30_000;
 
+/** setTimeout's ceiling (2^31 - 1 ms, ~24.8 days); a longer delay fires at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 export interface NodeActors extends Actors {
   /** Re-arms timers from `actor_alarms`; call once at boot, after migrations. */
   recoverAlarms(): void;
@@ -125,6 +128,8 @@ class Host {
   /** The mutex: the resolved tail of everything this actor has been asked to do. */
   private tail: Promise<unknown> = Promise.resolve();
   timer: NodeJS.Timeout | null = null;
+  /** Bumped by every setAlarm/deleteAlarm, so `fire` can tell whether the handler touched the alarm. */
+  alarmWrites = 0;
   readonly actor: { alarm(): Promise<void> };
 
   constructor(
@@ -190,7 +195,8 @@ class Runtime {
   armTimer(host: Host, scheduledAt: number): void {
     if (host.timer) clearTimeout(host.timer);
     if (this.draining) return;
-    const delay = Math.max(0, scheduledAt - Date.now());
+    // Clamped: a far-off alarm wakes early, and `fire` re-arms it for the rest.
+    const delay = Math.min(MAX_TIMER_MS, Math.max(0, scheduledAt - Date.now()));
     // Referenced on purpose: an armed alarm (an import slice, a token refresh)
     // is work the process must stay alive for on an otherwise idle server.
     host.timer = setTimeout(() => this.fire(host), delay);
@@ -202,8 +208,9 @@ class Runtime {
       const row = this.sqlite.prepare("SELECT scheduled_at FROM actor_alarms WHERE actor = ?").get(host.key) as
         { scheduled_at: number } | undefined;
       if (!row) return; // deleted while this was queued behind another call
-      if (row.scheduled_at > Date.now() + 500) {
-        // Moved while this was queued; fire when it actually falls due.
+      if (row.scheduled_at > Date.now()) {
+        // Moved while this was queued, or a far-off alarm's clamped timer:
+        // fire when it actually falls due, never early, as workerd does.
         this.armTimer(host, row.scheduled_at);
         return;
       }
@@ -213,18 +220,21 @@ class Runtime {
       // recoverAlarms() re-runs the tick at the next boot — the same replay a
       // Durable Object gets from workerd retrying a killed alarm. (Handlers
       // must not read getAlarm() and expect null — see the port contract.)
-      const firedAt = row.scheduled_at;
+      // Whether the handler set or deleted the alarm is counted, not read off
+      // the row: one that re-arms for the very same millisecond leaves the
+      // row looking untouched.
+      const writes = host.alarmWrites;
       try {
         await host.actor.alarm();
-        this.sqlite.prepare("DELETE FROM actor_alarms WHERE actor = ? AND scheduled_at = ?").run(host.key, firedAt);
+        if (host.alarmWrites === writes) {
+          this.sqlite.prepare("DELETE FROM actor_alarms WHERE actor = ?").run(host.key);
+        }
       } catch (error) {
         console.error(`[actors] ${host.key} alarm failed:`, error);
-        const still = this.sqlite.prepare("SELECT scheduled_at FROM actor_alarms WHERE actor = ?").get(host.key) as
-          { scheduled_at: number } | undefined;
         // The handler blew up before rescheduling anything: retry the way
         // workerd would, with a short backoff. If it managed to re-arm (the
         // auth and import actors schedule their own retries), leave that be.
-        if (still && still.scheduled_at === firedAt) this.armTimer(host, Date.now() + ALARM_RETRY_MS);
+        if (host.alarmWrites === writes) this.armTimer(host, Date.now() + ALARM_RETRY_MS);
       }
     });
   }
@@ -244,7 +254,13 @@ class Runtime {
       host.timer = null;
     }
     const drains = [...this.hosts.values()].map((host) => host.settled());
-    await Promise.race([Promise.all(drains), new Promise((resolve) => setTimeout(resolve, DRAIN_TIMEOUT_MS))]);
+    let timeout: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.all(drains),
+      new Promise((resolve) => (timeout = setTimeout(resolve, DRAIN_TIMEOUT_MS))),
+    ]);
+    // Or it holds the process open for the full ten seconds after a quick drain.
+    clearTimeout(timeout);
   }
 }
 
@@ -252,7 +268,8 @@ class Runtime {
  * `ActorStorage` over the `actor_kv` / `actor_alarms` tables. Methods are
  * async in signature and synchronous inside — under the actor mutex that makes
  * every read-modify-write trivially atomic, and a multi-key `put` never
- * interleaves with anything.
+ * interleaves with anything. A multi-key write also runs in a savepoint, so one
+ * that fails part-way leaves none of its keys written, as on Cloudflare.
  *
  * Values round-trip through JSON rather than the structured clone Durable
  * Objects use. The difference (dropped `undefined` properties, no Map/Set/Date)
@@ -284,11 +301,17 @@ class SqliteActorStorage implements ActorStorage {
       "INSERT INTO actor_kv (actor, key, kind, value) VALUES (?, ?, ?, ?) " +
         "ON CONFLICT (actor, key) DO UPDATE SET kind = excluded.kind, value = excluded.value",
     );
+    const remove = this.sqlite.prepare("DELETE FROM actor_kv WHERE actor = ? AND key = ?");
     const entries = typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
-    for (const [key, entry] of Object.entries(entries)) {
-      if (entry instanceof Uint8Array) upsert.run(this.key, key, "bytes", entry);
-      else upsert.run(this.key, key, "json", JSON.stringify(entry));
-    }
+    this.atomically(() => {
+      for (const [key, entry] of Object.entries(entries)) {
+        if (entry instanceof Uint8Array) upsert.run(this.key, key, "bytes", entry);
+        // JSON has no undefined, and the column no NULL: storing it reads back
+        // as undefined, which is what a missing key reads as.
+        else if (entry === undefined) remove.run(this.key, key);
+        else upsert.run(this.key, key, "json", JSON.stringify(entry));
+      }
+    });
   }
 
   delete(key: string): Promise<boolean>;
@@ -297,8 +320,21 @@ class SqliteActorStorage implements ActorStorage {
     const remove = this.sqlite.prepare("DELETE FROM actor_kv WHERE actor = ? AND key = ?");
     if (typeof keyOrKeys === "string") return remove.run(this.key, keyOrKeys).changes > 0;
     let removed = 0;
-    for (const key of keyOrKeys) removed += Number(remove.run(this.key, key).changes);
+    this.atomically(() => {
+      for (const key of keyOrKeys) removed += Number(remove.run(this.key, key).changes);
+    });
     return removed;
+  }
+
+  private atomically(write: () => void): void {
+    this.sqlite.exec("SAVEPOINT actor_storage");
+    try {
+      write();
+      this.sqlite.exec("RELEASE actor_storage");
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK TO actor_storage; RELEASE actor_storage");
+      throw error;
+    }
   }
 
   /** Key-value pairs only — like Cloudflare's, this does NOT clear the alarm. */
@@ -326,11 +362,13 @@ class SqliteActorStorage implements ActorStorage {
           "ON CONFLICT (actor) DO UPDATE SET scheduled_at = excluded.scheduled_at",
       )
       .run(this.key, scheduledTime);
+    this.host.alarmWrites++;
     this.runtime.armTimer(this.host, scheduledTime);
   }
 
   async deleteAlarm(): Promise<void> {
     this.sqlite.prepare("DELETE FROM actor_alarms WHERE actor = ?").run(this.key);
+    this.host.alarmWrites++;
     if (this.host.timer) {
       clearTimeout(this.host.timer);
       this.host.timer = null;

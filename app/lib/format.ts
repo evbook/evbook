@@ -127,9 +127,22 @@ export function dayAndTime(at: number | null | undefined, timezone: string, now 
   if (at == null) return "–";
   const day = toDateInput(at, timezone);
   const time = timeOnly(at, timezone);
-  if (day === toDateInput(now, timezone)) return `Today, ${time}`;
-  if (day === toDateInput(now - 86_400_000, timezone)) return `Yesterday, ${time}`;
+  const today = toDateInput(now, timezone);
+  if (day === today) return `Today, ${time}`;
+  if (day === dayBefore(today)) return `Yesterday, ${time}`;
   return dateOnly(at, timezone);
+}
+
+/**
+ * The calendar day before a "YYYY-MM-DD", counted on the calendar rather than
+ * as 24 hours back from now: a day with a clock change in it is 23 or 25 hours
+ * long, and subtracting a fixed day from the instant lands on the wrong date for
+ * the hour either side of midnight.
+ */
+function dayBefore(day: string): string {
+  // Noon UTC on the day, less 24 hours: noon to noon never crosses a date
+  // twice, and UTC has no clock changes to trip over.
+  return new Date(Date.parse(`${day}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
 
 /**
@@ -222,7 +235,10 @@ export function eventDateline(event: Bounded, timezone: string): string {
       true,
     );
   }
-  return `${dateTimeSpan(event.startAt, event.startSpan, timezone)} – ${timeSpan(event.endAt, event.endSpan, timezone)}`;
+  // Still going: "now", as the list rows say, rather than a dash for an end
+  // that has not come yet.
+  const end = event.endAt == null ? "now" : timeSpan(event.endAt, event.endSpan, timezone);
+  return `${dateTimeSpan(event.startAt, event.startSpan, timezone)} – ${end}`;
 }
 
 /**

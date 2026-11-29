@@ -280,9 +280,11 @@ export const tessieSource: ReplaySource = {
       const phases = chargerPhases(charge);
 
       // Never drop a sample that could move the state machine.
-      const transition = charge?.state !== lastState || driving?.shift !== lastShift;
-      lastState = charge?.state ?? null;
-      lastShift = driving?.shift ?? null;
+      // A track gone stale reads as null on both sides, so it is no transition.
+      const shift = driving?.shift ?? null;
+      const transition = state !== lastState || shift !== lastShift;
+      lastState = state;
+      lastShift = shift;
 
       // --- emit gate ---
       if (since !== undefined && at < since) continue;

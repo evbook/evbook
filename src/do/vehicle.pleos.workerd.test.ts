@@ -318,6 +318,15 @@ describe("a Pleos car's logger", () => {
     expect(key).toEqual({ refused_at: null });
   });
 
+  it("waits the recheck, not the read pace, when sharing ends partway through a pass", async () => {
+    await poll();
+    await rewind(60 * MIN);
+    fake.failNext = { endpoint: "locations", status: 400, code: "5006" };
+    await poll();
+    expect((await pollState()).unshared).toBe(true);
+    expect((await dueIn())!).toBeGreaterThan(59 * MIN);
+  });
+
   it("waits on 'no data' and keeps what it knew when one read fails", async () => {
     for (const endpoint of ["batteries", "driving", "locations", "powertrains"]) fake.noData.add(endpoint);
     await poll();

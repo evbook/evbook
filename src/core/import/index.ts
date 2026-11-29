@@ -118,6 +118,7 @@ export async function runImport(options: RunImportOptions): Promise<ImportReport
       ? 0
       : await clearOverlap(db, carId, counters.firstAt, (counters.lastAt ?? counters.firstAt) + 1_000, baseline);
   if (replaced > 0) warn(`replaced ${replaced} row(s) that already covered part of this period`);
+  await rewindSweeps(db);
 
   return {
     replacedRows: replaced,
@@ -363,6 +364,54 @@ export async function clearOverlap(
   ];
   const results = await db.batch(statements);
   return results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0);
+}
+
+/**
+ * Undoes what a failed attempt at one slice of a sliced import wrote. The slice's
+ * cursor was never saved, so the retry replays the same samples and would write
+ * the same rows a second time. `mark` is the baseline taken just before the
+ * attempt: this car's rows above it are the attempt's own. Rows dated from
+ * `before` on (the job's start) are left alone — the history in an export
+ * predates its upload, so those can only be the live logger's.
+ *
+ * Rows the attempt changed rather than wrote, such as the drive it closed, are
+ * written again identically by the retry, which resumes from the same state.
+ */
+export async function clearSliceAttempt(
+  db: SqlDatabase,
+  carId: number,
+  mark: ImportBaseline,
+  before: number,
+): Promise<number> {
+  const statements = [
+    db
+      .prepare(
+        "DELETE FROM charges WHERE id > ? AND date_at < ? AND charging_process_id IN " +
+          "(SELECT id FROM charging_processes WHERE car_id = ?)",
+      )
+      .bind(mark.charges, before, carId),
+    db
+      .prepare("DELETE FROM charging_processes WHERE id > ? AND car_id = ? AND start_date_at < ?")
+      .bind(mark.chargingProcesses, carId, before),
+    db.prepare("DELETE FROM drives WHERE id > ? AND car_id = ? AND start_date_at < ?").bind(mark.drives, carId, before),
+    db.prepare("DELETE FROM positions WHERE id > ? AND car_id = ? AND date_at < ?").bind(mark.positions, carId, before),
+    db.prepare("DELETE FROM states WHERE id > ? AND car_id = ? AND start_date_at < ?").bind(mark.states, carId, before),
+    db
+      .prepare("DELETE FROM updates WHERE id > ? AND car_id = ? AND start_date_at < ?")
+      .bind(mark.updates, carId, before),
+  ];
+  const results = await db.batch(statements);
+  return results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0);
+}
+
+/**
+ * Sends the drive-origin sweep back to the top of history, after an import. The
+ * imported drives carry the source's own missed starts, and their ids sit above
+ * wherever the sweep has reached; drives it already repaired no longer match and
+ * cost nothing. The hidden-event sweep waits for it, then re-walks history too.
+ */
+export async function rewindSweeps(db: SqlDatabase): Promise<void> {
+  await db.prepare("UPDATE settings SET drive_origin_swept_before = NULL, gaps_swept_until = NULL WHERE id = 1").run();
 }
 
 interface Preview {

@@ -90,9 +90,14 @@ function zoneOffsetMs(at: number, timeZone: string): number {
  */
 export function zonedTimeToUtc(timeZone: string, year: number, month: number, day: number, hour = 0): number {
   const naive = Date.UTC(year, month - 1, day, hour);
-  let guess = naive - zoneOffsetMs(naive, timeZone);
+  const first = naive - zoneOffsetMs(naive, timeZone);
   // One correction pass is enough for every real zone offset.
-  guess = naive - zoneOffsetMs(guess, timeZone);
+  const guess = naive - zoneOffsetMs(first, timeZone);
+  // A wall time inside a spring-forward gap does not exist, and neither guess
+  // reads back as it: take the later, where the clock jumps to. In a zone that
+  // springs forward at midnight (Havana, Santiago) the day then begins at 01:00,
+  // not at 23:00 the evening before.
+  if (zoneOffsetMs(guess, timeZone) !== naive - guess) return Math.max(first, guess);
   return guess;
 }
 
@@ -126,7 +131,7 @@ function startOfPeriod(
         // else is keyed by the date it begins on.
         key:
           firstDay === ISO_FIRST_DAY
-            ? `${start.getUTCFullYear()}-W${pad(isoWeek(start))}`
+            ? isoWeekKey(start)
             : `W${start.getUTCFullYear()}-${pad(start.getUTCMonth() + 1)}-${pad(start.getUTCDate())}`,
       };
     }
@@ -141,14 +146,19 @@ function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-function isoWeek(date: Date): number {
+/**
+ * "2026-W30". The year is the ISO week-year, the year of the week's Thursday:
+ * Monday 30 December 2024 begins 2025-W01, not a second 2024-W01.
+ */
+function isoWeekKey(date: Date): string {
   const target = new Date(date.getTime());
   const dayNumber = (target.getUTCDay() + 6) % 7;
   target.setUTCDate(target.getUTCDate() - dayNumber + 3);
   const firstThursday = new Date(Date.UTC(target.getUTCFullYear(), 0, 4));
   const firstDayNumber = (firstThursday.getUTCDay() + 6) % 7;
   firstThursday.setUTCDate(firstThursday.getUTCDate() - firstDayNumber + 3);
-  return 1 + Math.round((target.getTime() - firstThursday.getTime()) / (7 * 86_400_000));
+  const week = 1 + Math.round((target.getTime() - firstThursday.getTime()) / (7 * 86_400_000));
+  return `${target.getUTCFullYear()}-W${pad(week)}`;
 }
 
 function advance(parts: Parts, period: Period): Parts {

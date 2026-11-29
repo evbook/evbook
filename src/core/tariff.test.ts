@@ -94,6 +94,13 @@ describe("window matching", () => {
     expect(grid[5]![5]).toBe(0); // Saturday 05:00 is Friday's night
     expect(grid[5]![23]).toBe(BASE);
   });
+
+  it("previews Monday's early hours as the month's own night, even when the month starts on a Monday", () => {
+    // 1 January 2024 is a Monday: its early hours are 31 December's night.
+    const p = price([win("22:00", "06:00", 0.1, { months: [1] })]);
+    expect(weekGrid(p, 1)[0]![3]).toBe(0);
+    expect(weekGrid(p, 7)[0]![3]).toBe(BASE);
+  });
 });
 
 describe("rate slices", () => {

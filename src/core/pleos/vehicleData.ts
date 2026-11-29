@@ -63,7 +63,8 @@ export function toVehicleData(view: PleosView, ctx: PleosSnapshotContext): Vehic
       speed: moving ? kmToMiles(view.speedKmh?.v ?? null, 12) : null,
       power: null,
       shift_state: shiftState(view, ctx.at),
-      heading: moving ? (view.heading?.v ?? null) : null,
+      // Its own freshness, not the speed's: an upload can carry a heading without a speed.
+      heading: fresh(view.heading, ctx.at, MOTION_STALE_MS) ? (view.heading?.v ?? null) : null,
     },
     charge_state: {
       timestamp: ctx.at,

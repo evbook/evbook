@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetLoggedCar } from "../../../test/seed";
 import { zonedTimeToUtc } from "../../../shared/timeBuckets";
-import { periodStats } from "./stats";
+import { batteryHealth, chargingStats, periodStats, updateHistory, vampireDrain } from "./stats";
 import type { SqlDatabase } from "../../platform/ports";
 
 /**
@@ -153,5 +153,164 @@ describe("period statistics cost", () => {
     );
     expect(result.buckets).toEqual([]);
     expect(counted.prepared()).toBe(0);
+  });
+});
+
+describe("vampire drain", () => {
+  beforeEach(async () => {
+    await resetLoggedCar(CAR_ID, { timezone: BERLIN });
+  });
+
+  const H = 3_600_000;
+
+  async function position(at: number, range: number | null, soc: number | null, driveId: number | null = null) {
+    const row = await env.DB.prepare(
+      "INSERT INTO positions (car_id, drive_id, date_at, rated_battery_range_km, battery_level, odometer) " +
+        "VALUES (?, ?, ?, ?, ?, 1000) RETURNING id",
+    )
+      .bind(CAR_ID, driveId, at, range, soc)
+      .first<{ id: number }>();
+    return row!.id;
+  }
+
+  async function drive(from: number, to: number, startPos: number | null, endPos: number | null, origin = 0) {
+    await env.DB.prepare(
+      `INSERT INTO drives (car_id, start_date_at, end_date_at, start_position_id, end_position_id, origin_reconstructed)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(CAR_ID, from, to, startPos, endPos, origin)
+      .run();
+  }
+
+  it("keeps the night before a drive whose origin was reconstructed, ending at the parked reading", async () => {
+    const T = zonedTimeToUtc(BERLIN, 2026, 6, 10, 18);
+    await drive(T - H, T, null, await position(T, 300, 80));
+    // Parked overnight; the next morning's drive was first seen under way and
+    // extended back to a synthetic origin with no range.
+    await position(T + 12 * H, 294, 79);
+    const origin = await position(T + 12 * H + 300_000, null, null);
+    await drive(T + 12 * H + 300_000, T + 13 * H, origin, null, 1);
+
+    const result = await vampireDrain(env.DB, { carId: CAR_ID, minHours: 4, preferredRange: "rated" });
+    expect(result.periods).toHaveLength(1);
+    expect(result.periods[0]!.rangeLostKm).toBeCloseTo(6, 5);
+    expect(result.periods[0]!.socLost).toBe(1);
+  });
+});
+
+describe("DC charging curve", () => {
+  beforeEach(async () => {
+    await resetLoggedCar(CAR_ID, { timezone: BERLIN });
+  });
+
+  async function session(at: number, samples: [level: number, kw: number][], fastCharger: 0 | 1) {
+    const cp = await env.DB.prepare(
+      `INSERT INTO charging_processes (car_id, start_date_at, end_date_at, charge_energy_added)
+       VALUES (?, ?, ?, 10) RETURNING id`,
+    )
+      .bind(CAR_ID, at, at + 3_600_000)
+      .first<{ id: number }>();
+    for (const [i, [level, kw]] of samples.entries()) {
+      // No phase count on either: plenty of AC sessions never report one.
+      await env.DB.prepare(
+        `INSERT INTO charges (charging_process_id, date_at, battery_level, charge_energy_added, charger_power,
+                              charger_phases, ideal_battery_range_km, fast_charger_present)
+         VALUES (?, ?, ?, 1, ?, NULL, 200, ?)`,
+      )
+        .bind(cp!.id, at + i * 60_000, level, kw, fastCharger)
+        .run();
+    }
+  }
+
+  it("draws only sessions the car said were on a fast charger, not every one without phases", async () => {
+    const day = zonedTimeToUtc(BERLIN, 2026, 6, 10, 12);
+    await session(day, [[22, 120]], 1);
+    await session(day + 86_400_000, [[25, 11]], 0);
+
+    const stats = await chargingStats(env.DB, {
+      from: zonedTimeToUtc(BERLIN, 2026, 6, 1, 0),
+      to: zonedTimeToUtc(BERLIN, 2026, 7, 1, 0),
+      carId: CAR_ID,
+      timezone: BERLIN,
+    });
+    expect(stats.dcCurve).toEqual([expect.objectContaining({ band: 20, avgPowerKw: 120, samples: 1 })]);
+  });
+});
+
+describe("battery health", () => {
+  beforeEach(async () => {
+    await resetLoggedCar(CAR_ID, { timezone: BERLIN });
+  });
+
+  async function session(at: number, energy: number) {
+    const row = await env.DB.prepare(
+      `INSERT INTO charging_processes (car_id, start_date_at, end_date_at, charge_energy_added, duration_min,
+                                       start_battery_level, end_battery_level)
+       VALUES (?, ?, ?, ?, 60, 30, 80) RETURNING id`,
+    )
+      .bind(CAR_ID, at, at + 3_600_000, energy)
+      .first<{ id: number }>();
+    return row!.id;
+  }
+
+  async function sample(pid: number, at: number, level: number, energy: number, heaterOn = 0) {
+    await env.DB.prepare(
+      `INSERT INTO charges (charging_process_id, date_at, battery_level, usable_battery_level, charge_energy_added,
+                            battery_heater_on, charger_power, ideal_battery_range_km)
+       VALUES (?, ?, ?, ?, ?, ?, 11, 200)`,
+    )
+      .bind(pid, at, level, level, energy, heaterOn)
+      .run();
+  }
+
+  it("drops a session whose heater came on part-way through a percent", async () => {
+    const day = zonedTimeToUtc(BERLIN, 2026, 6, 10, 12);
+    const clean = await session(day, 25);
+    await sample(clean, day, 30, 0);
+    await sample(clean, day + 60_000, 31, 0.5);
+    await sample(clean, day + 3_400_000, 79, 24.5);
+    await sample(clean, day + 3_500_000, 80, 25);
+
+    const at = day + 86_400_000;
+    const heated = await session(at, 30);
+    await sample(heated, at, 30, 0);
+    await sample(heated, at + 60_000, 31, 0.6);
+    // Still 31 %, and the heater has just started: not the level's first sample.
+    await sample(heated, at + 120_000, 31, 0.7, 1);
+    await sample(heated, at + 3_400_000, 79, 29.4);
+    await sample(heated, at + 3_500_000, 80, 30);
+
+    const health = await batteryHealth(env.DB, { carId: CAR_ID, preferredRange: "rated" });
+    expect(health.points).toHaveLength(1);
+    expect(health.currentCapacityKwh).toBeCloseTo(50, 5);
+  });
+});
+
+describe("update history", () => {
+  beforeEach(async () => {
+    await resetLoggedCar(CAR_ID, { timezone: BERLIN });
+    await env.DB.prepare(
+      "INSERT INTO cars (id, eid, vid, vin, name, inserted_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0)",
+    )
+      .bind(CAR_ID + 1, 999, 998, "VIN-OTHER", "Other")
+      .run();
+  });
+
+  it("counts the days since the same car's previous install, not another car's", async () => {
+    const DAY = 86_400_000;
+    const T = zonedTimeToUtc(BERLIN, 2026, 6, 1, 12);
+    for (const [car, at, version] of [
+      [CAR_ID, T, "2026.20"],
+      [CAR_ID + 1, T + 5 * DAY, "2026.20"],
+      [CAR_ID, T + 30 * DAY, "2026.26"],
+    ] as const) {
+      await env.DB.prepare("INSERT INTO updates (car_id, start_date_at, end_date_at, version) VALUES (?, ?, ?, ?)")
+        .bind(car, at - 1_800_000, at, version)
+        .run();
+    }
+    const history = await updateHistory(env.DB);
+    const latest = history.find((u) => u.carId === CAR_ID && u.version === "2026.26")!;
+    expect(latest.daysSincePrevious).toBeCloseTo(30, 5);
+    expect(history.find((u) => u.carId === CAR_ID + 1)!.daysSincePrevious).toBeNull();
   });
 });

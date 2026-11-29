@@ -4,6 +4,7 @@ import { AlertTriangle, X } from "lucide-react";
 import type { SurveyResponseDto, SurveyStateDto } from "@shared/api-types";
 import type { SurveyConfig, SurveyQuestion } from "@shared/telemetry";
 import { api } from "@/lib/api";
+import { browserStorage } from "@/lib/storage";
 import { createErrorGate, describeThrown, surveyShowAt, type ErrorReport } from "@/lib/telemetryPrompts";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -154,7 +155,7 @@ function SurveyPrompt() {
   useEffect(() => {
     if (!survey) return;
     // The random moment this browser drew for the survey, held across loads.
-    const showAt = surveyShowAt(window.localStorage, survey, Date.now(), Math.random());
+    const showAt = surveyShowAt(browserStorage, survey, Date.now(), Math.random());
     // Due now opens on a zero-delay timer, and a moment mid-session fires when
     // it comes — capped below setTimeout's 32-bit ceiling, past which the
     // survey simply waits for a later load.
@@ -170,8 +171,11 @@ function SurveyPrompt() {
     onSuccess: () => {
       // Settled server-side; this browser stops asking too.
       queryClient.setQueryData<SurveyStateDto>(["telemetry-survey"], { survey: null });
-      setOpen(false);
     },
+    // Closed whether or not the server took it: the dialog settles once, so a
+    // failed request must not leave it on screen with every way out spent. Not
+    // recorded, the survey simply comes back on a later load.
+    onSettled: () => setOpen(false),
   });
 
   if (!survey || !open) return null;

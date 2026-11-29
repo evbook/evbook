@@ -54,6 +54,10 @@ export function determinePhases(samples: ChargeSample[]): number | null {
 /**
  * Integrate power over time across the session. Per sample:
  *   (phases == null ? charger_power : current * voltage * phases / 1000) * dt_hours
+ * where phases is determinePhases' answer: when it is inconclusive (a short
+ * session, or a phase count that does not fit the power), or the sample has no
+ * phase count, current or voltage, the sample's charger_power is used — the
+ * reported phase count alone doubles a US split-phase session that says 2.
  * Negative contributions are dropped, as in TeslaMate.
  */
 export function calculateEnergyUsed(samples: ChargeSample[]): number | null {
@@ -68,9 +72,9 @@ export function calculateEnergyUsed(samples: ChargeSample[]): number | null {
     const prev = ordered[i - 1]!;
     const hours = (cur.date_at - prev.date_at) / 3_600_000;
     const power =
-      cur.charger_phases == null
+      phases == null || cur.charger_phases == null || cur.charger_actual_current == null || cur.charger_voltage == null
         ? (cur.charger_power ?? 0)
-        : ((cur.charger_actual_current ?? 0) * (cur.charger_voltage ?? 0) * (phases ?? cur.charger_phases)) / 1000;
+        : (cur.charger_actual_current * cur.charger_voltage * phases) / 1000;
     const energy = power * hours;
     if (energy >= 0) {
       total += energy;

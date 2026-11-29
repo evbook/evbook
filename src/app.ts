@@ -51,7 +51,7 @@ async function isAuthenticated(env: AppEnv, req: Request): Promise<boolean> {
   if (!env.APP_PASSWORD || !env.ENCRYPTION_KEY) return false;
   if (isDevAutoLogin(env, req)) return true;
   const cookie = getCookie({ req: { raw: req } } as never, SESSION_COOKIE);
-  return verifySession(env.ENCRYPTION_KEY, cookie);
+  return verifySession(env.ENCRYPTION_KEY, env.APP_PASSWORD, cookie);
 }
 
 app.get("/health_check", (c) => c.json({ ok: true }));
@@ -174,6 +174,16 @@ app.notFound(async (c) => {
  * does.
  */
 export async function runScheduled(env: AppEnv, scheduledTime: number): Promise<void> {
+  // Each car and each sweep job stands alone: one that throws is logged and the
+  // run carries on, so a broken car or a failing repair cannot starve the rest.
+  // The jobs that depend on an earlier one check its cursor themselves.
+  const isolated = async (what: string, work: () => Promise<unknown>): Promise<void> => {
+    try {
+      await work();
+    } catch (error) {
+      console.error(`[cron] ${what} failed:`, error);
+    }
+  };
   // Demo mode has no Tesla account: waking a logger would only make it fail
   // against the real API, and the fixture history needs no repair.
   if (isDemo(env)) return;
@@ -182,47 +192,50 @@ export async function runScheduled(env: AppEnv, scheduledTime: number): Promise<
     "SELECT c.id, c.next_due_at, s.enabled FROM cars c JOIN car_settings s ON s.car_id = c.id",
   ).all<{ id: number; next_due_at: number | null; enabled: number }>();
   for (const row of cars.results) {
-    const vehicle = env.actors.vehicle(row.id);
-    if (row.enabled !== 1) {
-      // Only wake a disabled car's actor if it still has a deadline to clear.
-      if (row.next_due_at !== null) await vehicle.stop(row.id);
-      continue;
-    }
-    // Half a period of slack. A deadline landing just after this run would
-    // otherwise wait for the next one, stretching a 60 s cadence to 120 s.
-    if (row.next_due_at === null || row.next_due_at <= now + CRON_SLACK_MS) {
-      await vehicle.pollDue(row.id);
-    }
+    // One car whose actor throws must not cost every car after it its poll.
+    await isolated(`car ${row.id}`, async () => {
+      const vehicle = env.actors.vehicle(row.id);
+      if (row.enabled !== 1) {
+        // Only wake a disabled car's actor if it still has a deadline to clear.
+        if (row.next_due_at !== null) await vehicle.stop(row.id);
+        return;
+      }
+      // Half a period of slack. A deadline landing just after this run would
+      // otherwise wait for the next one, stretching a 60 s cadence to 120 s.
+      if (row.next_due_at === null || row.next_due_at <= now + CRON_SLACK_MS) {
+        await vehicle.pollDue(row.id);
+      }
+    });
   }
   // Geocoding repair is a ten-minute job that happened to share the old
   // ten-minute trigger. The poll clock now runs every minute; this does not.
   if (new Date(scheduledTime).getUTCMinutes() % 10 === 0) {
     // First: a drive closed here is a drive the address pass below can then
     // resolve, and an abandoned one costs every page it appears on until it is.
-    await closeAbandonedSessions(env.DB, env.NOMINATIM_HOST);
-    await repairMissingAddresses(env.DB, env.NOMINATIM_HOST);
+    await isolated("closeAbandonedSessions", () => closeAbandonedSessions(env.DB, env.NOMINATIM_HOST));
+    await isolated("repairMissingAddresses", () => repairMissingAddresses(env.DB, env.NOMINATIM_HOST));
     // After it, not beside it: both talk to Nominatim, and running them
     // concurrently would put two requests a second on a service that asks for
     // one. A place with no address at all is the worse gap, so it goes first.
-    await repairMissingPois(env.DB, env.NOMINATIM_HOST);
+    await isolated("repairMissingPois", () => repairMissingPois(env.DB, env.NOMINATIM_HOST));
     // Last, and one-off: reconstructs the missed start of drives recorded
     // before openDrive learned to. Self-terminating via its settings cursor.
-    await repairDriveOrigins(env.DB, env.NOMINATIM_HOST);
+    await isolated("repairDriveOrigins", () => repairDriveOrigins(env.DB, env.NOMINATIM_HOST));
     // After it, always: a gap before a drive is the origin sweep's to explain
     // first, and this one waits until that sweep is done.
-    await reconstructHiddenEvents(env.DB);
+    await isolated("reconstructHiddenEvents", () => reconstructHiddenEvents(env.DB));
     // Costs a tariff change, a moved place or the arrival of tariffs left
     // stale, a batch at a time (db/pricing.ts). After the sweep above, whose
     // reconstructed charges are priced as they are written.
-    await repriceStale(env.DB, BUDGET_PER_SWEEP);
+    await isolated("repriceStale", () => repriceStale(env.DB, BUDGET_PER_SWEEP));
     // Failed sign-ins nobody needs to remember any more; a scan, so here
     // rather than on every wrong password (core/loginThrottle.ts).
-    await forgetLoginFailures(env.DB, now);
+    await isolated("forgetLoginFailures", () => forgetLoginFailures(env.DB, now));
 
     // And, at most once a day — the interval is a stamp in the database, not a
     // clause here — whether there is a newer EVBook to install. It swallows
     // its own network failures, so a GitHub that is down cannot fail the run.
-    await checkForUpdate(env.DB, env);
+    await isolated("checkForUpdate", () => checkForUpdate(env.DB, env));
 
     // Telemetry, only ever from here: notice an install or update, take the
     // daily statistics snapshot (its interval is a stamp too), and export the

@@ -104,6 +104,8 @@ export function GeofencesPage() {
       // Deleting re-matches drives and charges, so their lists are stale too.
       await queryClient.invalidateQueries({ queryKey: ["drives"] });
       await queryClient.invalidateQueries({ queryKey: ["charges"] });
+      // The places table on this very page names the geofence each spot is in.
+      await queryClient.invalidateQueries({ queryKey: ["place-stats"] });
     },
   });
 

@@ -6,6 +6,7 @@ import { PROVIDERS, isProvider, type AccountDto, type Provider, type TeslaAccoun
 import type { AccountAdapter, AccountRow } from "./accountAdapter";
 import { discoverCars, listCars } from "./cars";
 import { DEMO_REFUSAL, isDemo } from "./demo";
+import { jsonObject, stringField } from "./jsonBody";
 import { pleosAccounts } from "./pleos";
 import { skodaAccounts } from "./skoda";
 import { volvoAccounts } from "./volvo";
@@ -99,8 +100,10 @@ export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
    */
   .post("/accounts/tesla", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const body = await c.req.json<TeslaAccountInput>().catch((): Partial<TeslaAccountInput> => ({}));
-    if (!body.access || !body.refresh) {
+    const body: Partial<Record<keyof TeslaAccountInput, unknown>> = await jsonObject(c.req);
+    const access = stringField(body, "access");
+    const refresh = stringField(body, "refresh");
+    if (!access || !refresh) {
       return c.json({ error: "invalid_request", message: "access and refresh tokens are required" }, 400);
     }
     let name: string;
@@ -119,7 +122,7 @@ export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
     } else {
       name = "default";
     }
-    const result = await c.env.actors.auth(name).signIn(body.access.trim(), body.refresh.trim(), name);
+    const result = await c.env.actors.auth(name).signIn(access.trim(), refresh.trim(), name);
     if (!result.ok) return c.json({ error: "tesla_sign_in_failed", message: result.error }, 422);
     if (added) {
       const label = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 60) : null;
