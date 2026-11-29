@@ -6,8 +6,9 @@ import type { AppEnv } from "../platform/env";
  * make. Disconnecting an account switches its cars' logging off, so nothing
  * keeps waking every few minutes for a car that can no longer be read;
  * connecting it again is asking for them back, so it switches them on and
- * polls them at once. Listing the cars again (`POST /cars/discover`, `POST
- * /volvo/vehicles`) is not connecting: a car the owner switched off stays off.
+ * polls them at once. Signing in over a live session, or listing the cars
+ * again (`POST /cars/discover`, `POST /volvo/vehicles`), is not connecting: a
+ * car the owner switched off stays off.
  */
 
 /** Switches these VINs' cars on, giving each a settings row if it has none, and polls them now. */

@@ -77,11 +77,14 @@ async function providerDetails(env: AppEnv): Promise<Map<number, VehicleDetailsD
  * `restart` after a sign-in: each car polls now, with the old token and the
  * pauses it earned without one forgotten. Otherwise a car already on a clock
  * is left on it — a re-sign-in would wait out its "not signed in" pause.
+ * `reconnect` when the account was signed out before this sign-in: signing out
+ * switched its cars off (carLogging.ts), and this switches them back on. A
+ * sign-in over a live session leaves a car the owner switched off alone.
  */
 export async function discoverCars(
   env: AppEnv,
   account = "default",
-  { restart = false }: { restart?: boolean } = {},
+  { restart = false, reconnect = false }: { restart?: boolean; reconnect?: boolean } = {},
 ): Promise<void> {
   const auth = env.actors.auth(account);
   const token = await auth.getAccessToken();
@@ -128,15 +131,17 @@ export async function discoverCars(
     )
       .bind(account)
       .all<{ id: number }>();
-    if (restart) {
-      // A sign-in is connecting the account: its cars are switched back on.
+    if (reconnect) {
       await switchOn(
         env,
         result.value.map((v) => v.vin),
       );
       return;
     }
-    for (const row of cars.results) await env.actors.vehicle(row.id).ensureRunning(row.id);
+    for (const row of cars.results) {
+      const vehicle = env.actors.vehicle(row.id);
+      await (restart ? vehicle.restartPolling(row.id) : vehicle.ensureRunning(row.id));
+    }
   }
 }
 

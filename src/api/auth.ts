@@ -86,9 +86,10 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
     if (!access || !refresh) {
       return c.json({ error: "invalid_request", message: "access and refresh tokens are required" }, 400);
     }
+    const wasSignedIn = (await c.env.actors.auth().status()).signedIn;
     const result = await c.env.actors.auth().signIn(access.trim(), refresh.trim());
     if (!result.ok) return c.json({ error: "tesla_sign_in_failed", message: result.error }, 422);
-    await discoverCars(c.env, "default", { restart: true });
+    await discoverCars(c.env, "default", { restart: true, reconnect: !wasSignedIn });
     return c.json({ ok: true, cars: await listCars(c.env) });
   })
 

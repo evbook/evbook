@@ -78,8 +78,8 @@ function back(c: Context, outcome: string) {
  * Register the cars the grant can read, and start logging them. Run on consent
  * and again on request — after a corrected API key, say — without consenting
  * again. A VIN EVBook already knows (imported, or once a Tesla) becomes a Volvo
- * car read through this account. `connecting` on consent: disconnecting
- * switched the cars off, and consenting again switches them back on.
+ * car read through this account. `connecting` on a consent after a disconnect:
+ * that switched the cars off, and consenting again switches them back on.
  */
 export async function enrollVolvoCars(
   env: AppEnv,
@@ -232,10 +232,12 @@ export const volvoRoutes = new Hono<{ Bindings: AppEnv }>()
     if (c.req.query("error")) return back(c, c.req.query("error") === "access_denied" ? "denied" : "failed");
     if (!state || !code || cookie !== state) return back(c, "state_mismatch");
 
+    const wasConnected = (await c.env.actors.volvo().status()).connected;
     const completed = await c.env.actors.volvo().completeAuthorization(state, code);
     if (!completed.ok) return back(c, "failed");
     // The grant is stored whatever the listing says: a key fixed later lists
-    // the cars without asking the owner to consent again.
-    const { outcome } = await enrollVolvoCars(c.env, { connecting: true });
+    // the cars without asking the owner to consent again. A consent after a
+    // disconnect switches the cars back on; renewing a live one does not.
+    const { outcome } = await enrollVolvoCars(c.env, { connecting: !wasConnected });
     return back(c, outcome);
   });

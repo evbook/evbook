@@ -176,6 +176,7 @@ export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
     } else {
       name = "default";
     }
+    const wasSignedIn = !added && (await c.env.actors.auth(name).status()).signedIn;
     const result = await c.env.actors.auth(name).signIn(access.trim(), refresh.trim(), name);
     if (!result.ok) return c.json({ error: "tesla_sign_in_failed", message: result.error }, 422);
     if (added) {
@@ -184,7 +185,7 @@ export const accountRoutes = new Hono<{ Bindings: AppEnv }>()
         .bind(name, label, Date.now())
         .run();
     }
-    await discoverCars(c.env, name, { restart: true });
+    await discoverCars(c.env, name, { restart: true, reconnect: !wasSignedIn });
     return c.json({ ok: true, account: name, cars: await listCars(c.env) });
   })
 
