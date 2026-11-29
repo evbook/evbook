@@ -92,11 +92,60 @@ describe("global settings", () => {
       { unitOfLength: "parsecs" },
       { preferredRange: "vibes" },
       { timezone: "" },
+      // A zone the runtime cannot format in would fail every page that buckets by day.
+      { timezone: "Mars/Olympus_Mons" },
+      // Sent to the geocoder as a header: a language tag and nothing else.
+      { geocodeLanguage: "en\r\nX: 1" },
+      { geocodeLanguage: "en;q=1" },
       { currency: "doubloons" },
       { currency: "eur" },
     ]) {
       const res = await authed(cookie, "/api/v1/settings", { method: "PUT", body: JSON.stringify(patch) });
       expect(res.status, JSON.stringify(patch)).toBe(400);
+    }
+  });
+
+  it("accepts a language tag with a region", async () => {
+    const cookie = await login();
+    try {
+      const res = await authed(cookie, "/api/v1/settings", {
+        method: "PUT",
+        body: JSON.stringify({ geocodeLanguage: "pt-BR" }),
+      });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as GlobalSettingsDto).geocodeLanguage).toBe("pt-BR");
+    } finally {
+      await env.DB.prepare("UPDATE settings SET geocode_language = 'en' WHERE id = 1").run();
+    }
+  });
+
+  it("reprices sessions at places without a zone of their own when the account's zone changes", async () => {
+    const cookie = await login();
+    const place = await env.DB.prepare(
+      "INSERT INTO geofences (name, latitude, longitude, radius, inserted_at, updated_at) " +
+        "VALUES ('Home', 52.5, 13.4, 100, 0, 0) RETURNING id",
+    ).first<{ id: number }>();
+    try {
+      // A figure priced under the old zone; the place has no tariff now, so a
+      // repricing clears it.
+      const session = await env.DB.prepare(
+        "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, geofence_id, cost_cents, cost_source) " +
+          "VALUES (?, 1000, 2000, ?, 999, 'tariff') RETURNING id",
+      )
+        .bind(CAR_ID, place!.id)
+        .first<{ id: number }>();
+      const res = await authed(cookie, "/api/v1/settings", {
+        method: "PUT",
+        body: JSON.stringify({ timezone: "Europe/Berlin" }),
+      });
+      expect(res.status).toBe(200);
+      const after = await env.DB.prepare("SELECT cost_cents, cost_stale FROM charging_processes WHERE id = ?")
+        .bind(session!.id)
+        .first<{ cost_cents: number | null; cost_stale: number }>();
+      expect(after).toEqual({ cost_cents: null, cost_stale: 0 });
+    } finally {
+      await env.DB.prepare("DELETE FROM charging_processes WHERE geofence_id = ?").bind(place!.id).run();
+      await env.DB.prepare("DELETE FROM geofences WHERE id = ?").bind(place!.id).run();
     }
   });
 
@@ -199,6 +248,35 @@ describe("car settings", () => {
       body: JSON.stringify({ enabled: false }),
     });
     expect(res.status).toBe(404);
+  });
+
+  it("reprices the car's Supercharger sessions when free Supercharging is switched on", async () => {
+    const cookie = await login();
+    const session = await env.DB.prepare(
+      "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, cost_cents, cost_source) " +
+        "VALUES (?, 1000, 2000, 999, 'tariff') RETURNING id",
+    )
+      .bind(CAR_ID)
+      .first<{ id: number }>();
+    try {
+      await env.DB.prepare(
+        "INSERT INTO charges (charging_process_id, date_at, charge_energy_added, charger_power, ideal_battery_range_km, " +
+          "fast_charger_present, fast_charger_type) VALUES (?, 1500, 10, 120, 300, 1, 'Tesla')",
+      )
+        .bind(session!.id)
+        .run();
+      const res = await authed(cookie, `/api/v1/cars/${CAR_ID}/settings`, {
+        method: "PUT",
+        body: JSON.stringify({ freeSupercharging: true }),
+      });
+      expect(res.status).toBe(200);
+      const after = await env.DB.prepare("SELECT cost_cents FROM charging_processes WHERE id = ?")
+        .bind(session!.id)
+        .first<{ cost_cents: number | null }>();
+      expect(after?.cost_cents).toBe(0);
+    } finally {
+      await env.DB.prepare("DELETE FROM charges WHERE charging_process_id = ?").bind(session!.id).run();
+    }
   });
 
   it("rejects a non-numeric car id", async () => {

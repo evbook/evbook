@@ -334,6 +334,55 @@ describe("VehicleDO polling loop", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("does not run a second tick when the cron calls while the alarm's tick awaits the car", async () => {
+    mockTesla([{ data: parked() }]);
+    await alarmNow(); // start -> online
+    vi.restoreAllMocks();
+
+    const calls = mockTesla([{ data: parked() }]);
+    await runInDurableObject(stub(), async (instance: VehicleDO, state) => {
+      // workerd consumes the alarm as its handler starts, so the cron finds none armed.
+      await state.storage.deleteAlarm();
+      const actor = instance as unknown as { alarm(): Promise<void>; pollDue(id: number): Promise<void> };
+      await Promise.all([actor.alarm(), actor.pollDue(CAR_ID)]);
+    });
+    expect(calls.filter((url) => url.includes("vehicle_data"))).toHaveLength(1);
+  });
+
+  it("ignores a stale payload entirely: nothing it says is kept", async () => {
+    const t = Date.now();
+    mockTesla([{ data: parked({ at: t }) }]);
+    await alarmNow(); // start -> online
+    vi.restoreAllMocks();
+
+    mockTesla([{ data: parked({ at: t - 60_000, batteryLevel: 10 }) }]);
+    await alarmNow();
+    const kept = await runInDurableObject(stub(), async (_i, state) => {
+      const fsm = await state.storage.get<{ lastResponse: { drive_state: { timestamp: number } } }>("fsm");
+      return fsm?.lastResponse.drive_state.timestamp;
+    });
+    expect(kept).toBe(t);
+  });
+
+  it("writes the buffered drive positions when the car is switched off", async () => {
+    const t = Date.now();
+    mockTesla([{ data: parked({ at: t }) }]);
+    await alarmNow();
+    vi.restoreAllMocks();
+    mockTesla([{ data: driving({ at: t + 1000, odometer: 1000 }) }]);
+    await alarmNow();
+    vi.restoreAllMocks();
+    mockTesla([{ data: driving({ at: t + 3000, odometer: 1001 }) }]);
+    await alarmNow();
+    const buffered = await bufferLength();
+    expect(buffered).toBeGreaterThan(0);
+    const rowsBefore = await countRows("positions");
+
+    await stub().stop(CAR_ID);
+    expect(await bufferLength()).toBe(0);
+    expect(await countRows("positions")).toBe(rowsBefore + buffered);
+  });
+
   it("falls back to the cheap probe when vehicle_data reports the car unavailable", async () => {
     mockTesla([{ data: parked() }]);
     await alarmNow();

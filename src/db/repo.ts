@@ -329,8 +329,10 @@ export class Repo {
              MIN(power) OVER w AS power_min,
              FIRST_VALUE(date_at) OVER w AS start_date_at,
              LAST_VALUE(date_at) OVER w AS end_date_at,
-             FIRST_VALUE(odometer) OVER w AS start_km,
-             LAST_VALUE(odometer) OVER w AS end_km
+             -- The first and last readings that have an odometer: one sample
+             -- without it at either end must not cost the drive its distance.
+             FIRST_VALUE(odometer) OVER (ORDER BY odometer IS NULL, date_at) AS start_km,
+             FIRST_VALUE(odometer) OVER (ORDER BY odometer IS NULL, date_at DESC) AS end_km
            FROM positions WHERE drive_id = ?1
            WINDOW w AS (ORDER BY date_at ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
            LIMIT 1
@@ -390,11 +392,32 @@ export class Repo {
       this.geofenceForPosition(stats.start_position_id),
       this.geofenceForPosition(stats.end_position_id),
     ]);
-    // Geocoding is best-effort; nulls are retried by the cron repair pass.
-    const [startAddress, endAddress] = await Promise.all([
-      this.addressForPosition(stats.start_position_id),
-      this.addressForPosition(stats.end_position_id),
-    ]);
+    // Geocoding is best-effort; nulls are retried by the cron repair pass. One
+    // endpoint at a time, never concurrently (Nominatim allows one request a
+    // second), and not at all for an endpoint a re-close left where it was: the
+    // origin sweep moves only the start, and asking again about the end would
+    // cost a request — and wipe a good address if that request were refused.
+    const previous = await this.db
+      .prepare("SELECT start_position_id, end_position_id, start_address_id, end_address_id FROM drives WHERE id = ?")
+      .bind(driveId)
+      .first<{
+        start_position_id: number | null;
+        end_position_id: number | null;
+        start_address_id: number | null;
+        end_address_id: number | null;
+      }>();
+    const addressFor = async (
+      positionId: number | null,
+      keptAt: number | null | undefined,
+      kept: number | null | undefined,
+    ) =>
+      positionId != null && positionId === keptAt && kept != null ? kept : await this.addressForPosition(positionId);
+    const startAddress = await addressFor(
+      stats.start_position_id,
+      previous?.start_position_id,
+      previous?.start_address_id,
+    );
+    const endAddress = await addressFor(stats.end_position_id, previous?.end_position_id, previous?.end_address_id);
 
     await this.db
       .prepare(
@@ -562,6 +585,8 @@ export class Repo {
    */
   async synthesizeChargingProcess(position: PositionAttrs, charges: ChargeAttrs[], at: number): Promise<void> {
     const cprocId = await this.openChargingProcess(at, position);
+    // Marked before completing, so the efficiency recalculation there skips it.
+    await this.db.prepare("UPDATE charging_processes SET reconstructed = 1 WHERE id = ?").bind(cprocId).run();
     await this.insertCharges(cprocId, charges);
     await this.completeChargingProcess(cprocId);
     const times = charges.map((c) => c.date_at);
@@ -583,7 +608,10 @@ export class Repo {
   /**
    * Port of recalculate_efficiency/3: bucket completed sessions by
    * kWh-per-range-unit at decreasing precision and take the most common bucket
-   * once it has been seen enough times.
+   * once it has been seen enough times. Only sessions that gained range count:
+   * one that gained none has no ratio (a NULL bucket that could win the count
+   * and mask a real one), and one that lost range would make it negative. Nor
+   * do reconstructed sessions, whose samples bracket an outage.
    */
   async recalculateEfficiency(): Promise<void> {
     const preferred = await this.preferredRange();
@@ -600,8 +628,8 @@ export class Repo {
         .prepare(
           `SELECT ROUND(charge_energy_added / NULLIF(${endCol} - ${startCol}, 0), ?) AS efficiency, COUNT(*) AS n
            FROM charging_processes
-           WHERE car_id = ? AND duration_min > 10 AND end_battery_level <= 95
-             AND ${endCol} IS NOT NULL AND ${startCol} IS NOT NULL AND charge_energy_added > 0
+           WHERE car_id = ? AND duration_min > 10 AND end_battery_level <= 95 AND reconstructed = 0
+             AND ${endCol} > ${startCol} AND charge_energy_added > 0
            GROUP BY efficiency ORDER BY n DESC LIMIT 1`,
         )
         .bind(precision, this.carId)

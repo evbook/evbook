@@ -79,6 +79,18 @@ describe("daily buckets across DST", () => {
   });
 });
 
+describe("a zone that springs forward at midnight", () => {
+  it("starts the day at 01:00, giving each date one bucket", () => {
+    // Havana skips from 00:00 to 01:00 on 8 March 2026.
+    const from = zonedTimeToUtc("America/Havana", 2026, 3, 6, 12);
+    const buckets = buildBuckets(from, from + 3 * 86_400_000, "day", "America/Havana");
+    expect(buckets.map((b) => b.key)).toEqual(["2026-03-06", "2026-03-07", "2026-03-08", "2026-03-09"]);
+    const skipped = buckets.find((b) => b.key === "2026-03-08")!;
+    expect(new Date(skipped.from).toISOString()).toBe("2026-03-08T05:00:00.000Z");
+    expect(hoursBetween(skipped.from, skipped.to)).toBe(23);
+  });
+});
+
 describe("month and year buckets", () => {
   it("aligns months to local midnight and rolls over the year", () => {
     const from = zonedTimeToUtc(BERLIN, 2025, 11, 5, 0);
@@ -112,6 +124,17 @@ describe("month and year buckets", () => {
     expect(buckets).toHaveLength(1);
     expect(hoursBetween(buckets[0]!.from, buckets[0]!.to)).toBe(168);
     expect(new Date(buckets[0]!.from).toISOString()).toBe("2026-07-12T22:00:00.000Z");
+  });
+});
+
+describe("ISO week keys", () => {
+  it("names a week by its ISO week-year, so a year of weeks has no duplicate key", () => {
+    const buckets = buildBuckets(Date.UTC(2024, 0, 2), Date.UTC(2025, 0, 1), "week", "UTC");
+    const keys = buckets.map((b) => b.key);
+    // Monday 30 December 2024 begins 2025-W01, not a second 2024-W01.
+    expect(keys[0]).toBe("2024-W01");
+    expect(keys.at(-1)).toBe("2025-W01");
+    expect(new Set(keys).size).toBe(keys.length);
   });
 });
 

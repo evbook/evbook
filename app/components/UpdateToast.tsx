@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowUpCircle, X } from "lucide-react";
 import { Link } from "react-router";
 import { useVersion } from "@/hooks/useAppSettings";
+import { browserStorage } from "@/lib/storage";
 import { readDismissal, shouldOfferUpdate, writeDismissal } from "@/lib/updateNotice";
 import { Button } from "@/components/ui/button";
 
@@ -20,7 +21,7 @@ export function UpdateToast() {
   // mount. Reading either during render would let what is on screen depend on
   // when React happened to re-render — and a week boundary crossed mid-session
   // would pop the notice up in the middle of reading a page.
-  const [opened] = useState(() => ({ dismissal: readDismissal(window.localStorage), at: Date.now() }));
+  const [opened] = useState(() => ({ dismissal: readDismissal(browserStorage), at: Date.now() }));
 
   const latest = data?.latest;
   if (dismissed || !latest || !shouldOfferUpdate(data, opened.dismissal, opened.at)) return null;
@@ -62,7 +63,7 @@ export function UpdateToast() {
           aria-label="Dismiss the update notice"
           className="-mr-2 -mt-2 size-8 shrink-0 p-0"
           onClick={() => {
-            writeDismissal(window.localStorage, latest, Date.now());
+            writeDismissal(browserStorage, latest, Date.now());
             setDismissed(true);
           }}
         >

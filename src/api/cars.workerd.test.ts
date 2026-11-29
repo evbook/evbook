@@ -93,6 +93,13 @@ describe("cars and summaries", () => {
     expect((await authed(cookie, "/api/v1/cars/nope/logging/resume", { method: "PUT" })).status).toBe(400);
   });
 
+  it("404s a car id no car has, without reaching an actor for it", async () => {
+    const cookie = await login();
+    expect((await authed(cookie, "/api/v1/cars/424242/summary")).status).toBe(404);
+    expect((await authed(cookie, "/api/v1/cars/-1/logging/resume", { method: "PUT" })).status).toBe(404);
+    expect((await authed(cookie, "/api/v1/cars/424242/wake", { method: "POST" })).status).toBe(404);
+  });
+
   it("validates the car id on command routes", async () => {
     const cookie = await login();
     expect((await authed(cookie, "/api/v1/cars/nope/wake", { method: "POST" })).status).toBe(400);

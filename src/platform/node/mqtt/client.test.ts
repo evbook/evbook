@@ -85,4 +85,28 @@ describe("the MQTT connection", () => {
     await until(() => closes === 1);
     expect(connection.connected).toBe(false);
   });
+
+  it("fails a publish the broker never acknowledged once the connection drops, and still stops", async () => {
+    broker = await startBroker();
+    connection = connect(broker);
+    await until(() => connection!.connected);
+    broker.ack = false;
+    const publishing = connection.publish("evbook/cars/1/locked", "true");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    broker.dropClients();
+    await expect(publishing).rejects.toThrow("connection closed");
+    await connection.end();
+  });
+
+  it("stops in bounded time when the broker stops acknowledging", async () => {
+    broker = await startBroker();
+    connection = connect(broker);
+    await until(() => connection!.connected);
+    broker.ack = false;
+    const started = performance.now();
+    await connection.end();
+    expect(performance.now() - started).toBeLessThan(4_000);
+    // The socket dropped without a DISCONNECT, so the last will says offline.
+    await until(() => broker!.retained.get("evbook/status") === "offline");
+  });
 });

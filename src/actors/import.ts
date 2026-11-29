@@ -1,7 +1,14 @@
 import { fileBundle } from "../core/import/bundle";
 import { directImporter, type DirectProgress } from "../core/import/direct";
 import { countingDatabase } from "../core/import/budget";
-import { captureBaseline, clearOverlap, resolveCar, type ImportBaseline } from "../core/import/index";
+import {
+  captureBaseline,
+  clearOverlap,
+  clearSliceAttempt,
+  resolveCar,
+  rewindSweeps,
+  type ImportBaseline,
+} from "../core/import/index";
 import { detectSources, getSource } from "../core/import/sources";
 import { ImportRepo, type KnownPoint } from "../core/import/repo";
 import { replay, type ReplayCounters, type ReplayState } from "../core/import/replay";
@@ -337,14 +344,18 @@ export class ImportActor {
     try {
       await this.tick(job);
     } catch (error) {
-      const attempts = job.attempts + 1;
+      // A cancel or a discard can land while the slice awaits the database: only
+      // an import that is still running is retried, or it would be resurrected.
+      const current = await this.sameJob(job);
+      if (current?.phase !== "importing") return;
+      const attempts = current.attempts + 1;
       if (attempts >= MAX_ATTEMPTS) {
         // Keep the upload: whatever went wrong may be transient, and resuming
         // costs nothing compared with uploading and replaying it all again.
-        await this.fail(job, error, { keepUpload: true });
+        await this.fail(current, error, { keepUpload: true });
         return;
       }
-      await this.storage.put("job", { ...job, attempts } satisfies JobRecord);
+      await this.storage.put("job", { ...current, attempts } satisfies JobRecord);
       await this.storage.setAlarm(Date.now() + Math.max(1_000, this.tickDelayMs()));
     }
   }
@@ -371,6 +382,18 @@ export class ImportActor {
       lastLookupAt: job.geocode ? ((await this.storage.get<number>("geoclock")) ?? 0) : 0,
     });
     const settings = await repo.getCarSettings();
+
+    // A slice is not one transaction: an attempt that wrote rows and then failed
+    // (or was killed) left them behind with the cursor unmoved, and the retry
+    // would write them again. The mark taken before an attempt names its rows;
+    // it only counts while the cursor is still where the attempt started.
+    const cursor = state?.counters.lastAt ?? null;
+    const mark = await this.storage.get<SliceMark>("slice");
+    if (mark && mark.cursor === cursor) {
+      await clearSliceAttempt(this.env.DB, job.carId!, mark.baseline, job.startedAt);
+    } else {
+      await this.storage.put("slice", { cursor, baseline: await captureBaseline(this.env.DB) } satisfies SliceMark);
+    }
 
     // Resume where the last slice stopped. The adapter still reads the export
     // from the beginning — carry-forward between its files depends on that — but
@@ -405,6 +428,11 @@ export class ImportActor {
           await clearOverlap(this.env.DB, job.carId!, from, counters.lastAt + 1_000, baseline)
         : 0;
 
+    // A cancel can land while a slice is running, so take the job as it is now
+    // rather than as it was when the slice started. A discard (or a new upload)
+    // leaves nothing of this job to write back to.
+    const current = await this.sameJob(job);
+    if (!current) return;
     await this.storage.put("state", result.state);
     await this.storage.put("warnings", [...warnings]);
     if (job.geocode) {
@@ -412,9 +440,6 @@ export class ImportActor {
       await this.storage.put("geoclock", repo.lastRequestAt());
     }
 
-    // A cancel can land while a slice is running, so take the job as it is now
-    // rather than as it was when the slice started.
-    const current = (await this.job()) ?? job;
     const wanted = current.phase === "importing";
     const next: JobRecord = {
       ...current,
@@ -438,13 +463,7 @@ export class ImportActor {
       // The upload and the replay state have done their job; the report stays.
       await this.discardUpload();
       await this.storage.put("job", next);
-      // The imported drives carry the source's own missed starts, and their ids
-      // sit above wherever the origin sweep has reached. Send it back to the
-      // top; drives it already repaired no longer match and cost nothing.
-      // The hidden-event sweep waits for it, then re-walks history too.
-      await this.env.DB.prepare(
-        "UPDATE settings SET drive_origin_swept_before = NULL, gaps_swept_until = NULL WHERE id = 1",
-      ).run();
+      await rewindSweeps(this.env.DB);
     } else {
       await this.storage.put("job", next);
       await this.storage.setAlarm(Date.now() + this.tickDelayMs());
@@ -483,12 +502,16 @@ export class ImportActor {
         position: () => Math.min(reached, size),
       });
     } finally {
-      await this.storage.put("direct", state);
-      await this.storage.put("warnings", [...warnings]);
+      // Unless the job was discarded meanwhile: then the storage is no longer its own.
+      if (await this.sameJob(job)) {
+        await this.storage.put("direct", state);
+        await this.storage.put("warnings", [...warnings]);
+      }
     }
 
     const progress = importer.progress(state, Math.min(reached, size), size);
-    const current = (await this.job()) ?? job;
+    const current = await this.sameJob(job);
+    if (!current) return;
     const wanted = current.phase === "importing";
     const next: JobRecord = {
       ...current,
@@ -518,6 +541,16 @@ export class ImportActor {
 
   private async job(): Promise<JobRecord | null> {
     return (await this.storage.get<JobRecord>("job")) ?? null;
+  }
+
+  /**
+   * The job as it is now, if it is still the one `job` was read as. A slice
+   * awaits the database, and on Cloudflare a cancel, a discard or a new upload
+   * can run in between.
+   */
+  private async sameJob(job: JobRecord): Promise<JobRecord | null> {
+    const current = await this.job();
+    return current?.id === job.id ? current : null;
   }
 
   /** Random access over the chunked upload, for the zip reader. */
@@ -555,6 +588,7 @@ export class ImportActor {
     await this.storage.delete("geocache");
     await this.storage.delete("geoclock");
     await this.storage.delete("direct");
+    await this.storage.delete("slice");
   }
 
   /** Drops the upload a stopped import was holding in case it was resumed. */
@@ -617,6 +651,12 @@ export class ImportActor {
       error: job.error,
     };
   }
+}
+
+/** The rows an attempt at a slice may leave behind: those above `baseline`, while the cursor is still `cursor`. */
+interface SliceMark {
+  cursor: number | null;
+  baseline: ImportBaseline;
 }
 
 const EMPTY_BASELINE: ImportBaseline = {

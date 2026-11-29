@@ -123,6 +123,9 @@ function GlobalSettingsCard({ settings }: { settings: GlobalSettingsDto }) {
       queryClient.setQueryData(["settings"], updated);
       // Efficiency may have been recomputed against the new preferred range.
       queryClient.invalidateQueries({ queryKey: ["cars"] });
+      // Battery health is measured in that range too, and the overview keeps its
+      // copy for an hour.
+      void queryClient.invalidateQueries({ queryKey: ["overview-health"] });
     },
   });
 
@@ -558,6 +561,9 @@ function CarSettingsCard({ car }: { car: CarDto }) {
       // the cars it is on for — so the list has to be refetched, not just this
       // card's copy of the settings.
       void queryClient.invalidateQueries({ queryKey: ["cars"] });
+      // The as-new capacity is what battery health is measured against, and the
+      // overview keeps its copy of that for an hour.
+      void queryClient.invalidateQueries({ queryKey: ["overview-health", car.id] });
     },
   });
 

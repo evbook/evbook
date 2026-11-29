@@ -118,6 +118,12 @@ export interface Decision {
   stateChanged?: boolean;
   /** Reason a manual suspend request was refused. */
   suspendBlocker?: Blocker;
+  /**
+   * The payload was older than the last one processed and was ignored: the
+   * executor keeps everything it knew (last response, quiet readings, probe
+   * streak) and writes nothing from it, as TeslaMate's :keep_state_and_data.
+   */
+  discarded?: boolean;
 }
 
 export interface CarSettingsLike {
@@ -264,6 +270,7 @@ export function handle(data: FsmData, event: FsmEvent, settings: CarSettingsLike
       effects: [{ type: "log", level: "warn", message: "Discarded stale vehicle_data" }],
       next: state,
       scheduleS: 2,
+      discarded: true,
     };
   }
 
@@ -532,7 +539,11 @@ function tryToSuspend(
       effects: readyToSuspend
         ? [{ type: "log", level: "info", message: `Cannot sleep: ${BLOCKER_MESSAGES[blocker]}` }]
         : [],
-      next: state,
+      // A suspended car that is busy again (someone in it, sentry on, a door
+      // open) is back to the state it was suspended from: it is polled at that
+      // pace anyway, and only there is the blocker shown and the heartbeat kept.
+      next: state.name === "suspended" ? state.prev : state,
+      ...(state.name === "suspended" ? { stateChanged: true } : {}),
       scheduleS,
       // `unlocked` is the one blocker that does not count as activity, so the
       // idle timer keeps running while the car sits unlocked.

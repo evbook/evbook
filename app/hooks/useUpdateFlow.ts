@@ -47,7 +47,17 @@ export function useUpdateFlow({ watching }: { watching: boolean }): UpdateFlow {
   // When this session pressed Install — what separates "the deploy we just
   // started" from whatever old run GitHub lists as the newest.
   const [startedAt, setStartedAt] = useState<number | null>(null);
-  const { data: info } = useVersion({ watch: watching || startedAt !== null });
+  const { data: info } = useVersion({
+    // Asked again until there is nothing left to wait for: the new build is
+    // answering, or the run this session started has finished.
+    watch: (current) => {
+      if (current !== undefined && current.current !== APP_VERSION) return false;
+      if (watching) return true;
+      if (startedAt === null) return false;
+      const run = queryClient.getQueryData<UpdateRunDto | null>(["update-run"]);
+      return !(run && run.status === "completed" && run.startedAt >= startedAt - DISPATCH_SLACK_MS);
+    },
+  });
   const landed = info !== undefined && info.current !== APP_VERSION;
 
   const runQuery = useQuery({

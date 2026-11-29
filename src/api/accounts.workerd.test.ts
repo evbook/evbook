@@ -138,6 +138,14 @@ describe("Tesla accounts", () => {
     expect((await authed(cookie, "/api/v1/accounts/tesla-nope", { method: "DELETE" })).status).toBe(404);
   });
 
+  it("refuses a body that is not an object, or tokens that are not strings, before asking Tesla", async () => {
+    const cookie = await login();
+    for (const body of ["null", "[]", JSON.stringify({ access: 1, refresh: 2 })]) {
+      const res = await authed(cookie, "/api/v1/accounts/tesla", { method: "POST", body });
+      expect(res.status, body).toBe(400);
+    }
+  });
+
   it("refuses tokens Tesla does not accept", async () => {
     vi.restoreAllMocks();
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 401 }));

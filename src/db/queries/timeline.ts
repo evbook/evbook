@@ -110,26 +110,38 @@ interface Branch {
 
 /**
  * How many rows to take from each branch. One more than the page, so the outer
- * query can tell whether a further page exists, and one more again to cover the
- * row a cursor discards when it lands mid-tie within a branch.
+ * query can tell whether a further page exists, and one more again for slack.
  *
  * Undershooting would not lose an event — a short page still yields a cursor the
  * next request resumes from — but it would end the log early, because "fewer rows
- * than asked for" is what says the window is exhausted.
+ * than asked for" is what says the window is exhausted. Each branch sorts its ties
+ * as the outer query does, so the rows it keeps are the ones that sort first.
  */
 function branchLimit(limit: number): number {
   return limit + 2;
 }
 
-/** The window clause every branch shares, plus the cursor's upper bound on it. */
-function windowClause(column: string, filters: TimelineFilters, params: (string | number)[]): string {
+/**
+ * The window clause every branch shares, plus the cursor's keyset on it.
+ *
+ * The keyset is the outer query's, exactly: with only an upper bound on the
+ * instant, rows sharing the cursor's instant that earlier pages already showed
+ * could fill the branch's limit, and the page would come back short — which
+ * reads as the end of the log. `<=` alongside keeps the index range.
+ */
+function windowClause(
+  column: string,
+  filters: TimelineFilters,
+  params: (string | number)[],
+  rank: string,
+  id: string,
+): string {
   params.push(filters.carId, filters.from, filters.to);
   let sql = ` AND ${column} >= ? AND ${column} < ?`;
   if (filters.cursor) {
-    // A safe superset of the keyset predicate the outer query applies exactly:
-    // enough to keep the scan bounded, loose enough to need no rank comparison.
-    sql += ` AND ${column} <= ?`;
-    params.push(filters.cursor.at);
+    const { at, rank: atRank, id: atId } = filters.cursor;
+    sql += ` AND ${column} <= ? AND (${column} < ? OR (${rank} > ? OR (${rank} = ? AND ${id} < ?)))`;
+    params.push(at, at, atRank, atRank, atId);
   }
   return sql;
 }
@@ -140,7 +152,7 @@ function like(search: string): string {
 
 function driveBranch(filters: TimelineFilters): Branch {
   const params: (string | number)[] = [];
-  let where = `d.car_id = ?${windowClause("d.start_date_at", filters, params)}`;
+  let where = `d.car_id = ?${windowClause("d.start_date_at", filters, params, String(RANK.drive), "d.id")}`;
   if (filters.search) {
     where += ` AND (${DRIVE_SEARCH_START} LIKE ? OR ${DRIVE_SEARCH_END} LIKE ?)`;
     params.push(like(filters.search), like(filters.search));
@@ -161,7 +173,7 @@ function driveBranch(filters: TimelineFilters): Branch {
       LEFT JOIN positions sp ON sp.id = d.start_position_id
       LEFT JOIN positions ep ON ep.id = d.end_position_id
       WHERE ${where}
-      ORDER BY d.start_date_at DESC LIMIT ?
+      ORDER BY d.start_date_at DESC, d.id DESC LIMIT ?
     )`,
     params,
   };
@@ -169,7 +181,7 @@ function driveBranch(filters: TimelineFilters): Branch {
 
 function chargeBranch(filters: TimelineFilters): Branch {
   const params: (string | number)[] = [];
-  let where = `cp.car_id = ?${windowClause("cp.start_date_at", filters, params)}`;
+  let where = `cp.car_id = ?${windowClause("cp.start_date_at", filters, params, String(RANK.charge), "cp.id")}`;
   if (filters.search) {
     where += ` AND ${CHARGE_SEARCH_LABEL} LIKE ?`;
     params.push(like(filters.search));
@@ -187,7 +199,7 @@ function chargeBranch(filters: TimelineFilters): Branch {
              cp.cost_max_cents AS cost_max_cents, ${uncertaintyColumns("cp")}
       FROM charging_processes cp ${CHARGE_JOINS}
       WHERE ${where}
-      ORDER BY cp.start_date_at DESC LIMIT ?
+      ORDER BY cp.start_date_at DESC, cp.id DESC LIMIT ?
     )`,
     params,
   };
@@ -198,15 +210,17 @@ function chargeBranch(filters: TimelineFilters): Branch {
  * CASE rather than a constant, and both are interpolated because they are this
  * module's own numbers — the state names in the WHERE are still bound.
  */
+const STATE_RANK = `CASE s.state WHEN 'asleep' THEN ${RANK.sleep} ELSE ${RANK.offline} END`;
+
 function stateBranch(filters: TimelineFilters, states: string[]): Branch {
   const params: (string | number)[] = [];
-  const where = `s.car_id = ?${windowClause("s.start_date_at", filters, params)}`;
+  const where = `s.car_id = ?${windowClause("s.start_date_at", filters, params, STATE_RANK, "s.id")}`;
   const placeholders = states.map(() => "?").join(", ");
   params.push(...states, branchLimit(filters.limit));
 
   return {
     sql: `SELECT * FROM (
-      SELECT CASE s.state WHEN 'asleep' THEN ${RANK.sleep} ELSE ${RANK.offline} END AS kind_rank,
+      SELECT ${STATE_RANK} AS kind_rank,
              s.id AS id, s.car_id AS car_id,
              s.start_date_at AS start_at, s.end_date_at AS end_at,
              CASE WHEN s.end_date_at IS NOT NULL
@@ -216,7 +230,7 @@ function stateBranch(filters: TimelineFilters, states: string[]): Branch {
              NULL AS start_battery_level, NULL AS end_battery_level, ${NO_UNCERTAINTY}
       FROM states s
       WHERE ${where} AND s.state IN (${placeholders})
-      ORDER BY s.start_date_at DESC LIMIT ?
+      ORDER BY s.start_date_at DESC, kind_rank ASC, s.id DESC LIMIT ?
     )`,
     params,
   };
@@ -224,7 +238,7 @@ function stateBranch(filters: TimelineFilters, states: string[]): Branch {
 
 function updateBranch(filters: TimelineFilters): Branch {
   const params: (string | number)[] = [];
-  let where = `up.car_id = ?${windowClause("up.start_date_at", filters, params)}`;
+  let where = `up.car_id = ?${windowClause("up.start_date_at", filters, params, String(RANK.update), "up.id")}`;
   if (filters.search) {
     where += " AND COALESCE(up.version, '') LIKE ?";
     params.push(like(filters.search));
@@ -242,7 +256,7 @@ function updateBranch(filters: TimelineFilters): Branch {
              NULL AS start_battery_level, NULL AS end_battery_level, ${NO_UNCERTAINTY}
       FROM updates up
       WHERE ${where}
-      ORDER BY up.start_date_at DESC LIMIT ?
+      ORDER BY up.start_date_at DESC, up.id DESC LIMIT ?
     )`,
     params,
   };

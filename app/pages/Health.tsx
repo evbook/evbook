@@ -356,7 +356,10 @@ export function HealthPage() {
             <SeriesChart
               data={tempBands}
               xKey="from"
-              xFormatter={(value) => `${value}°`}
+              // The bands are in Celsius; the axis is in the reader's unit.
+              xFormatter={(value) =>
+                `${Math.round(units.unitOfTemperature === "F" ? (value * 9) / 5 + 32 : value)} °${units.unitOfTemperature}`
+              }
               series={[
                 {
                   key: "consumption",

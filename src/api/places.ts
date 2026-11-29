@@ -93,8 +93,13 @@ async function addressNear(
 export const placeRoutes = new Hono<{ Bindings: AppEnv }>().get(
   "/place",
   async (c) => {
-    const latitude = Number(c.req.query("lat"));
-    const longitude = Number(c.req.query("lon"));
+    // Number("") is 0: an empty parameter would ask the geocoder about the Gulf of Guinea.
+    const coordinate = (name: string) => {
+      const raw = c.req.query(name)?.trim();
+      return raw ? Number(raw) : NaN;
+    };
+    const latitude = coordinate("lat");
+    const longitude = coordinate("lon");
     if (
       !Number.isFinite(latitude) ||
       !Number.isFinite(longitude) ||

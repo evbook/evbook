@@ -300,7 +300,8 @@ export class PleosPoller implements ProviderPoller {
     state.due = hold(state.due, state.held, now);
     await save();
 
-    const serverWait = state.pausedUntil !== null ? state.pausedUntil - now : null;
+    // A halt waits out its own time, a car no longer shared included (it sets no pause).
+    const serverWait = halt ? halt.waitMs : state.pausedUntil !== null ? state.pausedUntil - now : null;
     return {
       kind: "event",
       data: toVehicleData(state.view, { vin, at: now }),

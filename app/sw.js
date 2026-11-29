@@ -67,7 +67,7 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname === "/sw.js") return;
 
   if (request.mode === "navigate") event.respondWith(shell(request));
-  else event.respondWith(asset(request));
+  else event.respondWith(asset(request, event));
 });
 
 /**
@@ -82,14 +82,19 @@ async function shell(request) {
   // listening for is an unhandled one. This is that listener; the `catch` on the
   // race is what actually decides the answer.
   network.catch(() => {});
+  let response;
   try {
-    return await Promise.race([
+    response = await Promise.race([
       network,
       new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), SHELL_TIMEOUT_MS)),
     ]);
   } catch {
     return (await caches.match("/", { cacheName: CACHE })) ?? Response.error();
   }
+  // A proxy's 502 while the server restarts is no better than no network: the
+  // shell opens and says what is wrong, where the error page would only stare.
+  if (response.status >= 500) return (await caches.match("/", { cacheName: CACHE })) ?? response;
+  return response;
 }
 
 /**
@@ -98,15 +103,25 @@ async function shell(request) {
  * in the cache is from a build this worker has not installed — fetch it, and
  * keep it, so a font or an image reached for later is there offline too.
  */
-async function asset(request) {
+async function asset(request, event) {
   const cached = await caches.match(request, { cacheName: CACHE });
   if (cached) return cached;
 
   const response = await fetch(request);
-  if (response.ok && response.type === "basic") {
+  // A file that is not there comes back as the SPA fallback — index.html with a
+  // 200 — and kept under the asset's name it would answer for that file for as
+  // long as this build's cache lives. No asset this reaches is HTML.
+  const html = (response.headers.get("content-type") ?? "").startsWith("text/html");
+  if (response.ok && response.type === "basic" && !html) {
     const copy = response.clone();
-    // Not awaited: the page should not wait on the disk write.
-    caches.open(CACHE).then((cache) => cache.put(request, copy));
+    // Not awaited: the page should not wait on the disk write. `waitUntil` keeps
+    // the worker alive until it lands, and a full disk is not the page's problem.
+    event.waitUntil(
+      caches
+        .open(CACHE)
+        .then((cache) => cache.put(request, copy))
+        .catch(() => {}),
+    );
   }
   return response;
 }

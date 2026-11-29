@@ -37,6 +37,8 @@ export type Connect = (options: MqttConnectOptions) => MqttConnection;
 
 const RECONNECT_MS = 10_000;
 const CONNECT_TIMEOUT_MS = 10_000;
+/** How long a stop waits for the broker to acknowledge "offline". */
+const END_TIMEOUT_MS = 2_000;
 
 export const connectMqtt: Connect = (options) => {
   const client = mqtt.connect(options.url, {
@@ -56,6 +58,18 @@ export const connectMqtt: Connect = (options) => {
   });
   const connectListeners: (() => void)[] = [];
 
+  /**
+   * mqtt.js keeps a QoS 1 publish the broker never acknowledged for resending
+   * after a reconnect, and leaves its promise pending until then; the caller
+   * hears of the drop instead, as the interface promises.
+   */
+  const unlessClosed = (promise: Promise<unknown>): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const closed = () => reject(new Error("connection closed"));
+      client.once("close", closed);
+      promise.then(() => resolve(), reject).finally(() => client.removeListener("close", closed));
+    });
+
   client.on("connect", () => {
     client
       .publishAsync(options.statusTopic, "online", { qos: 1, retain: true })
@@ -73,7 +87,7 @@ export const connectMqtt: Connect = (options) => {
     },
     async publish(topic, payload) {
       if (!client.connected) throw new Error("not connected");
-      await client.publishAsync(topic, payload, { qos: 1, retain: true });
+      await unlessClosed(client.publishAsync(topic, payload, { qos: 1, retain: true }));
     },
     onConnect(listener) {
       connectListeners.push(listener);
@@ -86,9 +100,17 @@ export const connectMqtt: Connect = (options) => {
     },
     async end() {
       if (client.connected) {
-        await client.publishAsync(options.statusTopic, "offline", { qos: 1, retain: true }).catch(() => undefined);
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          unlessClosed(client.publishAsync(options.statusTopic, "offline", { qos: 1, retain: true })),
+          new Promise((resolve) => (timer = setTimeout(resolve, END_TIMEOUT_MS))),
+        ]).catch(() => undefined);
+        clearTimeout(timer);
       }
-      await client.endAsync();
+      // A plain end first waits for every QoS 1 publish still unacknowledged:
+      // forever, for one the broker went away or fell silent on. Forced, the
+      // broker sees the socket drop and sends the last will — offline too.
+      await client.endAsync(!client.connected || Object.keys(client.outgoing).length > 0);
     },
   };
 };

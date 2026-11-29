@@ -33,7 +33,15 @@ function coerce(value: unknown): Bindable {
   return String(value);
 }
 
+/**
+ * How many prepared statements stay cached. The app's own SQL is a few hundred
+ * distinct strings; an import's multi-row INSERTs carry their values inline, so
+ * each is new, and an unbounded cache would keep every one of them for good.
+ */
+const STATEMENT_CACHE_SIZE = 500;
+
 class SqliteD1 {
+  /** Least recently used first (a Map iterates in insertion order). */
   private readonly statements = new Map<string, StatementSync>();
   private transactionDepth = 0;
 
@@ -41,10 +49,15 @@ class SqliteD1 {
 
   statement(sql: string): StatementSync {
     let cached = this.statements.get(sql);
-    if (!cached) {
+    if (cached) {
+      this.statements.delete(sql);
+    } else {
       cached = this.db.prepare(sql);
-      this.statements.set(sql, cached);
+      if (this.statements.size >= STATEMENT_CACHE_SIZE) {
+        this.statements.delete(this.statements.keys().next().value!);
+      }
     }
+    this.statements.set(sql, cached);
     return cached;
   }
 
@@ -55,14 +68,17 @@ class SqliteD1 {
   async batch(statements: SqliteD1Statement[]): Promise<unknown[]> {
     // D1 batches are atomic.
     const savepoint = this.transactionDepth > 0;
-    this.transactionDepth++;
+    // Counted only once it is open: a BEGIN that throws must not leave every
+    // later batch thinking it is nested.
     this.db.exec(savepoint ? "SAVEPOINT d1_batch" : "BEGIN");
+    this.transactionDepth++;
     try {
       const results = statements.map((statement) => statement.execute());
       this.db.exec(savepoint ? "RELEASE d1_batch" : "COMMIT");
       return results;
     } catch (error) {
-      this.db.exec(savepoint ? "ROLLBACK TO d1_batch" : "ROLLBACK");
+      // ROLLBACK TO keeps the savepoint open; RELEASE pops it.
+      this.db.exec(savepoint ? "ROLLBACK TO d1_batch; RELEASE d1_batch" : "ROLLBACK");
       throw error;
     } finally {
       this.transactionDepth--;
@@ -91,23 +107,31 @@ class SqliteD1Statement {
   execute(): { success: true; results: Record<string, unknown>[]; meta: Meta } {
     const started = performance.now();
     const statement = this.owner.statement(this.sql);
+    // changes() keeps the count of the last INSERT/UPDATE/DELETE, so a SELECT
+    // would report the previous write's. Only a statement that moved
+    // total_changes() wrote anything.
+    const before = this.owner.statement("SELECT total_changes() AS t").get() as { t: number };
     const results = statement.all(...(this.params as never[])) as Record<string, unknown>[];
     // Cached like every other statement: an import runs this hundreds of
     // thousands of times, and preparing it each time is pure overhead.
-    const changes = this.owner.statement("SELECT changes() AS n, last_insert_rowid() AS id").get() as {
+    const after = this.owner
+      .statement("SELECT changes() AS n, last_insert_rowid() AS id, total_changes() AS t")
+      .get() as {
       n: number;
       id: number;
+      t: number;
     };
+    const changes = Number(after.t) === Number(before.t) ? 0 : Number(after.n);
     return {
       success: true,
       results,
       meta: {
         duration: performance.now() - started,
-        changes: Number(changes.n),
-        last_row_id: Number(changes.id),
-        changed_db: Number(changes.n) > 0,
+        changes,
+        last_row_id: Number(after.id),
+        changed_db: changes > 0,
         rows_read: results.length,
-        rows_written: Number(changes.n),
+        rows_written: changes,
       },
     };
   }
@@ -152,6 +176,9 @@ export function openSqlite(path: string): LocalSqlite {
   sqlite.exec("PRAGMA synchronous = NORMAL");
   sqlite.exec("PRAGMA temp_store = MEMORY");
   sqlite.exec("PRAGMA foreign_keys = ON");
+  // A second connection to the file (`--migrate-only` during a deploy, the
+  // import CLI) makes a write wait its turn instead of failing at once.
+  sqlite.exec("PRAGMA busy_timeout = 5000");
   const wrapper = new SqliteD1(sqlite);
   return {
     db: wrapper as unknown as SqlDatabase,

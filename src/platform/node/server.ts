@@ -95,10 +95,11 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     async close() {
       if (closed) return;
       closed = true;
-      cron?.stop();
+      const cronStopped = cron?.stop();
       await mqtt?.stop();
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-      await actors.shutdown();
+      // A cron run still going uses the database too; both drains are bounded.
+      await Promise.all([cronStopped, actors.shutdown()]);
       database.close();
     },
   };

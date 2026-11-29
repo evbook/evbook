@@ -126,7 +126,8 @@ function orderBy(sort: DriveSort, dir: "asc" | "desc", preferred: PreferredRange
     speed: "d.speed_max",
     energy: energyExpr(preferred),
     consumption: consumptionExpr(preferred),
-    battery: "d.start_battery_level",
+    // The derived reading listDrives selects, not a column: drives has none by that name.
+    battery: START_BATTERY,
   };
   // Nulls last regardless of direction, then a stable tiebreak on id.
   return `${columns[sort]} IS NULL, ${columns[sort]} ${direction}, d.id ${direction}`;

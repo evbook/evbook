@@ -90,7 +90,7 @@ async function* stopAfterTable(lines: AsyncIterable<string>, table: string): Asy
       const header = parseCopyHeader(line);
       if (header?.table === table) inside = true;
       // Past it in name order: the dump has no cars block, or an unusual order.
-      else if (header && header.table > table && header.table !== "car_settings") return;
+      else if (header && header.table > table) return;
     }
   }
 }

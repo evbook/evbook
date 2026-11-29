@@ -131,6 +131,15 @@ export async function discoverCars(env: AppEnv, account = "default"): Promise<Ca
   return listCars(env);
 }
 
+/**
+ * Whether a car has this id. Checked before its actor is reached: addressing
+ * an actor creates it, so an id no car has would leave one behind for nothing
+ * (a Durable Object, or an entry in the Node runtime's map).
+ */
+async function carExists(env: AppEnv, carId: number): Promise<boolean> {
+  return (await env.DB.prepare("SELECT 1 FROM cars WHERE id = ?").bind(carId).first()) !== null;
+}
+
 export const carRoutes = new Hono<{ Bindings: AppEnv }>()
   .get("/cars", async (c) => c.json(await listCars(c.env)))
 
@@ -160,6 +169,7 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
   .get("/cars/:id/summary", async (c) => {
     const carId = Number(c.req.param("id"));
     if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     const summary = isDemo(c.env) ? await demoSummary(c.env.DB, carId) : await c.env.actors.vehicle(carId).getSummary();
     return summary ? c.json(summary) : c.json({ error: "not_found" }, 404);
   })
@@ -168,6 +178,7 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
     const carId = Number(c.req.param("id"));
     if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     const result = await c.env.actors.vehicle(carId).suspendLogging();
     return result.ok ? c.body(null, 204) : c.json({ error: "suspend_refused", message: result.reason }, 412);
   })
@@ -176,6 +187,7 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
     const carId = Number(c.req.param("id"));
     if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     await c.env.actors.vehicle(carId).resumeLogging();
     return c.body(null, 204);
   })
@@ -184,6 +196,7 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
     const carId = Number(c.req.param("id"));
     if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     const result = await c.env.actors.vehicle(carId).wake();
     return result.ok ? c.body(null, 204) : c.json({ error: "wake_failed", message: result.reason }, 412);
   })
@@ -192,6 +205,7 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
     const carId = Number(c.req.param("id"));
     if (!Number.isInteger(carId)) return c.json({ error: "invalid_car_id" }, 400);
+    if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
     const body = await c.req.json<{ destination?: unknown }>().catch(() => null);
     const destination = typeof body?.destination === "string" ? body.destination.trim() : "";
     if (!destination) return c.json({ error: "invalid_destination" }, 400);

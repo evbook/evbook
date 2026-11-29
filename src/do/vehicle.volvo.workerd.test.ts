@@ -333,6 +333,37 @@ describe("a Volvo car's logger", () => {
     await poll();
     expect(await lastError()).toBeNull();
     expect((await pollState()).missingUntil.location).toBeGreaterThan(Date.now() + 23 * 60 * MIN);
+    // A parked car comes back at the parked pace, not every minute for the endpoint it may not read.
+    expect((await dueIn())!).toBeGreaterThan(9 * MIN);
+  });
+
+  it("hands the state machine nothing from a pass that read nothing, and says why", async () => {
+    await poll();
+    const before = await runInDurableObject(vehicle(), async (_i, state) => state.storage.get("fsm"));
+    for (const match of ["/state", "/engine-status"]) {
+      for (let i = 0; i < 3; i++) fake.failures.push({ match, status: 503, body: "{}" });
+    }
+    await rewind(10 * MIN);
+    await poll();
+    expect(await lastError()).toContain("did not answer");
+    expect(await runInDurableObject(vehicle(), async (_i, state) => state.storage.get("fsm"))).toEqual(before);
+  });
+
+  it("adds no energy for the stretch a charge's power could not be read", async () => {
+    await poll();
+    fake.set({ cable: "CONNECTED", charging: "CHARGING", chargeType: "AC", powerKw: 11 });
+    await rewind(10 * MIN);
+    await poll();
+    expect(await fsmState()).toBe("charging");
+    // The Energy API's quota runs out mid-charge; the engine status still answers every ten minutes.
+    fake.quota.energy = 0;
+    for (let i = 0; i < 3; i++) {
+      await rewind(10 * MIN);
+      await poll();
+    }
+    const state = await pollState();
+    expect(state.quotaUntil.energy).toBeGreaterThan(Date.now());
+    expect(state.session?.energyKwh).toBe(0);
   });
 
   it("refuses the commands a Volvo does not declare", async () => {

@@ -5,6 +5,7 @@ import { beginLogin, clientKey, loginFailed, loginSucceeded, retryAfterSeconds }
 import type { AppConfig, AppEnv } from "../platform/env";
 import { discoverCars } from "./cars";
 import { DEMO_REFUSAL, isDemo } from "./demo";
+import { jsonObject, stringField } from "./jsonBody";
 
 export const SESSION_COOKIE = "evbook_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -39,15 +40,15 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
     const attempt = await beginLogin(c.env.DB, client, Date.now());
     if (attempt.kind === "locked") return tooManyAttempts(c, attempt.retryAfterMs);
     if (attempt.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, attempt.waitMs));
-    const body = await c.req.json<{ password?: string }>().catch(() => ({ password: undefined }));
-    if (!body.password || !(await safeEqual(body.password, c.env.APP_PASSWORD))) {
+    const password = stringField(await jsonObject(c.req), "password");
+    if (!password || !(await safeEqual(password, c.env.APP_PASSWORD))) {
       await loginFailed(c.env.DB, client, Date.now());
       if (attempt.lockedUntil !== null) return tooManyAttempts(c, attempt.lockedUntil - Date.now());
       return c.json({ error: "invalid_password" }, 401);
     }
     await loginSucceeded(c.env.DB, client);
     const expiresAt = Date.now() + SESSION_TTL_MS;
-    setCookie(c, SESSION_COOKIE, await signSession(c.env.ENCRYPTION_KEY, expiresAt), {
+    setCookie(c, SESSION_COOKIE, await signSession(c.env.ENCRYPTION_KEY, c.env.APP_PASSWORD, expiresAt), {
       httpOnly: true,
       secure: true,
       sameSite: "Lax",
@@ -64,13 +65,13 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
 
   .post("/auth/tesla", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const body = await c.req
-      .json<{ access?: string; refresh?: string }>()
-      .catch((): { access?: string; refresh?: string } => ({}));
-    if (!body.access || !body.refresh) {
+    const body = await jsonObject(c.req);
+    const access = stringField(body, "access");
+    const refresh = stringField(body, "refresh");
+    if (!access || !refresh) {
       return c.json({ error: "invalid_request", message: "access and refresh tokens are required" }, 400);
     }
-    const result = await c.env.actors.auth().signIn(body.access.trim(), body.refresh.trim());
+    const result = await c.env.actors.auth().signIn(access.trim(), refresh.trim());
     if (!result.ok) return c.json({ error: "tesla_sign_in_failed", message: result.error }, 422);
     return c.json({ ok: true, cars: await discoverCars(c.env) });
   })

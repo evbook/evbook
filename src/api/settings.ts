@@ -5,6 +5,9 @@ import type { CarSettingsDto, GlobalSettingsDto } from "@shared/api-types";
 import { CURRENCY_CODES, DEFAULT_CURRENCY, isCurrencyCode } from "@shared/currency";
 import { TELEMETRY_LEVELS, isTelemetryLevel } from "@shared/telemetry";
 import { recordVersionMilestones } from "../core/telemetry";
+import { isValidTimeZone } from "../core/zone";
+import { BUDGET_ON_EDIT, repriceStale } from "../db/pricing";
+import { DEMO_REFUSAL, isDemo } from "./demo";
 import { Repo } from "../db/repo";
 import type { SqlDatabase } from "../platform/ports";
 
@@ -14,8 +17,15 @@ const GlobalPatch = z.object({
   unitOfPressure: z.enum(["bar", "psi"]).optional(),
   currency: z.enum(CURRENCY_CODES).optional(),
   preferredRange: z.enum(["ideal", "rated"]).optional(),
-  timezone: z.string().min(1).max(64).optional(),
-  geocodeLanguage: z.string().min(2).max(8).optional(),
+  // A zone the runtime cannot format in would fail every page that buckets by day.
+  timezone: z.string().min(1).max(64).refine(isValidTimeZone, "unknown time zone").optional(),
+  // Sent to the geocoder as Accept-Language, so a language tag and nothing else.
+  geocodeLanguage: z
+    .string()
+    .min(2)
+    .max(8)
+    .regex(/^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/i, "not a language tag")
+    .optional(),
   telemetryLevel: z.enum(TELEMETRY_LEVELS).optional(),
   documentStorage: z.enum(["database", "bucket"]).optional(),
 });
@@ -117,6 +127,9 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
     const parsed = GlobalPatch.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
     const patch = parsed.data;
+    // Telemetry never leaves a demo (its cron never runs), and its visitors are
+    // not the owner whose choice the level is.
+    if (patch.telemetryLevel !== undefined && isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
 
     // The client explains how to connect R2 before it ever asks for this; the
     // check here is for anything else that does.
@@ -158,6 +171,17 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
       await recordVersionMilestones(c.env.DB);
     }
 
+    // A place without its own zone prices in the account's: its sessions'
+    // time-of-day tariffs now fall on other hours.
+    if (patch.timezone !== undefined && patch.timezone !== before.timezone) {
+      await c.env.DB.prepare(
+        "UPDATE charging_processes SET cost_stale = 1 WHERE end_date_at IS NOT NULL " +
+          "AND (cost_source IS NULL OR cost_source <> 'manual') " +
+          "AND geofence_id IN (SELECT id FROM geofences WHERE timezone IS NULL)",
+      ).run();
+      await repriceStale(c.env.DB, BUDGET_ON_EDIT);
+    }
+
     // Efficiency is derived against the preferred range, so it must be redone.
     if (patch.preferredRange && patch.preferredRange !== before.preferredRange) {
       const cars = await c.env.DB.prepare("SELECT id FROM cars").all<{ id: number }>();
@@ -182,6 +206,9 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
     const parsed = CarPatch.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
     const patch = parsed.data;
+    // Switching collection on would start a real logger against the maker's API.
+    if (patch.enabled !== undefined && isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+    const before = patch.freeSupercharging === undefined ? null : await readCarSettings(c.env.DB, carId);
 
     const columns: Record<string, number | null | undefined> = {
       enabled: patch.enabled === undefined ? undefined : patch.enabled ? 1 : 0,
@@ -207,6 +234,19 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
       const vehicle = c.env.actors.vehicle(carId);
       if (patch.enabled) await vehicle.ensureRunning(carId);
       else await vehicle.stop(carId);
+    }
+
+    // Free Supercharging prices the car's Supercharger sessions at nothing, or not.
+    if (before && patch.freeSupercharging !== before.freeSupercharging) {
+      await c.env.DB.prepare(
+        "UPDATE charging_processes SET cost_stale = 1 WHERE car_id = ? AND end_date_at IS NOT NULL " +
+          "AND (cost_source IS NULL OR cost_source <> 'manual') " +
+          "AND EXISTS (SELECT 1 FROM charges ch WHERE ch.charging_process_id = charging_processes.id " +
+          "AND ch.fast_charger_type LIKE 'Tesla%')",
+      )
+        .bind(carId)
+        .run();
+      await repriceStale(c.env.DB, BUDGET_ON_EDIT);
     }
 
     const settings = await readCarSettings(c.env.DB, carId);

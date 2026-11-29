@@ -15,7 +15,9 @@ const DAY = 24 * HOUR;
 export const TYRE_RANGES: Record<TyreRange, { spanMs: number; bucketMs: number }> = {
   "7d": { spanMs: 7 * DAY, bucketMs: 6 * HOUR },
   "30d": { spanMs: 30 * DAY, bucketMs: DAY },
-  "12m": { spanMs: 365 * DAY, bucketMs: 7 * DAY },
+  // 52 weeks, not 365 days: a span that is not a whole number of buckets would
+  // cut the first one short and stamp every point days into its bucket.
+  "12m": { spanMs: 52 * 7 * DAY, bucketMs: 7 * DAY },
 };
 
 interface TyreRow {

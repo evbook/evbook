@@ -165,6 +165,7 @@ const AGGREGATES = `
   ${PHASES_SUBQUERY} AS phases,
   CASE WHEN ${DC_SESSION} THEN 1 ELSE 0 END AS is_dc,
   (SELECT fast_charger_type FROM charges WHERE charging_process_id = cp.id AND charger_power > 0
+     AND fast_charger_type IS NOT NULL AND fast_charger_type <> ''
      GROUP BY fast_charger_type ORDER BY COUNT(*) DESC LIMIT 1) AS charger_type`;
 
 function buildWhere(filters: ChargeQuery): { sql: string; params: (string | number)[] } {

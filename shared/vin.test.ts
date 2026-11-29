@@ -124,6 +124,25 @@ describe("decoding a whole VIN", () => {
     });
   });
 
+  it("reads a 2023 Model 3 Performance under the re-lettered drive code", () => {
+    // L replaced C on the Model 3 as it replaced F on the Model Y; the pack
+    // must resolve as it would for a C rather than come back unknown.
+    expect(decodeVin("5YJ3E1EL5PF123456")).toMatchObject({
+      model: "3",
+      modelYear: 2023,
+      driveUnit: "Dual motor — Performance",
+      pack: "BT42 — 82 kWh (3L)",
+      usableWhenNewKwh: 78,
+      checkDigitValid: true,
+    });
+    expect(decodeVin("LRW3E7EL2PC720254")).toMatchObject({
+      model: "3",
+      pack: "BT43 — 79 kWh (5L)",
+      usableWhenNewKwh: 75,
+      checkDigitValid: true,
+    });
+  });
+
   it("reads a performance Model Y built in Berlin", () => {
     expect(decodeVin("XP7YGCEFXPB123456")).toMatchObject({
       valid: true,

@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, normalize, sep } from "node:path";
+import { dirname } from "node:path";
 import type { BlobStore } from "../ports";
+import { resolveInside } from "./paths";
 
 /**
  * The blob port over a directory of plain files — the Node stand-in for the
@@ -14,12 +15,9 @@ import type { BlobStore } from "../ports";
  * a bug upstream cannot turn into a file write elsewhere.
  */
 export function fileBlobs(directory: string): BlobStore {
-  const root = normalize(directory);
   const resolve = (key: string): string => {
-    const resolved = normalize(join(root, key));
-    // `root + sep`, not `root`: a bare prefix check would wave through a
-    // sibling directory that merely starts with the same name.
-    if (!resolved.startsWith(root + sep)) throw new Error(`blob key escapes the store: ${key}`);
+    const resolved = resolveInside(directory, key);
+    if (resolved === null) throw new Error(`blob key escapes the store: ${key}`);
     return resolved;
   };
 

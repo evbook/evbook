@@ -75,13 +75,20 @@ const MAX_AVERAGE_KMH = 250;
 export function findHiddenEvents(readings: readonly Reading[]): HiddenEvent[] {
   const found: HiddenEvent[] = [];
   const open = new Set<string>();
+  // An event that starts and ends at the same instant can sort its end first
+  // (ends go before starts at a shared instant); its start must not then open
+  // it for good.
+  const closed = new Set<string>();
 
   for (let i = 1; i < readings.length; i++) {
     const a = readings[i - 1]!;
     const b = readings[i]!;
 
-    if (a.event?.end === "start") open.add(key(a));
-    if (a.event?.end === "end") open.delete(key(a));
+    if (a.event?.end === "start" && !closed.has(key(a))) open.add(key(a));
+    if (a.event?.end === "end") {
+      open.delete(key(a));
+      closed.add(key(a));
+    }
     // Inside a recorded event (or two overlapping ones): it saw what happened.
     if (open.size > 0) continue;
 

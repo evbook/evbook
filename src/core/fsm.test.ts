@@ -338,6 +338,20 @@ describe("sleep preservation", () => {
     expect(decision.stateChanged).toBeUndefined();
   });
 
+  it("goes back online when a suspended car is busy again, so the blocker shows", () => {
+    const state: FsmState = { name: "suspended", prev: { name: "online" } };
+    const decision = handle(
+      data(state),
+      { type: "vehicle_data", data: parked({ isUserPresent: true }) },
+      SETTINGS,
+      idle(30),
+    );
+    expect(decision.next).toEqual({ name: "online" });
+    expect(decision.stateChanged).toBe(true);
+    expect(decision.suspendBlocker).toBe("user_present");
+    expect(fetchPlan(data(decision.next))).toBe("data_with_fallback");
+  });
+
   it.each([
     ["sentry mode", { sentryMode: true }, 30],
     ["preconditioning", { isPreconditioning: true }, 30],
@@ -441,6 +455,18 @@ describe("stale payloads", () => {
     );
     expect(decision.effects).toEqual([{ type: "log", level: "warn", message: "Discarded stale vehicle_data" }]);
     expect(decision.scheduleS).toBe(2);
+    // The executor reads this to keep the last response and quiet readings it had.
+    expect(decision.discarded).toBe(true);
+  });
+
+  it("marks only a discarded payload as discarded", () => {
+    const decision = handle(
+      data({ name: "online" }, { lastResponse: parked({ at: T0 }) }),
+      { type: "vehicle_data", data: parked({ at: T0 + 60_000 }) },
+      SETTINGS,
+      T0 + 60_000,
+    );
+    expect(decision.discarded).toBeUndefined();
   });
 });
 

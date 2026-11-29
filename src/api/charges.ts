@@ -1,29 +1,30 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
+import { queryNumber } from "./query";
 import { getCharge, getChargeSamplesForExport, listChargeMapPoints, listCharges } from "../db/queries/charges";
 import { toCsv } from "./csv";
 import { readGlobalSettings } from "./settings";
 import { repriceCharge } from "../db/pricing";
 
 const Filters = z.object({
-  carId: z.coerce.number().int().optional(),
-  from: z.coerce.number().int().optional(),
-  to: z.coerce.number().int().optional(),
+  carId: queryNumber(z.number().int()).optional(),
+  from: queryNumber(z.number().int()).optional(),
+  to: queryNumber(z.number().int()).optional(),
   currentType: z.enum(["ac", "dc"]).optional(),
-  geofenceId: z.coerce.number().int().optional(),
+  geofenceId: queryNumber(z.number().int()).optional(),
   search: z.string().max(120).optional(),
   recorded: z.enum(["live", "reconstructed"]).optional(),
-  minEnergyKwh: z.coerce.number().optional(),
-  maxEnergyKwh: z.coerce.number().optional(),
-  minDurationMin: z.coerce.number().optional(),
-  maxDurationMin: z.coerce.number().optional(),
-  minCostCents: z.coerce.number().optional(),
-  maxCostCents: z.coerce.number().optional(),
+  minEnergyKwh: queryNumber(z.number()).optional(),
+  maxEnergyKwh: queryNumber(z.number()).optional(),
+  minDurationMin: queryNumber(z.number()).optional(),
+  maxDurationMin: queryNumber(z.number()).optional(),
+  minCostCents: queryNumber(z.number()).optional(),
+  maxCostCents: queryNumber(z.number()).optional(),
   sort: z.enum(["date", "energy", "duration", "cost", "power", "battery"]).default("date"),
   dir: z.enum(["asc", "desc"]).default("desc"),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-  offset: z.coerce.number().int().min(0).default(0),
+  limit: queryNumber(z.number().int().min(1).max(200)).default(50),
+  offset: queryNumber(z.number().int().min(0)).default(0),
 });
 
 /** The map rolls every matching session up by place, so it neither sorts nor pages. */

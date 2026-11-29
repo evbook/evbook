@@ -24,6 +24,9 @@ export async function openBundle(path: string): Promise<OpenedBundle> {
   const reader: ByteReader = {
     size: info.size,
     async read(offset: number, length: number): Promise<Uint8Array> {
+      // Never more than the file holds: a length comes from the zip's own
+      // directory, and a damaged one can claim gigabytes.
+      length = Math.max(0, Math.min(length, info.size - offset));
       const buffer = Buffer.allocUnsafe(length);
       // Positional reads, so the nine CSVs inside the zip can be walked at once.
       const { bytesRead } = await handle.read(buffer, 0, length, offset);

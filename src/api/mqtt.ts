@@ -4,6 +4,7 @@ import type { MqttSettingsDto } from "@shared/api-types";
 import { decryptString, encryptString } from "../core/crypto";
 import { isValidPrefix, normalizePrefix } from "../core/mqtt";
 import type { AppEnv } from "../platform/env";
+import { DEMO_REFUSAL, isDemo } from "./demo";
 
 /**
  * The MQTT card in Settings (docs/mqtt.md): broker, login and topic prefix,
@@ -97,6 +98,9 @@ export const mqttRoutes = new Hono<{ Bindings: AppEnv }>()
   .get("/mqtt", async (c) => c.json(await mqttResponse(c.env)))
 
   .put("/mqtt", async (c) => {
+    // A broker is a connection the server opens to wherever it is told: not a
+    // demo visitor's to choose.
+    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
     if (!c.env.mqtt) {
       return c.json({ error: "mqtt_unavailable", message: "MQTT is available when EVBook runs on Node." }, 409);
     }

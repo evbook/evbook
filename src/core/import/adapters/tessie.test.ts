@@ -314,6 +314,18 @@ describe("snapshot reconstruction", () => {
     expect(times).toEqual(["10:00:00", "10:01:00", "10:03:00", "10:04:00", "10:06:00"]);
   });
 
+  it("keeps thinning once a track has gone stale", async () => {
+    // Pack rows every minute for half an hour after the charging file's last row,
+    // which goes stale five minutes on: a stale track is no state change.
+    const pack = FILES["battery_states.csv"]!.trimEnd().split("\n");
+    for (let minute = 7; minute <= 30; minute++)
+      pack.push(`"2024-05-01 10:${String(minute).padStart(2, "0")}:00","5790.6","61","0","400","18.5","19"`);
+    const list = await snapshots(bundle({ "battery_states.csv": `${pack.join("\n")}\n` }), { minIntervalS: 600 });
+    const times = list.map((snapshot) => new Date(snapshot.at).toISOString().slice(11, 19));
+    // 10:12 is where the charging state lapses to unknown — that one is kept.
+    expect(times).toEqual(["10:00:00", "10:01:00", "10:03:00", "10:04:00", "10:06:00", "10:12:00", "10:22:00"]);
+  });
+
   it("warns about columns it cannot place and periods it has no data for", async () => {
     const warnings: string[] = [];
     for await (const _ of tessieSource.snapshots(bundle(), { warn: (message) => warnings.push(message) })) {

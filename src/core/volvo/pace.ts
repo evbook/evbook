@@ -86,9 +86,11 @@ export function intervalMs(endpoint: Endpoint, mode: Mode): number | null {
 
 /**
  * Slack so an endpoint fetched a few seconds late last time is not skipped this
- * time: the cron runs on the minute, and calls take a moment.
+ * time: the cron runs on the minute, calls take a moment, and the cron polls a
+ * car whose deadline is up to half a minute away (its CRON_SLACK_MS, src/app.ts)
+ * — a pass that early must still find its endpoints due.
  */
-const DUE_SLACK_MS = 15_000;
+const DUE_SLACK_MS = 30_000;
 
 export function dueEndpoints(
   lastFetched: Partial<Record<Endpoint, number>>,
@@ -105,14 +107,23 @@ export function dueEndpoints(
   });
 }
 
-/** When the next endpoint falls due, at the earliest. */
-export function nextDueAt(lastFetched: Partial<Record<Endpoint, number>>, mode: Mode, now: number): number {
+/**
+ * When the next endpoint falls due, at the earliest. `notBefore` is when an
+ * endpoint may be asked again at all (refused for this car, or its API's quota
+ * spent): one left alone for a day does not bring every pass forward to the minute.
+ */
+export function nextDueAt(
+  lastFetched: Partial<Record<Endpoint, number>>,
+  mode: Mode,
+  now: number,
+  notBefore: (endpoint: Endpoint) => number = () => 0,
+): number {
   let next = now + PACE_MS.parked;
   for (const endpoint of ORDER) {
     const interval = intervalMs(endpoint, mode);
     if (interval === null) continue;
     const last = lastFetched[endpoint];
-    next = Math.min(next, last === undefined ? now : last + interval);
+    next = Math.min(next, Math.max(last === undefined ? now : last + interval, notBefore(endpoint)));
   }
   return Math.max(next, now + PACE_MS.active);
 }

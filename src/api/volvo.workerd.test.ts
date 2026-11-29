@@ -39,6 +39,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+async function saveCredentialsRaw(cookie: string, body: string) {
+  return authed(cookie, "/api/v1/volvo/credentials", { method: "PUT", body });
+}
+
 async function saveCredentials(cookie: string, body: Record<string, unknown> = FAKE_CLIENT) {
   return authed(cookie, "/api/v1/volvo/credentials", { method: "PUT", body: JSON.stringify(body) });
 }
@@ -215,6 +219,14 @@ describe("Volvo connection", () => {
     expect(fake.calls).toContain("POST /realms/volvocars/protocol/openid-connect/revoke");
     const status = (await (await authed(cookie, "/api/v1/volvo")).json()) as VolvoStatusDto;
     expect(status).toMatchObject({ configured: true, connected: false });
+  });
+
+  it("answers credentials that are not an object, or fields of the wrong type, as invalid", async () => {
+    const cookie = await login();
+    for (const body of ["null", "[]", JSON.stringify({ apiKey: 12345678 }), JSON.stringify({ clientId: {} })]) {
+      const res = await saveCredentialsRaw(cookie, body);
+      expect(res.status, body).toBe(422);
+    }
   });
 
   it("is unauthenticated nowhere", async () => {

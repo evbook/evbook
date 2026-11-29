@@ -55,7 +55,7 @@ export function useUrlFilters(
 
   const read = useCallback(
     (search: URLSearchParams): FilterState => {
-      const state = fromUrlParams(search, defaultSort, keys.split(","), defaultPreset);
+      const state = fromUrlParams(search, defaultSort, keys ? keys.split(",") : [], defaultPreset);
       const seeded = { ...state };
       if (remembered && !describesRange(search)) Object.assign(seeded, remembered);
       return seeded;

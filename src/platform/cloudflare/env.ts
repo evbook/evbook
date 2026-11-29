@@ -94,27 +94,29 @@ export function toAppEnv(env: Env): AppEnv {
   let appEnv = cache.get(env);
   if (!appEnv) {
     appEnv = {
-      APP_PASSWORD: env.APP_PASSWORD,
-      ENCRYPTION_KEY: env.ENCRYPTION_KEY,
-      TESLA_API_HOST: env.TESLA_API_HOST,
-      TESLA_AUTH_ISSUER: env.TESLA_AUTH_ISSUER,
+      // `?? ""` throughout: AppConfig promises a string for every one of them,
+      // and a binding missing from the deploy (a secret never set, a var an
+      // older config did not declare) is undefined here, not "".
+      APP_PASSWORD: env.APP_PASSWORD ?? "",
+      ENCRYPTION_KEY: env.ENCRYPTION_KEY ?? "",
+      TESLA_API_HOST: env.TESLA_API_HOST ?? "",
+      TESLA_AUTH_ISSUER: env.TESLA_AUTH_ISSUER ?? "",
       // Calls straight from a Worker are judged to come from the US, which
       // Volvo's API does not serve; see CLOUDFLARE_API_HOST.
       VOLVO_API_HOST: env.VOLVO_API_HOST || CLOUDFLARE_API_HOST,
       VOLVO_AUTH_ISSUER: env.VOLVO_AUTH_ISSUER ?? "",
       VOLVO_LINK_URL: env.VOLVO_LINK_URL ?? "",
-      DEV_AUTOLOGIN: env.DEV_AUTOLOGIN,
-      NOMINATIM_HOST: env.NOMINATIM_HOST,
-      ELEVATION_HOST: env.ELEVATION_HOST,
-      IMPORT_TICK_DELAY_MS: env.IMPORT_TICK_DELAY_MS,
-      DEMO: env.DEMO,
-      GITHUB_API_HOST: env.GITHUB_API_HOST,
-      UPDATE_CHANNEL: env.UPDATE_CHANNEL,
-      DISABLE_UPDATE_CHECK: env.DISABLE_UPDATE_CHECK,
-      UPDATE_REPO: env.UPDATE_REPO,
-      // A secret, so absent (not "") until it is set (`bun run setup --github-token`).
+      DEV_AUTOLOGIN: env.DEV_AUTOLOGIN ?? "",
+      NOMINATIM_HOST: env.NOMINATIM_HOST ?? "",
+      ELEVATION_HOST: env.ELEVATION_HOST ?? "",
+      IMPORT_TICK_DELAY_MS: env.IMPORT_TICK_DELAY_MS ?? "",
+      DEMO: env.DEMO ?? "",
+      GITHUB_API_HOST: env.GITHUB_API_HOST ?? "",
+      UPDATE_CHANNEL: env.UPDATE_CHANNEL ?? "",
+      DISABLE_UPDATE_CHECK: env.DISABLE_UPDATE_CHECK ?? "",
+      UPDATE_REPO: env.UPDATE_REPO ?? "",
       UPDATE_GITHUB_TOKEN: env.UPDATE_GITHUB_TOKEN ?? "",
-      TELEMETRY_ENDPOINT: env.TELEMETRY_ENDPOINT,
+      TELEMETRY_ENDPOINT: env.TELEMETRY_ENDPOINT ?? "",
       platform: "cloudflare",
       DB: env.DB,
       actors: cfActors(env),

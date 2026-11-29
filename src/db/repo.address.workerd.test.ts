@@ -206,6 +206,40 @@ describe("resolveAddress", () => {
   });
 });
 
+describe("closing a drive", () => {
+  it("does not ask again about an end a re-close left where it was, nor lose its address", async () => {
+    const drive = await env.DB.prepare("INSERT INTO drives (car_id, start_date_at) VALUES (?, ?) RETURNING id")
+      .bind(CAR_ID, T0)
+      .first<{ id: number }>();
+    for (const [i, km] of [1000, 1010].entries()) {
+      await env.DB.prepare(
+        "INSERT INTO positions (car_id, drive_id, date_at, latitude, longitude, odometer) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+        .bind(CAR_ID, drive!.id, T0 + i * 600_000, ESSO.lat + i * 0.01, ESSO.lon, km)
+        .run();
+    }
+    stubGeocoder(STATION);
+    const repo = new Repo(env.DB, CAR_ID, HOST);
+    await repo.closeDrive(drive!.id);
+    const addresses = () =>
+      env.DB.prepare("SELECT start_address_id, end_address_id FROM drives WHERE id = ?")
+        .bind(drive!.id)
+        .first<{ start_address_id: number | null; end_address_id: number | null }>();
+    const first = await addresses();
+    expect(first?.end_address_id).not.toBeNull();
+
+    // The geocoder now refuses everything; the re-close must not need it.
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(String(url));
+      return Promise.resolve({ ok: false, status: 429, json: () => Promise.resolve({}) } as Response);
+    });
+    await repo.closeDrive(drive!.id);
+    expect(await addresses()).toEqual(first);
+    expect(asked.filter((url) => url.startsWith(HOST))).toEqual([]);
+  });
+});
+
 describe("repairMissingPois", () => {
   /** A drive that ends at the forecourt, already pinned to the nameless road. */
   async function driveEndingAtTheEsso(): Promise<{ driveId: number; roadId: number }> {

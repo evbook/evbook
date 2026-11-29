@@ -1,5 +1,5 @@
 import { estimateDriveOrigin, WAKE_WINDOW_MS } from "../core/driveOrigin";
-import { STALE_MS } from "./queries/dataHealth";
+import { lastHeard, STALE_MS } from "./queries/dataHealth";
 import { Repo } from "./repo";
 import type { SqlDatabase } from "../platform/ports";
 
@@ -13,10 +13,21 @@ import type { SqlDatabase } from "../platform/ports";
 const MAX_PER_RUN = 8;
 const THROTTLE_MS = 1_200;
 
-async function throttle(): Promise<void> {
-  // Not `scheduler.wait`: that global is workerd/Node-22+ only, and this module
-  // must run on every provider.
-  await new Promise((resolve) => setTimeout(resolve, THROTTLE_MS));
+/**
+ * Spaces every geocoding request the sweeps make, not every point: resolving one
+ * point can cost two requests (the address and the POI), and closing a drive
+ * two points. Shared by every instance, as the sweeps make one per car or row.
+ */
+class PacedRepo extends Repo {
+  private static lastRequestAt = 0;
+
+  protected override async beforeGeocodeRequest(): Promise<void> {
+    const wait = PacedRepo.lastRequestAt + THROTTLE_MS - Date.now();
+    // Not `scheduler.wait`: that global is workerd/Node-22+ only, and this module
+    // must run on every provider.
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    PacedRepo.lastRequestAt = Date.now();
+  }
 }
 
 export async function repairMissingAddresses(db: SqlDatabase, geocoderBaseUrl?: string): Promise<{ repaired: number }> {
@@ -51,17 +62,15 @@ export async function repairMissingAddresses(db: SqlDatabase, geocoderBaseUrl?: 
     }>();
 
   for (const drive of drives.results) {
-    const repo = new Repo(db, drive.car_id, geocoderBaseUrl);
+    const repo = new PacedRepo(db, drive.car_id, geocoderBaseUrl);
     let startId = drive.start_address_id;
     let endId = drive.end_address_id;
 
     if (startId == null && drive.s_lat != null) {
       startId = await repo.resolveAddress(drive.s_lat, drive.s_lon);
-      await throttle();
     }
     if (endId == null && drive.e_lat != null) {
       endId = await repo.resolveAddress(drive.e_lat, drive.e_lon);
-      await throttle();
     }
     if (startId !== drive.start_address_id || endId !== drive.end_address_id) {
       await db
@@ -83,11 +92,10 @@ export async function repairMissingAddresses(db: SqlDatabase, geocoderBaseUrl?: 
     .all<{ id: number; car_id: number; latitude: number; longitude: number }>();
 
   for (const session of sessions.results) {
-    const addressId = await new Repo(db, session.car_id, geocoderBaseUrl).resolveAddress(
+    const addressId = await new PacedRepo(db, session.car_id, geocoderBaseUrl).resolveAddress(
       session.latitude,
       session.longitude,
     );
-    await throttle();
     if (addressId != null) {
       await db.prepare("UPDATE charging_processes SET address_id = ? WHERE id = ?").bind(addressId, session.id).run();
       repaired++;
@@ -134,9 +142,8 @@ export async function repairMissingPois(
     let answered = sites.length > 0;
 
     for (const site of sites) {
-      const repo = new Repo(db, site.carId, geocoderBaseUrl);
+      const repo = new PacedRepo(db, site.carId, geocoderBaseUrl);
       const resolved = await repo.resolveAddress(site.latitude, site.longitude);
-      await throttle();
       // A point the geocoder would not answer for at all. Leave the row unmarked
       // so a later sweep tries again: a rate-limited minute must not spend the
       // backlog.
@@ -185,8 +192,9 @@ interface AbandonedRow {
  *
  * The rule for "abandoned" is `queries/dataHealth`'s, because the card and the
  * sweep disagreeing about it would be the worst of both: something newer in the
- * *same* table, or open longer than anything real stays open. A live drive is the
- * newest drive and younger than the cutoff, so it is never touched.
+ * *same* table, or no sample for longer than anything real goes without one. A
+ * live drive or charge is the newest of its kind and still sampled, so it is
+ * never touched, however long it has run.
  *
  * Each row is closed the way the state machine would have closed it, from the
  * samples it did record — never at `now`, which would turn a fifteen-minute
@@ -197,7 +205,7 @@ export async function closeAbandonedSessions(
   geocoderBaseUrl?: string,
   now = Date.now(),
 ): Promise<{ closed: number }> {
-  /** Open, and either superseded in its own table or older than anything live. */
+  /** Open, and either superseded in its own table or silent longer than anything live. */
   const branch = (table: string, alias: string, version: string) =>
     `SELECT '${table}' AS tbl, ${alias}.id AS id, ${alias}.car_id AS car_id,
             ${alias}.start_date_at AS start_at, ${version} AS version
@@ -205,7 +213,7 @@ export async function closeAbandonedSessions(
      WHERE ${alias}.end_date_at IS NULL
        AND (EXISTS (SELECT 1 FROM ${table} n
                     WHERE n.car_id = ${alias}.car_id AND n.start_date_at > ${alias}.start_date_at)
-            OR ${alias}.start_date_at < ?1)`;
+            OR ${lastHeard(table, alias)} < ?1)`;
 
   const rows = await db
     .prepare(
@@ -220,7 +228,7 @@ export async function closeAbandonedSessions(
 
   let closed = 0;
   for (const row of rows.results) {
-    const repo = new Repo(db, row.car_id, geocoderBaseUrl);
+    const repo = new PacedRepo(db, row.car_id, geocoderBaseUrl);
     switch (row.tbl) {
       case "drives":
         // Ends at its last position, or is deleted if it never got two of them.
@@ -365,14 +373,13 @@ export async function repairDriveOrigins(
     // than the quiet span holds (the stretch is the hidden-event sweep's).
     if (!origin) continue;
 
-    const repo = new Repo(db, row.car_id, geocoderBaseUrl);
+    const repo = new PacedRepo(db, row.car_id, geocoderBaseUrl);
     await repo.insertPositions([{ driveId: row.id, attrs: origin.position }]);
     await repo.closeDrive(row.id);
     await db
       .prepare("UPDATE drives SET start_after_at = ?, start_before_at = ?, origin_reconstructed = 1 WHERE id = ?")
       .bind(origin.startAfter, origin.startBefore, row.id)
       .run();
-    await throttle();
     repaired++;
   }
 

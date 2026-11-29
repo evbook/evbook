@@ -80,11 +80,18 @@ export interface BlobStore {
 }
 
 /**
- * The stateful side of the app: three actors, each single-threaded, each with
- * its own persistent storage and one alarm. On Cloudflare they are Durable
- * Objects and a handle is an RPC stub; on Node they are in-process objects
- * behind a mutex. Handles expose exactly the methods the routes and the cron
- * call — the actor's alarm is the runtime's business, not the caller's.
+ * The stateful side of the app: three actors, each with its own persistent
+ * storage and one alarm. On Cloudflare they are Durable Objects and a handle is
+ * an RPC stub; on Node they are in-process objects behind a mutex. Handles
+ * expose exactly the methods the routes and the cron call — the actor's alarm
+ * is the runtime's business, not the caller's.
+ *
+ * Only Node runs one call at a time. A Durable Object holds other calls off
+ * during its own storage operations, but takes them while a call awaits a
+ * `fetch`, a D1 query or another object. An actor method that awaits one of
+ * those and then writes state must not assume nothing ran in between: it
+ * re-reads, coalesces behind an in-flight promise, or queues behind the call
+ * before it.
  */
 
 /**

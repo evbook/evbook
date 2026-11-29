@@ -5,9 +5,10 @@ import { SkodaClient } from "../core/skoda/api";
 import { CHECK_TEXT, FAILURE_TEXT, refusedReasonOf } from "../core/skoda/errors";
 import { normalize } from "../core/skoda/normalize";
 import type { AppEnv } from "../platform/env";
-import type { SkodaCarDto, SkodaCarInput } from "@shared/api-types";
+import type { SkodaCarDto } from "@shared/api-types";
 import { keyAccounts, type AccountAdapter } from "./accountAdapter";
 import { DEMO_REFUSAL, isDemo } from "./demo";
+import { jsonObject } from "./jsonBody";
 
 /**
  * Connecting a Škoda: the owner creates an API key in the MySkoda app (Profile,
@@ -42,7 +43,7 @@ async function checkKey(vin: string, apiKey: string): Promise<Checked> {
   return { ok: true, name: normalized.patch.name?.v ?? null, expiresAt: result.rate.keyExpiresAt };
 }
 
-function parseInput(body: Partial<SkodaCarInput>): { vin: string; apiKey: string } | string {
+function parseInput(body: Record<string, unknown>): { vin: string; apiKey: string } | string {
   const vin = typeof body.vin === "string" ? normalizeVin(body.vin) : null;
   if (!vin) return "A VIN is 17 letters and digits.";
   const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
@@ -112,7 +113,7 @@ export const skodaRoutes = new Hono<{ Bindings: AppEnv }>()
   /** A car and its key: checked with one read, then stored and logged. */
   .post("/skoda/cars", async (c) => {
     if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
-    const parsed = parseInput(await c.req.json<Partial<SkodaCarInput>>().catch(() => ({})));
+    const parsed = parseInput(await jsonObject(c.req));
     if (typeof parsed === "string") return c.json({ error: "invalid_request", message: parsed }, 400);
     const { vin, apiKey } = parsed;
     const existing = await c.env.DB.prepare("SELECT account FROM skoda_keys WHERE vin = ?").bind(vin).first();
@@ -161,7 +162,7 @@ export const skodaRoutes = new Hono<{ Bindings: AppEnv }>()
       .bind(account)
       .first<{ vin: string }>();
     if (!row) return c.json({ error: "not_found" }, 404);
-    const body = await c.req.json<Partial<SkodaCarInput>>().catch((): Partial<SkodaCarInput> => ({}));
+    const body = await jsonObject(c.req);
     const parsed = parseInput({ vin: row.vin, apiKey: body.apiKey });
     if (typeof parsed === "string") return c.json({ error: "invalid_request", message: parsed }, 400);
     const checked = await checkKey(row.vin, parsed.apiKey);

@@ -30,9 +30,11 @@ import type { VolvoCredentialsInput, VolvoLinkMode, VolvoStatusDto } from "@shar
  * client ID and secret, talking to Volvo ID directly — for those who want
  * nothing to pass through the project, or an instance with linking turned off. One instance per EVBook — a second named
  * instance of the auth actor's runtime ("volvo"), so it brings no new Durable
- * Object class. Calls are serialized by the runtime, which is what makes the
- * refresh-token rotation safe: two refreshes can never race and lose the new
- * token Volvo issued to one of them.
+ * Object class. Volvo rotates the refresh token and treats a second use of
+ * the old one as theft, revoking the grant. The Node runtime runs one call at
+ * a time, but a Durable Object takes the next call while this one awaits Volvo
+ * — every Volvo car asks for a token — so refreshes are shared (`refresh`),
+ * never run side by side.
  */
 
 /** The auth actor instance that holds the Volvo connection. Never a Tesla account's name. */
@@ -92,6 +94,8 @@ const MAX_FLOWS = 5;
 export type VolvoAccess = { token: string; apiKey: string; apiHost: string; expiresAt: number };
 
 export class VolvoAuthActor {
+  private refreshing: Promise<StoredGrant | null> | null = null;
+
   constructor(
     protected readonly storage: ActorStorage,
     protected readonly env: AppEnv,
@@ -179,8 +183,10 @@ export class VolvoAuthActor {
       };
     }
     if (existing && ((existing.mode ?? "own") !== mode || existing.clientId !== creds.clientId)) {
+      const hadGrant = (await this.storage.get(GRANT)) !== undefined;
       await this.disconnect();
-      await this.dropGrant("client_changed");
+      // Only a grant there was is one to ask the owner to renew.
+      if (hadGrant) await this.dropGrant("client_changed");
     }
     await this.storage.put(CREDS, creds);
     await this.storage.delete(LAST_ERROR);
@@ -325,11 +331,29 @@ export class VolvoAuthActor {
     };
   }
 
-  private async refresh(grant: StoredGrant): Promise<StoredGrant | null> {
+  /**
+   * One refresh at a time: a caller arriving while one is under way gets its
+   * answer, and one that read the grant before another refresh replaced it
+   * gets the new grant rather than spending the old refresh token again.
+   */
+  private refresh(seen: StoredGrant): Promise<StoredGrant | null> {
+    this.refreshing ??= this.refreshNow(seen).finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
+  }
+
+  private async refreshNow(seen: StoredGrant): Promise<StoredGrant | null> {
+    const grant = await this.storage.get<StoredGrant>(GRANT);
+    if (!grant) return null;
+    if (grant.refreshedAt !== seen.refreshedAt) return grant;
     const client = await this.endpoint();
     if (!client) return null;
     const refreshToken = await decryptString(this.env.ENCRYPTION_KEY, grant.refreshEnc);
     const result = await refreshGrant(client.endpoint, refreshToken);
+    // A consent or a disconnect while Volvo answered replaced the grant: its answer is about one that is gone.
+    const current = await this.storage.get<StoredGrant>(GRANT);
+    if (current?.refreshedAt !== grant.refreshedAt) return current ?? null;
     if (!result.ok) {
       await this.storage.put(LAST_ERROR, `refresh failed: ${result.error.message}`);
       if (result.error.kind === "invalid_grant") {

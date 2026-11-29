@@ -198,6 +198,21 @@ describe("a Škoda's logger", () => {
     expect(session).toMatchObject({ start_battery_level: 52, end_battery_level: 58 });
   });
 
+  it("adds no energy while Škoda cannot give the charging section", async () => {
+    await poll();
+    fake.set(VIN, { state: "CHARGING", plug: "CONNECTED", chargeType: "AC", powerKw: 11, minutesToFull: 120 });
+    await rewind(30 * MIN);
+    await poll();
+    expect(await fsmState()).toBe("charging");
+    fake.sectionErrors = ["CHARGING_UNAVAILABLE"];
+    for (let i = 0; i < 4; i++) {
+      await rewind(5 * MIN);
+      await poll();
+    }
+    // The last power read stands in the view, but it is no reading of these twenty minutes.
+    expect((await pollState()).session?.energyKwh).toBe(0);
+  });
+
   it("stops on a lapsed key, says so, and starts again once a new key is in", async () => {
     fake.keys.delete(FAKE_SKODA_KEY);
     await poll();

@@ -179,8 +179,10 @@ async function readingsFor(db: SqlDatabase, carId: number, from: number, to: num
     readings.push({ at: p.date_at, km: p.odometer, soc: p.battery_level, positionId: p.id });
   }
 
-  // Starts before ends at the same instant, so a zero-length gap between two
-  // events never reads as one of them having closed early.
+  // Ends before starts at the same instant, so a zero-length gap between two
+  // events never reads as the later one open over the earlier one's end. A
+  // zero-length event's end thus comes before its start; findHiddenEvents
+  // knows.
   const rank = (r: Reading) => (r.event?.end === "end" ? 0 : r.event ? 2 : 1);
   return readings.sort((a, b) => a.at - b.at || rank(a) - rank(b));
 }

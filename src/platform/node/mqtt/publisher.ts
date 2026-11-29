@@ -66,7 +66,8 @@ export function startMqttPublisher(options: PublisherOptions): MqttControl {
   let state: MqttStatusDto = { state: "off", error: null, since: null, lastPublishAt: null };
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<void> | null = null;
-  let again = false;
+  /** The one pass queued behind `running`, which every call during it shares. */
+  let queued: Promise<void> | null = null;
   let stopped = false;
 
   const setState = (next: MqttStatusDto["state"], error: string | null = null) => {
@@ -165,12 +166,19 @@ export function startMqttPublisher(options: PublisherOptions): MqttControl {
     await retract(gone);
   };
 
-  /** One pass at a time; a call during a pass runs one more right after it. */
+  /**
+   * One pass at a time; a call during a pass runs one more right after it, and
+   * resolves with that one — the pass in flight may have read the settings
+   * before the change `reload()` is called for.
+   */
   const run = (): Promise<void> => {
     if (stopped) return Promise.resolve();
     if (running) {
-      again = true;
-      return running;
+      queued ??= running.then(() => {
+        queued = null;
+        return run();
+      });
+      return queued;
     }
     running = pass()
       .catch((error: unknown) => {
@@ -178,10 +186,6 @@ export function startMqttPublisher(options: PublisherOptions): MqttControl {
       })
       .finally(() => {
         running = null;
-        if (again) {
-          again = false;
-          void run();
-        }
       });
     return running;
   };

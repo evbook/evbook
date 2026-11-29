@@ -13,9 +13,11 @@ import { isPleosBrand } from "@shared/api-types";
  * so if each minted its own token they would cancel each other on every pass
  * (evcc hit exactly this). Hence one instance per key, under the auth actor's
  * runtime (named after the account, `pleos-…`, so no new Durable Object
- * class), which every car on the key asks. Calls are serialized by the
- * runtime, and a token request already under way is shared, so two cars asking
- * at once get one token.
+ * class), which every car on the key asks. A token request already under way
+ * is shared, so two cars asking at once get one token. A Durable Object takes
+ * other calls while it awaits Pleos, so a key replaced or removed meanwhile
+ * (`adopt`, `forget`) moves the generation on, and the request under way then
+ * leaves the key and its row alone.
  *
  * Another program reading with the same key (Home Assistant, evcc, Node-RED)
  * cancels EVBook's token the same way, and EVBook cancels its. That cannot be
@@ -56,6 +58,8 @@ interface KeyRow {
 
 export class PleosAuthActor {
   private pending: Promise<PleosTokenAnswer> | null = null;
+  /** Moved on by `adopt` and `forget`: a request begun before is about a key that is gone. */
+  private generation = 0;
 
   constructor(
     private readonly storage: ActorStorage,
@@ -89,14 +93,18 @@ export class PleosAuthActor {
     } else if (held && stored.expiresAt - RENEW_MARGIN_MS > now) {
       return { ok: true, token: held };
     }
-    this.pending ??= this.mint(account).finally(() => {
-      this.pending = null;
-    });
+    if (!this.pending) {
+      const pending: Promise<PleosTokenAnswer> = this.mint(account).finally(() => {
+        if (this.pending === pending) this.pending = null;
+      });
+      this.pending = pending;
+    }
     return this.pending;
   }
 
   /** A token the connect route just issued while checking the key: keep it, rather than issue another. */
   async adopt(token: string, expiresAt: number): Promise<void> {
+    this.superseded();
     await this.storage.put(STATE, {
       ...EMPTY,
       tokenEnc: await encryptString(this.env.ENCRYPTION_KEY, token),
@@ -109,7 +117,14 @@ export class PleosAuthActor {
 
   /** The key was replaced or removed: forget its token and any rest. */
   async forget(): Promise<void> {
+    this.superseded();
     await this.storage.delete(STATE);
+  }
+
+  /** A request under way is no longer shared with new callers, nor allowed to write. */
+  private superseded(): void {
+    this.generation += 1;
+    this.pending = null;
   }
 
   private async decrypt(enc: string): Promise<string | null> {
@@ -121,6 +136,9 @@ export class PleosAuthActor {
   }
 
   private async mint(account: string): Promise<PleosTokenAnswer> {
+    const generation = this.generation;
+    /** The key was replaced or removed while this request was out: ask afresh instead. */
+    const stale = () => generation !== this.generation;
     const key = await this.env.DB.prepare(
       "SELECT brand, client_id, secret_enc, refused_at FROM pleos_keys WHERE account = ?",
     )
@@ -130,11 +148,13 @@ export class PleosAuthActor {
     if (key.refused_at !== null) return { ok: false, kind: "key_refused" };
     const secret = await this.decrypt(key.secret_enc);
     if (secret === null || !isPleosBrand(key.brand)) {
+      if (stale()) return this.token(account);
       // The encryption key changed, or the row is not one this build wrote: as good as no key.
       await this.refuse(account);
       return { ok: false, kind: "key_refused" };
     }
     const result = await new PleosClient(undefined, this.fetchImpl).token(key.brand, key.client_id, secret);
+    if (stale()) return this.token(account);
     if (!result.ok) {
       const { kind, status, code, retryInMs } = result.error;
       console.warn(`[pleos] key ${account}: token refused, ${kind} (${status}${code ? ` / ${code}` : ""})`);

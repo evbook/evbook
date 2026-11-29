@@ -1,15 +1,16 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
+import { queryNumber } from "./query";
 import { listTrips } from "../db/queries/trips";
 import { readGlobalSettings } from "./settings";
 
 const DAY = 86_400_000;
 
 const Query = z.object({
-  carId: z.coerce.number().int(),
-  from: z.coerce.number().int().optional(),
-  to: z.coerce.number().int().optional(),
+  carId: queryNumber(z.number().int()),
+  from: queryNumber(z.number().int()).optional(),
+  to: queryNumber(z.number().int()).optional(),
 });
 
 export const tripRoutes = new Hono<{ Bindings: AppEnv }>()

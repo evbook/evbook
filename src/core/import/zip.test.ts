@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { readZipEntries, readZipEntry } from "./zip";
+import { inflate, readZipEntries, readZipEntry } from "./zip";
 import { buildZip, bytesReader } from "../../../test/zipfile";
 
 async function textOf(bytes: Uint8Array, path: string): Promise<string> {
@@ -43,6 +43,28 @@ describe("zip reading", () => {
     ]);
     const entries = await readZipEntries(bytesReader(bytes));
     expect(entries.map((entry) => entry.path)).toEqual(["export/driving_states.csv"]);
+  });
+
+  it("lets go of the compressed bytes when the reader stops early", async () => {
+    const text = Array.from({ length: 200_000 }, (_, i) => `${i},${(i * 7919) % 104729}\n`).join("");
+    const compressed = new Uint8Array(
+      await new Response(
+        new Blob([text]).stream().pipeThrough(new CompressionStream("deflate-raw") as never),
+      ).arrayBuffer(),
+    );
+    let released = false;
+    async function* chunks() {
+      try {
+        for (let offset = 0; offset < compressed.length; offset += 1024)
+          yield compressed.subarray(offset, offset + 1024);
+      } finally {
+        released = true;
+      }
+    }
+
+    for await (const _ of inflate(chunks())) break; // a detector reading one header line
+    for (let i = 0; i < 20 && !released; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(released).toBe(true);
   });
 
   it("rejects something that is not a zip", async () => {

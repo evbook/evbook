@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { basename, extname, join, normalize } from "node:path";
+import { basename, extname, join, resolve, sep } from "node:path";
 import type { AssetFetcher } from "../env";
+import { resolveInside } from "./paths";
 
 /**
  * Serves the Vite build the way Workers Assets does: exact files with
@@ -28,11 +29,14 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 export function fileAssets(directory: string): AssetFetcher {
-  const serve = async (path: string, headers: Record<string, string>): Promise<Response | null> => {
-    // normalize() collapses any ../ the decode produced; anything that still
-    // escapes the root resolves outside `directory` and readFile fails closed.
-    const resolved = normalize(join(directory, path));
-    if (!resolved.startsWith(normalize(directory))) return null;
+  const root = resolve(directory);
+  const fingerprinted = join(root, "assets") + sep;
+
+  const serve = async (path: string, cacheControl?: string): Promise<Response | null> => {
+    // Any ../ the decode produced is collapsed here, and a path that ends up
+    // outside the directory (a sibling with the same prefix included) is refused.
+    const resolved = resolveInside(root, path);
+    if (resolved === null) return null;
     // `_headers` is for Cloudflare, which reads it and never serves it; the
     // app sends the same headers itself here (src/api/securityHeaders.ts).
     // Checked on the resolved path, so `//_headers` or `/%2F_headers` cannot
@@ -42,7 +46,18 @@ export function fileAssets(directory: string): AssetFetcher {
     try {
       const body = await readFile(resolved);
       return new Response(new Uint8Array(body), {
-        headers: { "content-type": CONTENT_TYPES[extname(resolved)] ?? "application/octet-stream", ...headers },
+        headers: {
+          "content-type": CONTENT_TYPES[extname(resolved)] ?? "application/octet-stream",
+          // Vite fingerprints everything under assets/, so those never change
+          // under their name; the rest (sw.js, manifest, icons) must revalidate.
+          // Judged on the resolved file, so `/assets/..%2Findex.html` cannot
+          // get the shell cached for a year.
+          "cache-control":
+            cacheControl ??
+            (resolved.startsWith(fingerprinted)
+              ? "public, max-age=31536000, immutable"
+              : "public, max-age=0, must-revalidate"),
+        },
       });
     } catch {
       return null;
@@ -62,19 +77,14 @@ export function fileAssets(directory: string): AssetFetcher {
       }
 
       if (pathname !== "/" && !pathname.endsWith("/")) {
-        // Vite fingerprints everything under /assets/, so those never change
-        // under their name; the rest (sw.js, manifest, icons) must revalidate.
-        const cache = pathname.startsWith("/assets/")
-          ? "public, max-age=31536000, immutable"
-          : "public, max-age=0, must-revalidate";
-        const file = await serve(pathname, { "cache-control": cache });
+        const file = await serve(pathname);
         if (file) return file;
       }
 
       // SPA fallback: every unknown path renders the shell and the client
       // router takes it from there. Never cached, so a deploy shows up on the
       // next navigation.
-      const shell = await serve("/index.html", { "cache-control": "no-cache" });
+      const shell = await serve("/index.html", "no-cache");
       return shell ?? new Response("not found", { status: 404 });
     },
   };

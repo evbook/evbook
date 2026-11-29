@@ -14,6 +14,8 @@ export interface Broker {
   retained: Map<string, string>;
   /** Refuse this many more logins with "not authorized", as a broker that does not know the user yet. */
   refuse: number;
+  /** Acknowledge QoS 1 publishes (the default); false swallows them, as a broker gone silent. */
+  ack: boolean;
   /** Drop every client's socket, as a broker restart would. */
   dropClients(): void;
   close(): Promise<void>;
@@ -25,6 +27,7 @@ export async function startBroker(): Promise<Broker> {
     connects: [],
     retained: new Map(),
     refuse: 0,
+    ack: true,
     dropClients: () => {
       for (const socket of sockets) socket.destroy();
     },
@@ -70,7 +73,7 @@ export async function startBroker(): Promise<Broker> {
         }
         case "publish":
           if (packet.retain) broker.retained.set(packet.topic, packet.payload.toString());
-          if (packet.qos === 1) send({ cmd: "puback", messageId: packet.messageId! });
+          if (packet.qos === 1 && broker.ack) send({ cmd: "puback", messageId: packet.messageId! });
           break;
         case "pingreq":
           send({ cmd: "pingresp" });

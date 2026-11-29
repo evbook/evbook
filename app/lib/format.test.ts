@@ -4,6 +4,7 @@ import {
   dateTimeSpan,
   dayAndTime,
   durationRangeText,
+  eventDateline,
   happenedBetween,
   money,
   rate,
@@ -85,6 +86,26 @@ describe("dayAndTime", () => {
   it("is a dash when there is no time", () => {
     expect(dayAndTime(null, "Europe/Berlin", now)).toBe("–");
   });
+
+  it("counts yesterday on the calendar across a spring-forward day", () => {
+    // Berlin's clocks went forward on Sunday 29 March 2026, a 23-hour day.
+    // 00:30 CEST on Monday the 30th; noon on the Sunday is yesterday.
+    const monday = Date.UTC(2026, 2, 29, 22, 30);
+    expect(dayAndTime(Date.UTC(2026, 2, 29, 10, 0), "Europe/Berlin", monday)).toMatch(/^Yesterday, /);
+    expect(dayAndTime(Date.UTC(2026, 2, 28, 12, 0), "Europe/Berlin", monday)).not.toMatch(/Yesterday/);
+  });
+
+  it("counts yesterday on the calendar across a fall-back day", () => {
+    // Back on Sunday 25 October 2026, a 25-hour day. 23:30 CET on the Sunday;
+    // noon on the Saturday is yesterday.
+    const sunday = Date.UTC(2026, 9, 25, 22, 30);
+    expect(dayAndTime(Date.UTC(2026, 9, 24, 10, 0), "Europe/Berlin", sunday)).toMatch(/^Yesterday, /);
+  });
+
+  it("finds yesterday across a month and a year end", () => {
+    expect(dayAndTime(Date.UTC(2026, 11, 31, 12, 0), "UTC", Date.UTC(2027, 0, 1, 9, 0))).toMatch(/^Yesterday, /);
+    expect(dayAndTime(Date.UTC(2028, 1, 29, 12, 0), "UTC", Date.UTC(2028, 2, 1, 9, 0))).toMatch(/^Yesterday, /);
+  });
 });
 
 describe("zoneLabel", () => {
@@ -154,6 +175,13 @@ describe("bounded times", () => {
     expect(happenedBetween(gap, tz)).toMatch(/^Happened between 12:00\D* and (13|01):00\D*$/);
     const overnight = { after: Date.UTC(2026, 10, 9, 20, 42), before: Date.UTC(2026, 10, 10, 7, 9) };
     expect(happenedBetween(overnight, tz)).toMatch(/^Happened between .*(20|08):42.* and .*07:09/);
+  });
+
+  it("ends a dateline that is still going with now, not a dash", () => {
+    const live = { startAt: at, endAt: null, startSpan: null, endSpan: null, reconstructed: false };
+    const text = eventDateline(live, tz);
+    expect(text).toMatch(/ – now$/);
+    expect(eventDateline({ ...live, endAt: Date.UTC(2026, 10, 10, 7, 40) }, tz)).toMatch(/ – (07:40\D*)$/);
   });
 
   it("shares the unit across a duration range", () => {

@@ -1069,6 +1069,13 @@ describe("update history", () => {
     expect(body[0]!.daysSincePrevious).toBeCloseTo(31, 0);
     expect(body[1]!.daysSincePrevious).toBeNull();
   });
+
+  it("rejects a car id that is not one", async () => {
+    const cookie = await login();
+    for (const carId of ["abc", "", "0"]) {
+      expect((await authed(cookie, `/api/v1/stats/updates?carId=${carId}`)).status, carId).toBe(400);
+    }
+  });
 });
 
 describe("efficiency versus temperature", () => {
@@ -2029,7 +2036,7 @@ describe("tyre pressures", () => {
     ).json()) as TyrePressureDto;
     expect(body.current.at).toBeNull();
     expect(body.current.tyres.map((t) => t.status)).toEqual(["unknown", "unknown", "unknown", "unknown"]);
-    expect(body.points).toHaveLength(53);
+    expect(body.points).toHaveLength(52);
     expect(body.points.every((p) => p.fl == null && p.recommendedFront == null)).toBe(true);
   });
 

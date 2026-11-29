@@ -106,6 +106,7 @@ describe("Škoda connection", () => {
     const cookie = await login();
     expect((await connect(cookie, { vin: "short", apiKey: FAKE_SKODA_KEY })).status).toBe(400);
     expect((await connect(cookie, { vin: VIN, apiKey: "a b" })).status).toBe(400);
+    expect((await authed(cookie, "/api/v1/skoda/cars", { method: "POST", body: "null" })).status).toBe(400);
     expect(fake.requests).toEqual([]);
   });
 
