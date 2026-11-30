@@ -108,7 +108,12 @@ export default defineConfig(() => ({
     entrypoint: "src/index.ts",
     compatibilityDate: "2026-07-01",
     compatibilityFlags: ["nodejs_compat"],
-    observability: { enabled: true },
+    // Logs for every request; traces for one in twenty. Traces share the
+    // account's logs allowance (0.5 GB a day on the Free plan, after which
+    // logs stop too), and a traced poll is a span per D1 call and fetch, so
+    // tracing everything could use the day up. A twentieth still shows where
+    // slow polls and imports spend their time.
+    observability: { enabled: true, traces: { enabled: true, headSamplingRate: 0.05 } },
     assets: {
       notFoundHandling: "single-page-application",
       // Worker-owned paths outside the SPA — wrangler.jsonc `run_worker_first`
