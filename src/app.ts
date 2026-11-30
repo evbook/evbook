@@ -31,8 +31,9 @@ import { collectTelemetryStats, flushTelemetry, recordVersionMilestones, reportE
 import { BUDGET_PER_SWEEP, repriceStale } from "./db/pricing";
 import { closeAbandonedSessions, repairDriveOrigins, repairMissingAddresses, repairMissingPois } from "./db/repair";
 import { reconstructHiddenEvents } from "./db/hiddenEvents";
-import type { AppEnv } from "./platform/env";
+import type { AppConfig, AppEnv } from "./platform/env";
 import type { SessionInfo } from "@shared/api-types";
+import { mapTilesFrom } from "@shared/mapTiles";
 
 /**
  * The whole application, provider-free: everything it needs arrives on an
@@ -56,6 +57,13 @@ async function isAuthenticated(env: AppEnv, req: Request): Promise<boolean> {
 
 app.get("/health_check", (c) => c.json({ ok: true }));
 
+/** The owner's map tiles for the session, if they set any (shared/mapTiles.ts). */
+function ownTiles(env: AppConfig): Pick<SessionInfo, "mapTiles"> {
+  const { tiles, problem } = mapTilesFrom(env.MAP_TILE_URL, env.MAP_TILE_ATTRIBUTION);
+  if (problem) console.warn(`[map] ${problem}`);
+  return tiles ? { mapTiles: tiles } : {};
+}
+
 /** Unauthenticated: tells the SPA which screen to show. */
 app.get("/api/v1/session", async (c) => {
   if (isDemo(c.env)) {
@@ -68,6 +76,7 @@ app.get("/api/v1/session", async (c) => {
       connected: true,
       notices: [],
       demo: true,
+      ...ownTiles(c.env),
     };
     return c.json(info);
   }
@@ -82,6 +91,7 @@ app.get("/api/v1/session", async (c) => {
     tesla: accounts?.session.tesla ?? null,
     connected: accounts?.connected ?? false,
     notices: accounts?.notices ?? [],
+    ...(authenticated && ownTiles(c.env)),
     // Names only, and only while there is nothing to protect yet: the screen
     // can then give the one command for this runtime instead of both.
     ...(setupRequired && {

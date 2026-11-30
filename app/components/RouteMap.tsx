@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { baseLayer } from "@/lib/tiles";
 import { routeCursorAt, trackStretches } from "@/lib/geo";
 import { SPEED_GRADIENT, SPEED_SCALE_TOP_KMH, SPEED_UNKNOWN_COLOR, speedRuns } from "@/lib/speedColor";
 import { cn } from "@/lib/utils";
@@ -105,10 +106,7 @@ export function RouteMap({ points, className, cursorRef, speedScale, popup, onHo
   useEffect(() => {
     if (!container.current || map.current) return;
     const instance = L.map(container.current, { zoomControl: true, scrollWheelZoom: false });
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(instance);
+    baseLayer().addTo(instance);
     map.current = instance;
     layer.current = L.layerGroup().addTo(instance);
     return () => {

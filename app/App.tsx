@@ -22,11 +22,18 @@ import { DocumentsPage } from "@/pages/Documents";
 import { SettingsPage } from "@/pages/Settings";
 import { ImportPage } from "@/pages/Import";
 import { SetupPage } from "@/pages/Setup";
+import { setTileSource } from "@/lib/tiles";
 
 function useSession() {
   return useQuery({
     queryKey: ["session"],
-    queryFn: () => api<SessionInfo>("/api/v1/session"),
+    queryFn: async () => {
+      const session = await api<SessionInfo>("/api/v1/session");
+      // Here rather than in a render: the maps read it when they are drawn,
+      // which is always after the session has answered.
+      setTileSource(session.mapTiles);
+      return session;
+    },
     // The setup screen is waiting for someone to set a secret in a terminal.
     // Asking again is how it notices, so nobody has to come back and reload.
     refetchInterval: (query) => (query.state.data?.setupRequired ? 4000 : false),

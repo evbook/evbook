@@ -31,6 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TelemetryPrompts } from "@/components/TelemetryPrompts";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { UpdateToast } from "@/components/UpdateToast";
+import { clearTileCache } from "@/lib/serviceWorker";
 
 /**
  * Content width, shared by the header and the page under it so the two line up.
@@ -184,6 +185,7 @@ export function Shell({
     // Nothing read while signed in outlives the sign-out; the session is asked
     // again, and says to show the sign-in page.
     queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== "session" });
+    await clearTileCache();
     await queryClient.invalidateQueries({ queryKey: ["session"] });
   }
 

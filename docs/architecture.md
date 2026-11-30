@@ -64,7 +64,7 @@ policy there. [import.md](./import.md) has that pipeline.
 | Charts | Recharts, behind one component (§3.8) | |
 | Tables | Plain `<table>` with shadcn styling | TanStack Table was the plan and was not needed: sorting, filtering and paging are all done in SQL and carried in the URL, so there is no client-side table state for a table library to hold |
 | Data fetching | TanStack Query | Polling for live summaries |
-| Maps | Leaflet + OSM raster tiles | |
+| Maps | Leaflet + OSM raster tiles | Another provider with `MAP_TILE_URL` (§8.6) |
 | Validation | Zod | Tesla API payloads, API inputs, settings |
 | Testing | `bun test`, Vitest on `@cloudflare/vitest-pool-workers` for what needs workerd, Playwright | See [testing.md](./testing.md) |
 | Deploy | `cf`, the Cloudflare CLI (`cloudflare.config.ts`; wrangler and `wrangler.jsonc` kept in step), or Docker / a Node process | See [cloudflare-cli.md](./cloudflare-cli.md), [vps.md](./vps.md) and [updating.md](./updating.md) |
@@ -908,6 +908,18 @@ previous cache on its own. It is registered only from a production build;
 server never competes with a cached shell. `app/public/` holds the manifest and
 the icon set; `bun scripts/make-icons.mjs` redraws the icons, and its output is
 committed.
+
+Map tiles are the one cross-origin thing the worker keeps, in a cache of their
+own that survives deploys (`evbook-tiles-v1`, about 2,000 tiles, oldest written
+first out). It follows OSM's cache headers: a tile is used as it is within its
+max-age, shown while a fresh copy is fetched for up to a week after, and used
+past that only when the network fails or the tile server refuses. Every map
+gets its layer from [`app/lib/tiles.ts`](../app/lib/tiles.ts), which asks for
+tiles in CORS mode so the worker can see the status of what it keeps. An owner
+can point the maps at another provider with `MAP_TILE_URL` and
+`MAP_TILE_ATTRIBUTION`; the session hands them to a signed-in SPA
+([`shared/mapTiles.ts`](../shared/mapTiles.ts)). Signing out empties the tile
+cache.
 
 ## 9. Repository layout
 

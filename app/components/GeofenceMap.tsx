@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { baseLayer } from "@/lib/tiles";
 
 interface GeofenceMapProps {
   latitude: number;
@@ -31,10 +32,7 @@ export function GeofenceMap({ latitude, longitude, radius, onMove, className }: 
   useEffect(() => {
     if (!container.current || map.current) return;
     const instance = L.map(container.current).setView([latitude, longitude], 16);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(instance);
+    baseLayer().addTo(instance);
 
     // A CSS pin avoids bundling Leaflet's default marker images, which resolve
     // to broken relative URLs under a bundler.

@@ -83,8 +83,15 @@ export const test = base.extend<{ story: Story }>({
     rmSync(screens, { recursive: true, force: true });
     mkdirSync(screens, { recursive: true });
 
+    // With the CORS header OSM sends: the maps ask for tiles in CORS mode
+    // (app/lib/tiles.ts), and without it every tile would fail to draw.
     await page.route(/tile\.openstreetmap\.org/, (route) =>
-      route.fulfill({ status: 200, contentType: "image/svg+xml", body: TILE_SVG }),
+      route.fulfill({
+        status: 200,
+        contentType: "image/svg+xml",
+        headers: { "access-control-allow-origin": "*" },
+        body: TILE_SVG,
+      }),
     );
 
     // The clock is deliberately NOT pinned. Leaflet fades tiles in by comparing

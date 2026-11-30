@@ -45,6 +45,10 @@ export interface AppConfig {
   UPDATE_GITHUB_TOKEN: string;
   /** Override the OTLP collector telemetry is exported to; empty = the project default. */
   TELEMETRY_ENDPOINT: string;
+  /** The maps' tile URL template; empty = OpenStreetMap (shared/mapTiles.ts). */
+  MAP_TILE_URL: string;
+  /** Credit for those tiles, plain text; empty = the tile host's name. */
+  MAP_TILE_ATTRIBUTION: string;
 }
 
 /** Serves the built SPA; the Workers `Fetcher` binding satisfies this shape. */
