@@ -219,10 +219,14 @@ export class OwnerApi {
 }
 
 /** Exchange a refresh token for a fresh token pair at the account's issuer. */
-export async function refreshTokens(issuer: string, refreshToken: string): Promise<Result<TokenResponse>> {
+export async function refreshTokens(
+  issuer: string,
+  refreshToken: string,
+  fetchImpl: typeof fetch = (...a) => fetch(...a),
+): Promise<Result<TokenResponse>> {
   try {
     return await withDeadline(60_000, async (signal): Promise<Result<TokenResponse>> => {
-      const res = await fetch(`${issuer}/token`, {
+      const res = await fetchImpl(`${issuer}/token`, {
         method: "POST",
         headers: { "content-type": "application/json", "user-agent": "EVBook" },
         body: JSON.stringify({

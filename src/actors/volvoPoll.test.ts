@@ -2,33 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test
 import { pathOf, type Endpoint } from "../core/volvo/api";
 import { ORDER } from "../core/volvo/pace";
 import type { AppEnv } from "../platform/env";
-import type { ActorStorage } from "../platform/ports";
 import { FAKE_API_HOST, FAKE_CLIENT, FAKE_VIN, FakeVolvo, ex30 } from "../../test/fake-volvo";
 import type { PolledCar } from "./providerPoll";
 import { VolvoPoller } from "./volvoPoll";
+import { memoryStorage } from "../../test/memory-storage";
 
 const CAR: PolledCar = { id: 1, vin: FAKE_VIN, eid: null, account: "volvo" };
-
-/** Just enough of `ActorStorage` for the poller: a map. */
-function memoryStorage(): ActorStorage {
-  const data = new Map<string, unknown>();
-  return {
-    get: async <T>(key: string) => data.get(key) as T | undefined,
-    put: (async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
-      const entries = typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
-      for (const [k, v] of Object.entries(entries)) data.set(k, v);
-    }) as ActorStorage["put"],
-    delete: (async (keyOrKeys: string | string[]) =>
-      typeof keyOrKeys === "string"
-        ? data.delete(keyOrKeys)
-        : keyOrKeys.filter((k) => data.delete(k)).length) as ActorStorage["delete"],
-    deleteAll: async () => data.clear(),
-    list: async () => new Map(),
-    getAlarm: async () => null,
-    setAlarm: async () => {},
-    deleteAlarm: async () => {},
-  };
-}
 
 /**
  * The few statements the poller sends D1: the count of Volvo cars sharing the

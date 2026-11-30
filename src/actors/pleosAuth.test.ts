@@ -1,29 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { encryptString } from "../core/crypto";
 import type { AppEnv } from "../platform/env";
-import type { ActorStorage } from "../platform/ports";
 import { FAKE_PLEOS_CLIENT_ID, FAKE_PLEOS_SECRET, FakePleos } from "../../test/fake-pleos";
 import { PleosAuthActor } from "./pleosAuth";
+import { memoryStorage } from "../../test/memory-storage";
 
 const KEY = "test-encryption-key";
 const ACCOUNT = "pleos-test";
-
-/** Just enough of `ActorStorage` for the token holder: a map. */
-function memoryStorage(): ActorStorage {
-  const data = new Map<string, unknown>();
-  return {
-    get: async <T>(key: string) => data.get(key) as T | undefined,
-    put: (async (key: string, value: unknown) => {
-      data.set(key, value);
-    }) as ActorStorage["put"],
-    delete: (async (key: string) => data.delete(key)) as ActorStorage["delete"],
-    deleteAll: async () => data.clear(),
-    list: async () => new Map(),
-    getAlarm: async () => null,
-    setAlarm: async () => {},
-    deleteAlarm: async () => {},
-  };
-}
 
 /** A database with the one key row, recording every write. */
 async function keyDb(writes: string[]): Promise<AppEnv["DB"]> {

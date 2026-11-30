@@ -6,7 +6,8 @@ import { runImport } from "../core/import/index";
 import { TESSIE_VIN, tessieCsvFiles, tessieZip } from "../../test/tessie-export";
 import { NEW_DUMP } from "../../test/teslamate-dump";
 import type { AppEnv } from "../platform/env";
-import type { ActorStorage, SqlDatabase, SqlStatement } from "../platform/ports";
+import type { SqlDatabase, SqlStatement } from "../platform/ports";
+import { memoryStorage } from "../../test/memory-storage";
 
 /**
  * The import actor on its own, with what a Durable Object only does at the worst
@@ -14,37 +15,6 @@ import type { ActorStorage, SqlDatabase, SqlStatement } from "../platform/ports"
  * cancel or a discard runs, or the database call fails. src/do/import.workerd.test.ts
  * covers the job end to end through the real Durable Object.
  */
-
-/** Storage as a Durable Object keeps it: values copied in and out, one alarm. */
-function memoryStorage() {
-  const data = new Map<string, unknown>();
-  let alarm: number | null = null;
-  const storage = {
-    get: async (key: string) => structuredClone(data.get(key)),
-    put: async (key: string | Record<string, unknown>, value?: unknown) => {
-      const entries = typeof key === "string" ? { [key]: value } : key;
-      for (const [name, entry] of Object.entries(entries)) data.set(name, structuredClone(entry));
-    },
-    delete: async (keys: string | string[]) => {
-      const list = typeof keys === "string" ? [keys] : keys;
-      const deleted = list.filter((name) => data.delete(name)).length;
-      return typeof keys === "string" ? deleted > 0 : deleted;
-    },
-    deleteAll: async () => data.clear(),
-    list: async ({ prefix }: { prefix: string }) =>
-      new Map(
-        [...data].filter(([name]) => name.startsWith(prefix)).map(([name, value]) => [name, structuredClone(value)]),
-      ),
-    getAlarm: async () => alarm,
-    setAlarm: async (at: number) => {
-      alarm = at;
-    },
-    deleteAlarm: async () => {
-      alarm = null;
-    },
-  };
-  return { storage: storage as unknown as ActorStorage, data, alarm: () => alarm };
-}
 
 /** The real D1, with `before` run ahead of every round trip. */
 function hookedDatabase(db: SqlDatabase, before: () => Promise<void>): SqlDatabase {
@@ -88,7 +58,7 @@ function world() {
     if (onCall) await onCall(calls);
   });
   const appEnv = { DB: db, NOMINATIM_HOST: env.NOMINATIM_HOST, IMPORT_TICK_DELAY_MS: "3600000" } as AppEnv;
-  const actor = new ImportActor(memory.storage, appEnv);
+  const actor = new ImportActor(memory, appEnv);
   return {
     actor,
     memory,

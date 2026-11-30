@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import type { AppEnv } from "../platform/env";
-import type { ActorStorage } from "../platform/ports";
 import { FAKE_API_HOST, FAKE_CLIENT, FAKE_ISSUER, FAKE_LINK_URL, FakeVolvo } from "../../test/fake-volvo";
 import { VolvoAuthActor, describeToken, keepAliveAt } from "./volvoAuth";
+import { memoryStorage } from "../../test/memory-storage";
 
 function jwt(claims: Record<string, unknown>): string {
   const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -43,33 +43,6 @@ describe("keepAliveAt", () => {
   });
 });
 
-/** Just enough of `ActorStorage` for the Volvo actor: a map and an alarm. */
-function memoryStorage(): ActorStorage {
-  const data = new Map<string, unknown>();
-  let alarm: number | null = null;
-  return {
-    get: async <T>(key: string) => data.get(key) as T | undefined,
-    put: (async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
-      const entries = typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
-      for (const [k, v] of Object.entries(entries)) data.set(k, v);
-    }) as ActorStorage["put"],
-    delete: (async (keyOrKeys: string | string[]) =>
-      typeof keyOrKeys === "string"
-        ? data.delete(keyOrKeys)
-        : keyOrKeys.filter((k) => data.delete(k)).length) as ActorStorage["delete"],
-    deleteAll: async () => data.clear(),
-    list: (async ({ prefix }: { prefix: string }) =>
-      new Map([...data].filter(([k]) => k.startsWith(prefix)))) as ActorStorage["list"],
-    getAlarm: async () => alarm,
-    setAlarm: async (t: number) => {
-      alarm = t;
-    },
-    deleteAlarm: async () => {
-      alarm = null;
-    },
-  };
-}
-
 const ENV = {
   ENCRYPTION_KEY: "test-encryption-key",
   VOLVO_AUTH_ISSUER: FAKE_ISSUER,
@@ -79,18 +52,17 @@ const ENV = {
 
 describe("VolvoAuthActor", () => {
   let fake: FakeVolvo;
+  /** Where the actor's requests go: the fake, unless a spec stands in front of it. */
+  let send: typeof fetch;
+  const actorOf = () => new VolvoAuthActor(memoryStorage(), ENV, ((input, init) => send(input, init)) as typeof fetch);
 
   beforeEach(() => {
     fake = new FakeVolvo();
-    spyOn(globalThis, "fetch").mockImplementation(fake.fetch as typeof fetch);
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
+    send = fake.fetch as typeof fetch;
   });
 
   async function connected(): Promise<VolvoAuthActor> {
-    const actor = new VolvoAuthActor(memoryStorage(), ENV);
+    const actor = actorOf();
     expect(await actor.setCredentials(FAKE_CLIENT)).toEqual({ ok: true });
     const begun = await actor.beginAuthorization("https://x/api/v1/auth/volvo/callback");
     if (!begun.ok) throw new Error(begun.error);
@@ -120,10 +92,10 @@ describe("VolvoAuthActor", () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const passOn = fake.fetch as typeof fetch;
-    spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+    send = (async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input instanceof Request ? input.url : input).endsWith("/revoke")) await held;
       return passOn(input, init);
-    }) as typeof fetch);
+    }) as typeof fetch;
 
     const disconnected = actor.disconnect();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -138,7 +110,7 @@ describe("VolvoAuthActor", () => {
   });
 
   it("does not ask for a new consent on a change of client when there was no grant", async () => {
-    const actor = new VolvoAuthActor(memoryStorage(), ENV);
+    const actor = actorOf();
     expect(await actor.setCredentials(FAKE_CLIENT)).toEqual({ ok: true });
     expect(await actor.setCredentials({ mode: "linked", apiKey: FAKE_CLIENT.apiKey })).toEqual({ ok: true });
     expect(await actor.status()).toMatchObject({ connected: false, reauthReason: null });

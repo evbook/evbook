@@ -32,6 +32,8 @@ export class AuthActor {
   constructor(
     protected readonly storage: ActorStorage,
     protected readonly env: AppEnv,
+    /** Tesla's token endpoint is reached through this; the specs pass a fake. */
+    protected readonly fetchImpl: typeof fetch = (...a) => fetch(...a),
   ) {}
 
   /** Validate a pasted token pair by refreshing immediately, then persist it. */
@@ -41,7 +43,7 @@ export class AuthActor {
     account = "default",
   ): Promise<{ ok: boolean; error?: string }> {
     const issuer = this.env.TESLA_AUTH_ISSUER || issuerFromAccessToken(accessToken);
-    const result = await refreshTokens(issuer, refreshToken);
+    const result = await refreshTokens(issuer, refreshToken, this.fetchImpl);
     if (!result.ok) {
       return {
         ok: false,
@@ -131,7 +133,7 @@ export class AuthActor {
     // was restricted keeps whatever host its token named, and this runs on
     // every refresh from then on.
     const issuer = this.env.TESLA_AUTH_ISSUER || teslaIssuer(auth.issuer);
-    const result = await refreshTokens(issuer, refreshToken);
+    const result = await refreshTokens(issuer, refreshToken, this.fetchImpl);
     // While Tesla answered, this actor took other calls (a Durable Object does):
     // a sign-out, or a sign-in with a new pair. What this refresh brings back
     // must undo neither — not by storing its pair, nor by counting its failure

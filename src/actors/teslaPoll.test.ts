@@ -1,39 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import type { FsmData, FsmState } from "../core/fsm";
 import type { AppEnv } from "../platform/env";
-import type { ActorStorage } from "../platform/ports";
 import type { PolledCar } from "./providerPoll";
 import { TeslaPoller } from "./teslaPoll";
+import { memoryStorage } from "../../test/memory-storage";
 
 const HOST = "https://owner-api.test";
 const CAR: PolledCar = { id: 1, vin: "5YJ3E7EB0LF000001", eid: 101, account: "default" };
-
-/** Just enough of `ActorStorage` for the poller: a map. */
-function memoryStorage(): ActorStorage & { data: Map<string, unknown> } {
-  const data = new Map<string, unknown>();
-  let alarm: number | null = null;
-  return {
-    data,
-    get: async <T>(key: string) => data.get(key) as T | undefined,
-    put: (async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
-      const entries = typeof keyOrEntries === "string" ? { [keyOrEntries]: value } : keyOrEntries;
-      for (const [k, v] of Object.entries(entries)) data.set(k, v);
-    }) as ActorStorage["put"],
-    delete: (async (keyOrKeys: string | string[]) =>
-      typeof keyOrKeys === "string"
-        ? data.delete(keyOrKeys)
-        : keyOrKeys.filter((k) => data.delete(k)).length) as ActorStorage["delete"],
-    deleteAll: async () => data.clear(),
-    list: async () => new Map(),
-    getAlarm: async () => alarm,
-    setAlarm: async (t: number) => {
-      alarm = t;
-    },
-    deleteAlarm: async () => {
-      alarm = null;
-    },
-  };
-}
 
 /** The account's token holder, as the poller sees it, counting what it is asked. */
 function fakeAuth(signedIn = true) {
