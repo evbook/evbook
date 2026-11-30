@@ -6,6 +6,13 @@ import { runImport } from "../core/import/index";
 import type { ImportJobDto } from "@shared/api-types";
 
 /**
+ * An RPC call's promise as a plain one. Every property read on an RPC promise
+ * is a pipelined call of its own, so the matcher looking it over before
+ * awaiting it started calls that failed with nobody listening.
+ */
+const plain = <T>(call: Promise<T>): Promise<T> => Promise.resolve().then(() => call);
+
+/**
  * The import job itself: an uploaded zip in this object's storage, worked
  * through on alarms. Alarms are fired by hand here so a whole import runs
  * deterministically inside the spec.
@@ -254,7 +261,7 @@ describe("running an import as a job", () => {
     await runToCompletion();
     // A finished import has thrown its upload away.
     expect((await stub().status())!.resumable).toBe(false);
-    await expect(stub().resume()).rejects.toThrow(/cannot be resumed/);
+    await expect(plain(stub().resume())).rejects.toThrow(/cannot be resumed/);
   });
 
   it("picks up a job stored by an earlier version of the code", async () => {
@@ -300,7 +307,7 @@ describe("running an import as a job", () => {
       expect((await state.storage.list({ prefix: "bytes:" })).size).toBe(0);
     });
 
-    await expect(stub().resume()).rejects.toThrow(/no longer here/);
+    await expect(plain(stub().resume())).rejects.toThrow(/no longer here/);
   });
 
   it("keeps the upload while a resume is still on the table", async () => {

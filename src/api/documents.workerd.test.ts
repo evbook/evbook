@@ -3,6 +3,7 @@ import { env, SELF } from "cloudflare:test";
 import type { DocumentDto } from "@shared/api-types";
 import { authed, getJson, login } from "../../test/http";
 import { clearTables } from "../../test/db";
+import { suiteEnv } from "../../test/workerd-env";
 
 /** HTTP tests for the glovebox: upload, list, download, delete — in D1 by default, and in R2. */
 
@@ -100,7 +101,7 @@ describe("documents API", () => {
     const res = await upload(cookie, { car: String(CAR_ID), category: "title" }, WEBP_BYTES, "image/webp");
     const dto = (await res.json()) as DocumentDto;
     expect(await blobParts(`documents/${dto.id}`)).toBe(1);
-    expect(await env.BLOBS.get(`documents/${dto.id}`)).toBeNull();
+    expect(await suiteEnv.BLOBS.get(`documents/${dto.id}`)).toBeNull();
   });
 
   it("splits a large document into parts and serves it back whole", async () => {
@@ -135,8 +136,8 @@ describe("documents API", () => {
       body: WEBP_BYTES,
     });
     expect(thumbed.status).toBe(204);
-    expect(await env.BLOBS.get(`documents/${after.id}`)).not.toBeNull();
-    expect(await env.BLOBS.get(`documents/${after.id}.thumb`)).not.toBeNull();
+    expect(await suiteEnv.BLOBS.get(`documents/${after.id}`)).not.toBeNull();
+    expect(await suiteEnv.BLOBS.get(`documents/${after.id}.thumb`)).not.toBeNull();
     expect(await blobParts(`documents/${after.id}`)).toBe(0);
 
     for (const doc of [before, after]) {
@@ -146,8 +147,8 @@ describe("documents API", () => {
     }
 
     expect((await authed(cookie, `/api/v1/documents/${after.id}`, { method: "DELETE" })).status).toBe(204);
-    expect(await env.BLOBS.get(`documents/${after.id}`)).toBeNull();
-    expect(await env.BLOBS.get(`documents/${after.id}.thumb`)).toBeNull();
+    expect(await suiteEnv.BLOBS.get(`documents/${after.id}`)).toBeNull();
+    expect(await suiteEnv.BLOBS.get(`documents/${after.id}.thumb`)).toBeNull();
   });
 
   it("stores the bytes under the generated id, never the uploaded name", async () => {

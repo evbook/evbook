@@ -47,6 +47,11 @@ cannot run inside workerd. The Cloudflare-specific behaviour therefore stays on
 Vitest: real D1 with the real migrations, Durable Object storage and alarms, R2,
 and the Worker's bindings as `wrangler.jsonc` defines them.
 
+The suite runs at production's compatibility date, the one in `wrangler.jsonc`.
+`vitest.config.ts` refuses to start when the pool's runtime is older than that
+date, rather than lowering it. Moving the date forward can therefore mean
+updating `@cloudflare/vitest-pool-workers` in the same change.
+
 Nothing else needs Vitest. The app, the Worker, the Node runtime and the
 `bun test` half never import it. The Docker build stage installs it along with
 the other devDependencies, but the runtime image carries only `dist/` and
@@ -79,7 +84,8 @@ src/do/vehicle.ts          → src/do/vehicle.test.ts
 | File | What it is |
 |---|---|
 | `apply-migrations.ts` | Vitest `setupFiles`: applies the real D1 migrations |
-| `env.d.ts` | types for the bindings the pool injects |
+| `workerd-env.ts` | `suiteEnv`: `cloudflare:test`'s `env` with the bindings only the suite has (`BLOBS`, `TEST_MIGRATIONS`) |
+| `memory-storage.ts` | `memoryStorage()`: an in-memory `ActorStorage` for running an actor in a bun spec |
 | `bun-test.d.ts` | the `bun:test` module types, for the projects that check bun specs |
 | `fixtures.ts` | Tesla vehicle-data payloads (`parked`, `driving`, `charging`) |
 | `http.ts` | `login`, `authed`, `getJson` against the real router |
