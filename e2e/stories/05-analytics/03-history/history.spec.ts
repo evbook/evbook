@@ -15,7 +15,14 @@ test("owner checks whether the car slept and how full it sat", async ({ page, st
     await story.shot("history headline");
   });
 
+  /*
+    Back a week for the band, for the reason the timeline steps back a month below:
+    the seeded history stops yesterday, so on a Monday morning "this week" holds a
+    few hours of sleep and no drive at all. Last week is always covered.
+  */
   await step("the state band", async () => {
+    await page.getByRole("button", { name: /^Previous week/ }).click();
+    await expect(page.getByRole("button", { name: /^Next week/ })).toBeEnabled();
     await expect(page.getByText("Where the time went")).toBeVisible();
     // The legend names every state present, so the band is readable without colour.
     await expect(page.getByRole("listitem").filter({ hasText: "Asleep" })).toBeVisible();

@@ -40,7 +40,9 @@ function run({ project, offset }) {
   };
   const child = spawn(
     "bunx",
-    ["playwright", "test", "-c", "e2e/playwright.config.ts", "--project", project, ...extra],
+    // The extra arguments first: `--project` takes several values, and would read
+    // a story path that followed it as another project.
+    ["playwright", "test", ...extra, "-c", "e2e/playwright.config.ts", "--project", project],
     { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] },
   );
   const prefix = (stream, out) => {
