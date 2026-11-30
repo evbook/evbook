@@ -40,9 +40,12 @@ one process behind per-actor mutexes, the database is `node:sqlite` and blobs
 are plain files. Adding a host means implementing those ports, not touching
 the app.
 
-The same reducer is what replays an imported history, so a drive logged live and
-a drive imported from another service are cut and aggregated by identical
-rules — [import.md](./import.md) has that pipeline.
+The same reducer is what replays an imported history, and its effects are
+written by the same executor ([`src/core/effects.ts`](../src/core/effects.ts)),
+so a drive logged live and a drive imported from another service are cut and
+aggregated by identical rules. What live logging and replay do differently
+(time spans, where positions are buffered) is a field of each one's write
+policy there. [import.md](./import.md) has that pipeline.
 
 ---
 
@@ -131,10 +134,10 @@ to keep a car or two inside its allowances.
 | Entrypoint | `src/index.ts` | `src/platform/node/main.ts` (`server.ts` assembles it) |
 | Actors | Durable Objects; `src/do/*` are thin shells delegating each RPC to `src/actors/*` | `src/platform/node/actors.ts`: in-process objects, one promise-chain mutex each |
 | Actor storage | `ctx.storage` (satisfies `ActorStorage` as-is) | `actor_kv` and `actor_alarms` tables in the same SQLite file, bootstrap DDL rather than migrations |
-| Alarms | DO alarms | one `setTimeout` per actor, re-armed from `actor_alarms` at boot |
+| Alarms | DO alarms, each after `ensureMigrated` | one `setTimeout` per actor, re-armed from `actor_alarms` at boot; a handler that throws is retried from 30 s, doubling to hourly |
 | Database | D1 | `node:sqlite` (`sqlite.ts`), `batch()` as `BEGIN…COMMIT`, foreign keys on |
 | Blobs | D1 (`document_blobs`), or R2 bucket `BLOBS` when bound | SQLite, or files under `BLOBS_DIR` |
-| Cron | wrangler trigger | `cron.ts`: a `setTimeout` re-aligned to each minute boundary |
+| Cron | wrangler trigger | `cron.ts`: a `setTimeout` re-aligned to each minute boundary; the polls and the ten-minute sweeps run as separate jobs |
 | Config | wrangler vars + secrets | `process.env` (`config.ts`), same names, plus `PORT`, `DATABASE_PATH`, `ASSETS_DIR`, `BLOBS_DIR`, `MIGRATIONS_DIR` |
 
 `tsconfig.node.json` compiles everything under `src/api`, `src/db`, `src/core`,
@@ -237,14 +240,19 @@ matches to drives and charges in batches (TeslaMate's known alias bug in
   to an hour (429 with `Retry-After`). The attempt is counted, and the lock
   set, in one statement before the password is checked, so parallel requests
   get no more guesses than serial ones. Without an address, or with one many
-  people share (loopback, private, link-local, carrier NAT), nothing is ever
-  locked, since that could lock the owner out: from the fifth failure every
-  sign-in waits, a second doubling up to eight. A quiet quarter hour forgets
+  people share (loopback, private, link-local, carrier NAT), nothing is locked,
+  since that could lock the owner out: from the sixth attempt each sign-in
+  waits for a turn, a second after the one before, doubling up to eight. The
+  turns queue in the same one-statement way, so a parallel burst is checked
+  one at a time, and a request whose turn is over half a minute off is
+  answered 429 without being checked. A quiet quarter hour forgets
   the failures — for an address that was locked, a day after its lock ended,
   so every further try keeps doubling the lock — and a successful sign-in
   forgets them at once; the ten-minute cron sweeps old rows.
 - `DEV_AUTOLOGIN=true` skips the password, but only for requests to a loopback
-  host, so it stays inert in a deployment.
+  host — and on Node only on a connection from a loopback address, since Node
+  takes the host from the `Host` header any caller can write. Behind a proxy or
+  a published port it therefore stays inert.
 - Tokens are pasted into the app's own UI. The **Token Helper** browser
   extension (on the Chrome Web Store, maintained outside this repository) is one way to obtain them: it runs Tesla's PKCE
   sign-in for the `ownerapi` client in a tab it opened, catches the
@@ -364,15 +372,18 @@ clock per poll:
   and write `cars.next_due_at` one minute past it as a watchdog. That write is
   skipped while the stored value is within 30 s, so a 2.5 s loop does not write
   to the database every tick.
-- **60 s or more** (asleep, offline, suspended, backed off): delete the alarm
-  and write the exact deadline to `cars.next_due_at`. The object is evicted and
-  costs nothing until the cron calls `pollDue`.
+- **60 s or more** (asleep, offline, suspended, backed off): write any buffered
+  positions, delete the alarm and write the exact deadline to
+  `cars.next_due_at`. The object is evicted and costs nothing until the cron
+  calls `pollDue`.
 
 The cron reads every car's deadline in one query rather than waking each actor
 to ask, and gives itself half a minute of slack so a deadline landing just after
 a run does not wait a whole extra minute. `pollDue` declines when a live alarm is
-due within the minute, so a healthy fast loop is never polled twice; a lost
-alarm is picked up by the watchdog deadline. This is why the asleep cadence is
+due within the minute, so a healthy fast loop is never polled twice, and when
+the deadline it stored has moved past the cron's reach since the cron read it
+(a tick queued ahead of it went asleep or backed off); a lost alarm is picked
+up by the watchdog deadline. This is why the asleep cadence is
 60 s rather than TeslaMate's 30 s: it is what lets a parked car live entirely on
 the cron.
 
@@ -528,7 +539,9 @@ settings(id=1 singleton, unit_of_length CHECK(km|mi), unit_of_temperature CHECK(
      drive_origin_swept_before,     -- cursor of the one-off origin repair
      update_checked_at, update_latest_tag,
      telemetry_level DEFAULT 'off', telemetry_instance_id,
-     telemetry_last_version, telemetry_stats_at)
+     telemetry_last_version, telemetry_stats_at,
+     pricing_rev,                   -- moves on with every price input (db/pricing.ts)
+     geofences_rematch)             -- a change to the places not yet re-matched (db/geofenceMatch.ts)
 
 positions(id, car_id NOT NULL →cars CASCADE, drive_id →drives SET NULL,
      date_at NOT NULL, latitude, longitude, speed, power, odometer, elevation,
@@ -558,11 +571,11 @@ charging_processes(id, car_id NOT NULL, start_date_at NOT NULL, end_date_at,
 
 charges(id, charging_process_id NOT NULL →charging_processes CASCADE,
      date_at NOT NULL, battery_level, usable_battery_level,
-     charge_energy_added NOT NULL, charger_power NOT NULL,
+     charge_energy_added, charger_power,          -- NULL when not reported (0016)
      charger_voltage, charger_actual_current, charger_phases,
      charger_pilot_current, conn_charge_cable,
      fast_charger_present, fast_charger_brand, fast_charger_type,
-     ideal_battery_range_km NOT NULL, rated_battery_range_km,
+     ideal_battery_range_km, rated_battery_range_km,
      not_enough_power_to_heat, battery_heater, battery_heater_on, battery_heater_no_power,
      outside_temp, battery_temp_min, battery_temp_max)
   -- idx: (charging_process_id, date_at)
@@ -918,6 +931,7 @@ evbook/
       node/                   # node:sqlite, actor runtime, blobs, cron, server
     core/
       fsm.ts                  # pure transition function
+      effects.ts              # writes the FSM's effects, for live logging and replay alike
       tesla/                  # Owner API client, payload schemas, JWT issuer
       provider/               # what every polled provider shares: charge session, fingerprint
       volvo/                  # Volvo API client, Volvo ID OAuth, normalizer, pacing

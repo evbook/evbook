@@ -42,10 +42,6 @@ export function countingDatabase(database: SqlDatabase): CountingDatabase {
         bump();
         return statement.all();
       },
-      raw: (options?: { columnNames?: boolean }) => {
-        bump();
-        return statement.raw(options as never);
-      },
     }) as unknown as SqlStatement;
 
   /** Unwrap before handing statements back to the real binding. */
@@ -57,10 +53,6 @@ export function countingDatabase(database: SqlDatabase): CountingDatabase {
     batch: (statements: SqlStatement[]) => {
       bump(); // one round trip, however many statements it carries
       return database.batch(statements.map(unwrap));
-    },
-    exec: (sql: string) => {
-      bump();
-      return database.exec(sql);
     },
   } as unknown as SqlDatabase;
 

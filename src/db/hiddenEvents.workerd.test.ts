@@ -135,6 +135,20 @@ describe("hidden-event sweep", () => {
     expect(row!.cost_max_cents).toBeGreaterThan(row!.cost_cents!);
   });
 
+  it("writes a drive and a charge in one gap together, even where a run's budget ends", async () => {
+    // Nineteen hidden drives, then a gap with both a drive and a charge in it:
+    // the twentieth event, the last the run may write, is that gap's drive.
+    let km = 1000;
+    let soc = 80;
+    await position(T0, km, soc);
+    for (let i = 1; i <= 19; i++) await position(T0 + i * 3 * HOUR, (km += 10), (soc -= 1), null, 52.5 + i / 100);
+    await position(T0 + 20 * 3 * HOUR, km + 10, soc + 30, null, 52.8);
+
+    expect(await sweep()).toBe(21);
+    expect(await reconstructed("drives")).toHaveLength(20);
+    expect(await reconstructed("charging_processes")).toHaveLength(1);
+  });
+
   it("adds nothing twice when rewound, and nothing for what was seen", async () => {
     await drive(T0, 1000, 10, 80);
     await position(T0 + 2 * HOUR, 1010, 78);

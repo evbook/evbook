@@ -1,3 +1,4 @@
+import type { MiddlewareHandler } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 
 /**
@@ -28,7 +29,7 @@ export const THEME_SCRIPT_HASH = "'sha256-8ylCZ7WTQOulbf1lOLwYPZudXZlkI9aF1Lk18P
  *   terminates TLS, and the cross-origin isolation headers change behaviour
  *   that nothing here has been tested against.
  */
-export const securityHeaders = secureHeaders({
+const common = secureHeaders({
   xFrameOptions: "DENY",
   xContentTypeOptions: true,
   referrerPolicy: "strict-origin-when-cross-origin",
@@ -59,3 +60,16 @@ export const securityHeaders = secureHeaders({
   xXssProtection: false,
   removePoweredBy: true,
 });
+
+/**
+ * `common`, keeping a stricter policy a route set for its own answer (the
+ * documents it serves back): that one is enforced, with framing refused on top.
+ */
+export const securityHeaders: MiddlewareHandler = async (c, next) => {
+  let own: string | null = null;
+  await common(c, async () => {
+    await next();
+    own = c.res.headers.get("content-security-policy");
+  });
+  if (own) c.res.headers.set("content-security-policy", `${own}; frame-ancestors 'none'`);
+};

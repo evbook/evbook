@@ -1,3 +1,4 @@
+import { containsPattern, LIKE_CONTAINS } from "./like";
 import type { PreferredRange, TimelineDto, TimelineEventDto, TimelineEventKind } from "@shared/api-types";
 import {
   END_LABEL as DRIVE_END_LABEL,
@@ -6,10 +7,12 @@ import {
   SEARCH_END as DRIVE_SEARCH_END,
   SEARCH_START as DRIVE_SEARCH_START,
   START_LABEL as DRIVE_START_LABEL,
+  START_BATTERY,
   START_REGION as DRIVE_START_REGION,
   energyExpr,
 } from "./drives";
 import {
+  SESSION_ENERGY_KWH,
   JOINS as CHARGE_JOINS,
   LABEL as CHARGE_LABEL,
   REGION as CHARGE_REGION,
@@ -147,14 +150,14 @@ function windowClause(
 }
 
 function like(search: string): string {
-  return `%${search}%`;
+  return containsPattern(search);
 }
 
 function driveBranch(filters: TimelineFilters): Branch {
   const params: (string | number)[] = [];
   let where = `d.car_id = ?${windowClause("d.start_date_at", filters, params, String(RANK.drive), "d.id")}`;
   if (filters.search) {
-    where += ` AND (${DRIVE_SEARCH_START} LIKE ? OR ${DRIVE_SEARCH_END} LIKE ?)`;
+    where += ` AND (${DRIVE_SEARCH_START} ${LIKE_CONTAINS} OR ${DRIVE_SEARCH_END} ${LIKE_CONTAINS})`;
     params.push(like(filters.search), like(filters.search));
   }
   params.push(branchLimit(filters.limit));
@@ -167,7 +170,7 @@ function driveBranch(filters: TimelineFilters): Branch {
              ${DRIVE_START_REGION} AS region, ${DRIVE_END_REGION} AS end_region,
              d.distance AS distance_km, ${energyExpr(filters.preferredRange)} AS energy_kwh,
              NULL AS cost_cents,
-             sp.battery_level AS start_battery_level, ep.battery_level AS end_battery_level,
+             ${START_BATTERY} AS start_battery_level, ep.battery_level AS end_battery_level,
              NULL AS cost_max_cents, ${uncertaintyColumns("d")}
       FROM drives d ${DRIVE_JOINS}
       LEFT JOIN positions sp ON sp.id = d.start_position_id
@@ -183,7 +186,7 @@ function chargeBranch(filters: TimelineFilters): Branch {
   const params: (string | number)[] = [];
   let where = `cp.car_id = ?${windowClause("cp.start_date_at", filters, params, String(RANK.charge), "cp.id")}`;
   if (filters.search) {
-    where += ` AND ${CHARGE_SEARCH_LABEL} LIKE ?`;
+    where += ` AND ${CHARGE_SEARCH_LABEL} ${LIKE_CONTAINS}`;
     params.push(like(filters.search));
   }
   params.push(branchLimit(filters.limit));
@@ -194,7 +197,7 @@ function chargeBranch(filters: TimelineFilters): Branch {
              cp.start_date_at AS start_at, cp.end_date_at AS end_at, cp.duration_min AS duration_min,
              ${CHARGE_LABEL} AS label, NULL AS end_label,
              ${CHARGE_REGION} AS region, NULL AS end_region,
-             NULL AS distance_km, cp.charge_energy_added AS energy_kwh, cp.cost_cents AS cost_cents,
+             NULL AS distance_km, ${SESSION_ENERGY_KWH} AS energy_kwh, cp.cost_cents AS cost_cents,
              cp.start_battery_level AS start_battery_level, cp.end_battery_level AS end_battery_level,
              cp.cost_max_cents AS cost_max_cents, ${uncertaintyColumns("cp")}
       FROM charging_processes cp ${CHARGE_JOINS}
@@ -240,7 +243,7 @@ function updateBranch(filters: TimelineFilters): Branch {
   const params: (string | number)[] = [];
   let where = `up.car_id = ?${windowClause("up.start_date_at", filters, params, String(RANK.update), "up.id")}`;
   if (filters.search) {
-    where += " AND COALESCE(up.version, '') LIKE ?";
+    where += ` AND COALESCE(up.version, '') ${LIKE_CONTAINS}`;
     params.push(like(filters.search));
   }
   params.push(branchLimit(filters.limit));

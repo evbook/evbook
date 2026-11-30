@@ -128,6 +128,25 @@ describe("drive aggregation", () => {
     expect(drive.outside_temp_avg).toBeCloseTo(12.5, 5);
   });
 
+  it("keeps the rated range of positions that carry no ideal range", async () => {
+    const r = repo();
+    const driveId = await r.openDrive(T0);
+    const at = (i: number, km: number) => {
+      const attrs = createPosition(driving({ at: T0 + i * 60_000, odometer: km, ratedRange: 180 - i }));
+      return { driveId, attrs: { ...attrs, ideal_battery_range_km: null } };
+    };
+    await r.insertPositions([at(0, 1000), at(5, 1010)]);
+    await r.closeDrive(driveId);
+    const drive = (await env.DB.prepare(
+      "SELECT start_ideal_range_km, start_rated_range_km, end_rated_range_km FROM drives WHERE id = ?",
+    )
+      .bind(driveId)
+      .first<Record<string, number | null>>())!;
+    expect(drive.start_ideal_range_km).toBeNull();
+    expect(drive.start_rated_range_km).toBeCloseTo(289.68, 1);
+    expect(drive.end_rated_range_km).toBeCloseTo(281.64, 1);
+  });
+
   it("takes first and last by time, not by value", async () => {
     // Deliberately insert out of chronological order.
     const { r, driveId } = await recordDrive([
@@ -494,6 +513,34 @@ describe("charge session aggregation", () => {
       .bind(cprocId)
       .first<{ end_date_at: number | null }>())!;
     expect(cproc.end_date_at).not.toBeNull();
+  });
+
+  it("opens a session with its first sample, or not at all", async () => {
+    const r = repo();
+    const at = T0;
+    const first = createCharge(charging({ at, chargeEnergyAdded: 0.2 }));
+    const cprocId = await r.openChargingProcess(at, createPosition(charging({ at })), null, first);
+    const opened = await env.DB.prepare(
+      "SELECT cp.position_id, p.date_at, COUNT(ch.id) AS samples FROM charging_processes cp " +
+        "JOIN positions p ON p.id = cp.position_id LEFT JOIN charges ch ON ch.charging_process_id = cp.id " +
+        "WHERE cp.id = ? GROUP BY cp.id",
+    )
+      .bind(cprocId)
+      .first<{ position_id: number; date_at: number; samples: number }>();
+    expect(opened).toMatchObject({ date_at: at, samples: 1 });
+
+    // A sample the database refuses takes the session and its position with it,
+    // so the next poll's retry opens the one session.
+    const counts = async () =>
+      env.DB.prepare(
+        "SELECT (SELECT COUNT(*) FROM charging_processes) AS sessions, (SELECT COUNT(*) FROM positions) AS positions",
+      ).first<{ sessions: number; positions: number }>();
+    const before = await counts();
+    const refused = { ...first, date_at: null as unknown as number };
+    await expect(
+      r.openChargingProcess(at + 1, createPosition(charging({ at: at + 1 })), null, refused),
+    ).rejects.toThrow();
+    expect(await counts()).toEqual(before);
   });
 
   it("cascades charge rows when a session is deleted", async () => {

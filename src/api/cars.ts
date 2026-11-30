@@ -1,3 +1,4 @@
+import { switchOn } from "./carLogging";
 import { Hono } from "hono";
 import { carProviderOf, type CarDto, type VehicleDetailsDto } from "@shared/api-types";
 import { DETAILS } from "../actors/pollers";
@@ -6,7 +7,7 @@ import { decodeVin, lfpFromVin } from "../../shared/vin";
 import { recordEvent } from "../core/telemetry";
 import type { AppEnv } from "../platform/env";
 import { carsNeedingTyreAttention } from "../db/queries/tyres";
-import { DEMO_REFUSAL, demoSummaries, demoSummary, isDemo } from "./demo";
+import { demoSummaries, demoSummary, isDemo, rejectInDemo } from "./demo";
 import { routeId } from "./query";
 
 export async function listCars(env: AppEnv): Promise<CarDto[]> {
@@ -72,14 +73,26 @@ async function providerDetails(env: AppEnv): Promise<Map<number, VehicleDetailsD
  * Discover vehicles on a Tesla account, upsert them, and start logging. A car
  * already known through another account moves to this one: whichever account
  * last listed it is the one that can read it.
+ *
+ * `restart` after a sign-in: each car polls now, with the old token and the
+ * pauses it earned without one forgotten. Otherwise a car already on a clock
+ * is left on it — a re-sign-in would wait out its "not signed in" pause.
+ * `reconnect` when the account was signed out before this sign-in: signing out
+ * switched its cars off (carLogging.ts), and this switches them back on. A
+ * sign-in over a live session leaves a car the owner switched off alone.
  */
-export async function discoverCars(env: AppEnv, account = "default"): Promise<void> {
+export async function discoverCars(
+  env: AppEnv,
+  account = "default",
+  { restart = false, reconnect = false }: { restart?: boolean; reconnect?: boolean } = {},
+): Promise<void> {
   const auth = env.actors.auth(account);
-  const token = await auth.getAccessToken();
-  if (!token) return;
+  // Token and host in one call: two would wake the account's actor twice.
+  const access = await auth.getAccessContext();
+  if (!access) return;
 
-  const api = new OwnerApi(await auth.getApiHost());
-  const result = await api.listVehicles(token);
+  const api = new OwnerApi(access.apiHost);
+  const result = await api.listVehicles(access.token);
   if (result.ok) {
     const now = Date.now();
     // Read before the upsert: it cannot tell an insert from an update, and
@@ -119,7 +132,17 @@ export async function discoverCars(env: AppEnv, account = "default"): Promise<vo
     )
       .bind(account)
       .all<{ id: number }>();
-    for (const row of cars.results) await env.actors.vehicle(row.id).ensureRunning(row.id);
+    if (reconnect) {
+      await switchOn(
+        env,
+        result.value.map((v) => v.vin),
+      );
+      return;
+    }
+    for (const row of cars.results) {
+      const vehicle = env.actors.vehicle(row.id);
+      await (restart ? vehicle.restartPolling(row.id) : vehicle.ensureRunning(row.id));
+    }
   }
 }
 
@@ -135,8 +158,7 @@ async function carExists(env: AppEnv, carId: number): Promise<boolean> {
 export const carRoutes = new Hono<{ Bindings: AppEnv }>()
   .get("/cars", async (c) => c.json(await listCars(c.env)))
 
-  .post("/cars/discover", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/cars/discover", rejectInDemo(), async (c) => {
     // Every Tesla account, so a car added to any of them is found.
     const extra = await c.env.DB.prepare("SELECT name FROM accounts WHERE provider = 'tesla'").all<{ name: string }>();
     await discoverCars(c.env);
@@ -162,8 +184,7 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
     return summary ? c.json(summary) : c.json({ error: "not_found" }, 404);
   })
 
-  .put("/cars/:id/logging/suspend", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .put("/cars/:id/logging/suspend", rejectInDemo(), async (c) => {
     const carId = routeId(c.req.param("id"));
     if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
@@ -171,8 +192,7 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
     return result.ok ? c.body(null, 204) : c.json({ error: "suspend_refused", message: result.reason }, 412);
   })
 
-  .put("/cars/:id/logging/resume", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .put("/cars/:id/logging/resume", rejectInDemo(), async (c) => {
     const carId = routeId(c.req.param("id"));
     if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
@@ -180,8 +200,7 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
     return c.body(null, 204);
   })
 
-  .post("/cars/:id/wake", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/cars/:id/wake", rejectInDemo(), async (c) => {
     const carId = routeId(c.req.param("id"));
     if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);
@@ -189,8 +208,7 @@ export const carRoutes = new Hono<{ Bindings: AppEnv }>()
     return result.ok ? c.body(null, 204) : c.json({ error: "wake_failed", message: result.reason }, 412);
   })
 
-  .post("/cars/:id/navigation", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/cars/:id/navigation", rejectInDemo(), async (c) => {
     const carId = routeId(c.req.param("id"));
     if (carId === null) return c.json({ error: "invalid_car_id" }, 400);
     if (!(await carExists(c.env, carId))) return c.json({ error: "not_found" }, 404);

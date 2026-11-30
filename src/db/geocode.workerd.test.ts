@@ -318,6 +318,23 @@ describe("repairMissingPois", () => {
     expect(await repairMissingPois(env.DB, HOST)).toEqual({ checked: 1, named: 1 });
   });
 
+  it("does not retire a row when the address answered but the POI lookup was rate-limited", async () => {
+    const { roadId } = await driveEndingAtTheEsso();
+    vi.stubGlobal("fetch", (url: string) => {
+      const wantsPoi = new URL(String(url)).searchParams.get("layer")?.includes("poi");
+      return Promise.resolve(
+        wantsPoi
+          ? ({ ok: false, status: 429, json: () => Promise.resolve({}) } as Response)
+          : ({ ok: true, json: () => Promise.resolve(ROAD) } as Response),
+      );
+    });
+    expect(await repairMissingPois(env.DB, HOST)).toEqual({ checked: 0, named: 0 });
+    const row = await env.DB.prepare("SELECT poi_checked_at FROM addresses WHERE id = ?")
+      .bind(roadId)
+      .first<{ poi_checked_at: number | null }>();
+    expect(row?.poi_checked_at).toBeNull();
+  });
+
   it("passes over a row that already names a street", async () => {
     await env.DB.prepare(
       "INSERT INTO addresses (osm_id, osm_type, road, city, inserted_at, updated_at) " +

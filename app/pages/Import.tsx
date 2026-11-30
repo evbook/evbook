@@ -8,7 +8,7 @@ import type { SourceDetection } from "../../src/core/import/types";
 import { api, ApiRequestError, uploadWithProgress } from "@/lib/api";
 import { number } from "@/lib/format";
 import { DEFAULT_UNITS, distance } from "@/lib/units";
-import { useAppSettings } from "@/hooks/useAppSettings";
+import { useAppSettings, useCars } from "@/hooks/useAppSettings";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -71,7 +71,7 @@ export function ImportPage() {
     queryKey: ["import-sources"],
     queryFn: () => api<ImportSourceDto[]>("/api/v1/imports/sources"),
   });
-  const cars = useQuery({ queryKey: ["cars"], queryFn: () => api<CarDto[]>("/api/v1/cars") });
+  const cars = useCars();
   const history = useQuery({
     queryKey: ["import-history"],
     queryFn: () => api<ImportRecordDto[]>("/api/v1/imports/history"),
@@ -557,7 +557,8 @@ function HistoryCard({
                   {record.skippedOverlapping + record.skippedUnfinished > 0
                     ? ` · ${number(record.skippedOverlapping + record.skippedUnfinished, 0)} left out`
                     : ""}
-                  {record.status === "importing" ? " · incomplete" : ""}
+                  {record.status === "importing" ? " · still importing" : ""}
+                  {record.status === "stopped" ? " · stopped part way" : ""}
                   {record.status === "deleting" ? " · being deleted" : ""}
                 </p>
                 {record.cutoffAt && (

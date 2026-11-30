@@ -109,6 +109,7 @@ export function VolvoConnect({ timezone, outcome }: { timezone: string; outcome?
       refresh();
       void queryClient.invalidateQueries({ queryKey: ["session"] });
     },
+    onError: (err) => failure(err, "Volvo could not be disconnected."),
   });
   const remove = useMutation({
     mutationFn: () => api("/api/v1/volvo/credentials", { method: "DELETE" }),
@@ -117,6 +118,7 @@ export function VolvoConnect({ timezone, outcome }: { timezone: string; outcome?
       refresh();
       void queryClient.invalidateQueries({ queryKey: ["session"] });
     },
+    onError: (err) => failure(err, "The Volvo setup could not be removed."),
   });
 
   if (!info.data) {
@@ -364,7 +366,16 @@ export function VolvoConnect({ timezone, outcome }: { timezone: string; outcome?
                 {findCars.isPending ? "Asking Volvo…" : "Find cars"}
               </Button>
             )}
-            <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                // The scopes in use, not an empty field: saving an empty one put
+                // the defaults back, and a custom list Volvo had approved was lost.
+                setScopes(v.scopes.join(" "));
+                setEditing(true);
+              }}
+            >
               Change
             </Button>
             {v.connected && (

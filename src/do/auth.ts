@@ -50,16 +50,8 @@ export class AuthDO extends DurableObject<Env> {
     return this.#auth.status();
   }
 
-  getAccessToken() {
-    return this.#auth.getAccessToken();
-  }
-
   getAccessContext() {
     return this.#auth.getAccessContext();
-  }
-
-  getApiHost() {
-    return this.#auth.getApiHost();
   }
 
   forceRefresh() {

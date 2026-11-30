@@ -1,3 +1,4 @@
+import { containsPattern, LIKE_CONTAINS } from "./like";
 import type {
   ChargeDetailDto,
   ChargeDto,
@@ -113,7 +114,8 @@ function orderBy(sort: ChargeSort, dir: "asc" | "desc"): string {
   const direction = dir === "asc" ? "ASC" : "DESC";
   const columns: Record<ChargeSort, string> = {
     date: "cp.start_date_at",
-    energy: "cp.charge_energy_added",
+    // The figure the list shows (`SESSION_ENERGY_KWH`), so the order matches what is read.
+    energy: SESSION_ENERGY_KWH,
     duration: "cp.duration_min",
     cost: "cp.cost_cents",
     power: MAX_POWER_SUBQUERY,
@@ -187,8 +189,8 @@ function buildWhere(filters: ChargeQuery): { sql: string; params: (string | numb
   // Exclusive end, matching drives and the bucketed queries in stats/period.ts.
   add("cp.start_date_at < ?", filters.to);
   // An energy nobody measured is not 0 kWh: it matches no energy range at all.
-  add("cp.charge_energy_added >= ?", filters.minEnergyKwh);
-  add("cp.charge_energy_added <= ?", filters.maxEnergyKwh);
+  add(`${SESSION_ENERGY_KWH} >= ?`, filters.minEnergyKwh);
+  add(`${SESSION_ENERGY_KWH} <= ?`, filters.maxEnergyKwh);
   add("cp.duration_min >= ?", filters.minDurationMin);
   add("cp.duration_min <= ?", filters.maxDurationMin);
   add("cp.cost_cents >= ?", filters.minCostCents);
@@ -198,8 +200,8 @@ function buildWhere(filters: ChargeQuery): { sql: string; params: (string | numb
   add("cp.geofence_id = ?", filters.geofenceId);
 
   if (filters.search) {
-    clauses.push(`${SEARCH_LABEL} LIKE ?`);
-    params.push(`%${filters.search}%`);
+    clauses.push(`${SEARCH_LABEL} ${LIKE_CONTAINS}`);
+    params.push(containsPattern(filters.search));
   }
   if (filters.currentType === "dc") clauses.push(DC_SESSION);
   if (filters.currentType === "ac") clauses.push(`NOT ${DC_SESSION}`);
@@ -303,7 +305,7 @@ export async function listCharges(db: SqlDatabase, filters: ChargeFilters): Prom
   const boundsParams = filters.carId === undefined ? [] : [filters.carId];
   const bounds = await db
     .prepare(
-      `SELECT MIN(cp.charge_energy_added) AS min_energy, MAX(cp.charge_energy_added) AS max_energy,
+      `SELECT MIN(${SESSION_ENERGY_KWH}) AS min_energy, MAX(${SESSION_ENERGY_KWH}) AS max_energy,
               MIN(cp.duration_min) AS min_duration, MAX(cp.duration_min) AS max_duration,
               MIN(cp.cost_cents) AS min_cost, MAX(cp.cost_cents) AS max_cost
        FROM charging_processes cp WHERE cp.end_date_at IS NOT NULL AND ${HAS_ENERGY}${boundsWhere}`,
@@ -385,9 +387,9 @@ export async function listChargeMapPoints(db: SqlDatabase, filters: ChargeQuery)
                 COALESCE(g.latitude, p.latitude, a.latitude) AS lat,
                 COALESCE(g.longitude, p.longitude, a.longitude) AS lng,
                 ${oneLine(LABEL, REGION)} AS label,
-                cp.charge_energy_added AS energy, cp.cost_cents AS cost, cp.start_date_at AS at,
+                ${SESSION_ENERGY_KWH} AS energy, cp.cost_cents AS cost, cp.start_date_at AS at,
                 cp.geofence_id AS geofence_id,
-                CASE WHEN cp.cost_cents IS NOT NULL THEN cp.charge_energy_added END AS priced_energy
+                ${PRICED_ENERGY_KWH} AS priced_energy
          FROM charging_processes cp ${JOINS}
          LEFT JOIN positions p ON p.id = cp.position_id
          WHERE ${where.sql}
@@ -509,11 +511,11 @@ export async function getCharge(
       date_at: number;
       battery_level: number | null;
       usable_battery_level: number | null;
-      charge_energy_added: number;
-      charger_power: number;
+      charge_energy_added: number | null;
+      charger_power: number | null;
       charger_voltage: number | null;
       charger_actual_current: number | null;
-      ideal_battery_range_km: number;
+      ideal_battery_range_km: number | null;
       rated_battery_range_km: number | null;
       outside_temp: number | null;
       battery_temp_min: number | null;
@@ -530,9 +532,10 @@ export async function getCharge(
   */
   const rows = samples.results;
   let first = 0;
-  while (first < rows.length && rows[first]!.charger_power <= 0) first++;
+  const drawing = (row: (typeof rows)[number]) => (row.charger_power ?? 0) > 0;
+  while (first < rows.length && !drawing(rows[first]!)) first++;
   let last = rows.length - 1;
-  while (last > first && rows[last]!.charger_power <= 0) last--;
+  while (last > first && !drawing(rows[last]!)) last--;
   const trimmed = first < rows.length ? rows.slice(first, last + 1) : rows;
 
   const dto = toDto(row);

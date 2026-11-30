@@ -9,13 +9,19 @@
 export function toCsv(rows: Record<string, unknown>[]): string {
   if (rows.length === 0) return "";
   const columns = Object.keys(rows[0]!);
-  const escape = (value: unknown) => {
-    if (value === null || value === undefined) return "";
-    let text = String(value);
-    if (typeof value === "string" && FORMULA_START.test(text) && !Number.isFinite(Number(text))) text = `'${text}`;
-    return `"${text.replaceAll('"', '""')}"`;
-  };
-  return [columns.join(","), ...rows.map((row) => columns.map((c) => escape(row[c])).join(","))].join("\n");
+  return [columns.join(","), csvLines(rows, columns)].join("\n");
+}
+
+/** The rows as CSV lines in `columns`' order, without the header and with no trailing newline. */
+export function csvLines(rows: Record<string, unknown>[], columns: string[]): string {
+  return rows.map((row) => columns.map((c) => escape(row[c])).join(",")).join("\n");
+}
+
+function escape(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  let text = String(value);
+  if (typeof value === "string" && FORMULA_START.test(text) && !Number.isFinite(Number(text))) text = `'${text}`;
+  return `"${text.replaceAll('"', '""')}"`;
 }
 
 /** What makes Excel, Sheets and LibreOffice evaluate a cell. */

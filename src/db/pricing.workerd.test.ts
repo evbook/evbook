@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetLoggedCar, seedCharge, seedGeofence } from "../../test/seed";
-import { repriceCharge, repriceStale, staleCount } from "./pricing";
+import { markPlaceStale, markStale, placeCache, repriceCharge, repriceStale, staleCount } from "./pricing";
 
 /** The repricing queue and the costs that predate tariffs. */
 
@@ -76,6 +76,39 @@ describe("pricing", () => {
       .run();
     expect(await repriceCharge(env.DB, id)).toEqual({ min: 5, max: 5 });
     expect(await cost(id)).toMatchObject({ cost_cents: 5, cost_source: "manual", cost_stale: 0 });
+  });
+
+  it("does not let a pass that read the old tariff overwrite the new tariff's price", async () => {
+    const older = await seedCharge(CAR_ID, { startAt: T0, geofenceId: place });
+    const id = await seedCharge(CAR_ID, { startAt: T0 + DAY, geofenceId: place });
+    // A pass reads the place at 0.30 per kWh while pricing an earlier session,
+    // then pauses.
+    const paused = placeCache();
+    await repriceCharge(env.DB, older, paused);
+
+    // The tariff goes up to 0.60, and a second pass prices the session.
+    await env.DB.prepare("UPDATE geofences SET tariff = ? WHERE id = ?").bind(FLAT.replace("0.3", "0.6"), place).run();
+    await markPlaceStale(env.DB, place, "all", "UTC");
+    await repriceStale(env.DB, 10);
+    expect(await cost(id)).toMatchObject({ cost_cents: 660, cost_stale: 0 });
+
+    // The first pass resumes with the tariff it read. Its write is refused, and
+    // the session queued again, which prices it the same.
+    await repriceCharge(env.DB, id, paused);
+    expect(await cost(id)).toMatchObject({ cost_cents: 660 });
+    await repriceStale(env.DB, 10);
+    expect(await cost(id)).toMatchObject({ cost_cents: 660, cost_stale: 0 });
+  });
+
+  it("queues a session again when its price was worked out under inputs that then changed", async () => {
+    const id = await seedCharge(CAR_ID, { startAt: T0, geofenceId: place });
+    const paused = placeCache();
+    paused.rev = 0;
+    await markStale(env.DB);
+    await repriceCharge(env.DB, id, paused);
+    expect(await cost(id)).toMatchObject({ cost_cents: null, cost_stale: 1 });
+    await repriceStale(env.DB, 10);
+    expect(await cost(id)).toMatchObject({ cost_cents: 330, cost_stale: 0 });
   });
 
   it("clears a tariff cost the place no longer prices", async () => {

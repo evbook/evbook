@@ -280,8 +280,15 @@ async function pass(
   let endedEarly = false;
   state.passes++;
 
+  /** Whether this stream writes a table's block, as it reaches it. */
+  const writes = (table: Table) => ready(table) && (state.current === null || state.current.table === table);
   const events = copyEvents(bundle.lines(path), {
-    tables: new Set<string>(TESLAMATE_TABLES.filter((table) => !isDone(table))),
+    // Asked as each block begins, so a table whose references finish earlier
+    // in this stream is decoded, and one still blocked — `charges` on the first
+    // pass, hundreds of thousands of rows — is passed over unparsed.
+    tables: {
+      has: (table: string) => (TESLAMATE_TABLES as readonly string[]).includes(table) && writes(table as Table),
+    } as ReadonlySet<string>,
     skip: state.current ? { table: state.current.table, rows: state.current.rows } : undefined,
   });
 
@@ -293,8 +300,11 @@ async function pass(
       seen.add(table);
       const at = control.position?.() ?? null;
       if (at !== null && !state.blocks[table]) state.blocks[table] = { start: at, end: null };
-      if (ready(table)) {
-        if (state.current?.table !== table) state.current = { table, rows: 0 };
+      // One table at a time holds the cursor. A table left part-way by an
+      // earlier slice resumes later in this stream, so another that becomes
+      // ready before it waits for the next stream rather than take its place.
+      if (writes(table)) {
+        if (state.current === null) state.current = { table, rows: 0 };
         writer = new TableWriter(db, state, table, new CopyColumns(event.header), control.batchRows);
       }
       continue;
@@ -450,4 +460,9 @@ export const teslamateImporter: DirectImporter<TeslaMateState> = {
   prepare,
   slice,
   progress,
+  // Every committed batch moves one of these, and nothing else is committed.
+  checkpoint: (state) => ({
+    cursor: JSON.stringify([state.phase, state.purge, state.done, state.current, state.passes]),
+    importIds: state.cars.map((car) => car.importId),
+  }),
 };

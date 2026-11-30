@@ -10,7 +10,7 @@ produced:
   *.spec.ts                    the same steps, executed
   screens/desktop/NN-step.png  1280×800
   screens/mobile/NN-step.png   393×852 (iPhone 16 portrait)
-  video/desktop.webm           screencast of the whole story
+  video/desktop.webm           screencast of the whole story (with E2E_VIDEO=1)
   video/mobile.webm
 ```
 

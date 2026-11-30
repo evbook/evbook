@@ -141,15 +141,24 @@ describe("time-of-use per kWh", () => {
     const samples = [...steady(EVENING, EVENING + H, 10), { at: EVENING + 5 * H, powerKw: 10 }];
     const cost = priceCharge(charge({ samples, endAt: EVENING + 5 * H }), offPeak)!;
     expect(cost.min).toBeLessThan(cost.max);
-    // The gap holds 40 of the 50 kWh-weight: 4 h of 10 kW. Cheapest: all after
-    // 22:00 (3 h at ≤ 11.5 kW = 34.5 kWh) and the rest before; dearest: the
-    // first hour (21:00–22:00) full at 11.5 kW, the rest at night.
-    const gapKwh = 42 * (40 / 50);
-    const knownKwh = 42 - gapKwh;
+    // The watched hour keeps the 10 kWh measured in it; the gap holds the
+    // other 32. Cheapest: all after 22:00 (3 h at ≤ 11.5 kW = 34.5 kWh) and the
+    // rest before; dearest: the first hour (21:00–22:00) full at 11.5 kW, the
+    // rest at night.
+    const knownKwh = 10;
+    const gapKwh = 42 - knownKwh;
     const cheapest = knownKwh * 0.3 + Math.max(0, gapKwh - 34.5) * 0.3 + Math.min(gapKwh, 34.5) * 0.1;
     const dearest = knownKwh * 0.3 + Math.min(gapKwh, 11.5) * 0.3 + Math.max(0, gapKwh - 11.5) * 0.1;
     expect(cost.min).toBe(Math.round(cheapest * 100));
     expect(cost.max).toBe(Math.round(dearest * 100));
+  });
+
+  it("keeps what a watched stretch measured, however long the gap after it", () => {
+    // An hour measured at 10 kW at the day rate, then four hours of nothing
+    // ending at 0 kW. The 10 kWh billed are the hour's; the gap had none left.
+    const samples = [...steady(EVENING, EVENING + H, 10), { at: EVENING + 5 * H, powerKw: 0 }];
+    const cost = priceCharge(charge({ samples, energyAdded: 10, energyUsed: 10, endAt: EVENING + 5 * H }), offPeak)!;
+    expect(cost).toMatchObject({ min: 300, max: 300 });
   });
 
   it("narrows the range with the place's charger power", () => {

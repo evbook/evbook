@@ -1,11 +1,8 @@
 import {
   BLOCKER_MESSAGES,
   INTERVALS,
-  PENDING_ID,
   canFallAsleep,
   handle,
-  quietReadings,
-  resolvePendingId,
   stateLabel,
   type CarSettingsLike,
   type Decision,
@@ -13,19 +10,14 @@ import {
   type FsmEvent,
   type FsmState,
 } from "../core/fsm";
-import {
-  createPosition,
-  createTyreReading,
-  tyreReadingOf,
-  snapshotDate,
-  type PositionAttrs,
-  type VehicleData,
-} from "../core/tesla/payload";
-import { milesToKm, mphToKmh } from "../core/convert";
+import { createPosition, createTyreReading, type VehicleData } from "../core/tesla/payload";
+import { applyDecision, type BufferedPosition, type WritePolicy } from "../core/effects";
 import { Repo } from "../db/repo";
+import { buildSummary } from "./carSummary";
 import { pollerFor } from "./pollers";
 import {
   CRON_PERIOD_MS,
+  CRON_SLACK_MS,
   type CarCommand,
   type CommandResult,
   type PolledCar,
@@ -34,7 +26,6 @@ import {
 import type { AppEnv } from "../platform/env";
 import type { ActorStorage } from "../platform/ports";
 import type { CarSummaryDto, Provider } from "@shared/api-types";
-import { tyreStates } from "@shared/tyres";
 import { canDo, capabilitiesOf } from "@shared/capabilities";
 
 const BUFFER_MAX_ROWS = 25;
@@ -99,11 +90,6 @@ interface CarRow {
 interface Pace {
   delayMs?: number;
   minDelayMs?: number;
-}
-
-interface BufferedPosition {
-  driveId: number | null;
-  attrs: PositionAttrs;
 }
 
 /**
@@ -209,10 +195,17 @@ export class VehicleActor {
   pollDue(carId: number): Promise<void> {
     return this.serially(async () => {
       await this.storage.put("carId", carId);
+      const alarm = await this.storage.getAlarm();
+      const now = Date.now();
       // A live alarm means the fast loop owns this car — driving, charging, or
       // mid-wake. The cron's deadline is only a watchdog there; do not poll
       // twice. One long overdue was lost, and this is what heals it.
-      if (alarmOwnsLoop(await this.storage.getAlarm(), Date.now())) return;
+      if (alarmOwnsLoop(alarm, now)) return;
+      // The cron read a deadline this object has since moved: the tick it
+      // queued behind (or a suspend) went onto the cron's clock — asleep,
+      // suspended, a 429's back-off — and the wait is not over yet.
+      const due = await this.storage.get<number>("nextDueAt");
+      if (alarm === null && due !== undefined && due > now + CRON_SLACK_MS) return;
       await this.tickSafely();
     });
   }
@@ -240,6 +233,11 @@ export class VehicleActor {
   private async schedule(carId: number, delayMs: number): Promise<void> {
     const at = Date.now() + Math.max(0, delayMs);
     if (delayMs >= CRON_PERIOD_MS) {
+      // The buffer batches a loop faster than the cron. Off it, a buffered row
+      // would wait for the next poll — 21 minutes for the last position before
+      // a Tesla suspends. Not at the cost of the schedule: rows that cannot be
+      // written now stay buffered for the next flush.
+      await this.flushBuffer(this.repo(carId), true).catch(() => {});
       await this.storage.deleteAlarm();
       await this.setNextDue(carId, at, true);
     } else {
@@ -272,7 +270,7 @@ export class VehicleActor {
     if (carId === null) return null;
     const data = await this.fsm();
     const settings = await this.repo(carId).getCarSettings();
-    const summary = this.buildSummary(carId, data, settings);
+    const summary = buildSummary(carId, data, settings);
     summary.lastFetchAt = (await this.storage.get<number>("lastFetchAt")) ?? null;
     summary.lastError = (await this.storage.get<string>("lastError")) ?? null;
     const car = await this.carRow(carId);
@@ -451,9 +449,6 @@ export class VehicleActor {
       const delayMs = result.nextAt === undefined ? undefined : result.nextAt - Date.now();
       await this.dispatch(carId, data, { type: "vehicle_data", data: result.data }, settings, { delayMs, minDelayMs });
     }
-    // The buffer batches a loop faster than the cron; a car read on the cron's
-    // clock alone has nothing to batch, and a parked car's row would wait.
-    if (minDelayMs >= CRON_PERIOD_MS) await this.flushBuffer(this.repo(carId), true);
   }
 
   /**
@@ -498,28 +493,13 @@ export class VehicleActor {
     opts: Pace & { defer?: boolean } = {},
   ): Promise<FsmData> {
     const repo = this.repo(carId);
-    const now = Date.now();
-    const openedId = await this.executeEffects(repo, decision, data);
-
-    let nextState = decision.next;
-    if (openedId !== null) nextState = resolvePendingId(nextState, openedId);
-
-    // A stale payload the reducer discarded is not a reading: nothing learnt from it.
-    const seen = decision.discarded ? null : event;
-    const isVehicleData = seen?.type === "vehicle_data";
-    const next: FsmData = {
-      state: nextState,
-      lastUsedAt: decision.resetLastUsed ? now : data.lastUsedAt,
-      lastStateChangeAt: decision.stateChanged ? now : data.lastStateChangeAt,
-      lastResponse: isVehicleData ? seen.data : data.lastResponse,
-      onlineProbeStreak: this.nextProbeStreak(data, seen),
-      ...quietReadings(data, seen, now),
-    };
+    const { next } = await applyDecision(repo, this.writePolicy(repo), data, decision, event, Date.now());
     await this.storage.put("fsm", next);
 
-    if (isVehicleData) {
-      await this.maybeStorePositionHeartbeat(repo, next, seen.data);
-      await this.maybeStoreTyreReading(repo, seen.data);
+    // A stale payload the reducer discarded is not a reading: nothing learnt from it.
+    if (!decision.discarded && event?.type === "vehicle_data") {
+      await this.maybeStorePositionHeartbeat(repo, next, event.data);
+      await this.maybeStoreTyreReading(repo, event.data);
     }
 
     if (!opts.defer) {
@@ -532,78 +512,17 @@ export class VehicleActor {
     return next;
   }
 
-  private nextProbeStreak(data: FsmData, event: FsmEvent | null): number {
-    if (!event) return data.onlineProbeStreak;
-    if (event.type === "vehicle_data") return 0;
-    if (event.type === "probe") {
-      return event.state === "online" ? data.onlineProbeStreak + 1 : 0;
-    }
-    return data.onlineProbeStreak;
-  }
-
   /**
-   * Executes effects in order. Position inserts are buffered so a 2.5 s drive
-   * loop does not hit D1 on every tick; any other effect flushes first so it
-   * observes a consistent set of rows.
+   * How live logging writes (core/effects.ts): with the spans polling leaves,
+   * positions buffered in this actor's storage, the reducer's log on the console.
    */
-  private async executeEffects(repo: Repo, decision: Decision, data: FsmData): Promise<number | null> {
-    let openedId: number | null = null;
-
-    for (const effect of decision.effects) {
-      if (effect.type === "insert_position") {
-        const driveId = effect.driveId === PENDING_ID ? openedId : effect.driveId;
-        await this.pushBuffer({ driveId, attrs: effect.attrs });
-        continue;
-      }
-
-      // Any non-position effect must observe a consistent set of rows.
-      await this.flushBuffer(repo, true);
-
-      switch (effect.type) {
-        case "start_state":
-          await repo.startState(effect.state, effect.at);
-          break;
-        case "update_car":
-          await repo.updateCar(effect.attrs);
-          break;
-        case "open_drive":
-          openedId = await repo.openDrive(effect.at, effect.attrs, effect.quietAt);
-          break;
-        case "close_drive":
-          await repo.closeDrive(effect.driveId, effect.seenAt);
-          break;
-        case "open_charging_process":
-          openedId = await repo.openChargingProcess(effect.at, effect.position, effect.quietAt);
-          break;
-        case "insert_charge": {
-          const cprocId = effect.cprocId === PENDING_ID ? openedId : effect.cprocId;
-          if (cprocId !== null) await repo.insertCharges(cprocId, [effect.attrs]);
-          break;
-        }
-        case "complete_charging_process":
-          await repo.completeChargingProcess(effect.cprocId, effect.seenAt);
-          break;
-        case "open_update":
-          openedId = await repo.openUpdate(effect.at);
-          break;
-        case "finish_update":
-          await repo.finishUpdate(effect.updateId, effect.version, effect.at);
-          break;
-        case "cancel_update":
-          await repo.cancelUpdate(effect.updateId);
-          break;
-        case "synthesize_charging_process": {
-          const at = data.lastResponse ? snapshotDate(data.lastResponse) : Date.now();
-          await repo.synthesizeChargingProcess(effect.position, effect.charges, at);
-          break;
-        }
-        case "log":
-          console.log(`[car] ${effect.message}`);
-          break;
-      }
-    }
-
-    return openedId;
+  private writePolicy(repo: Repo): WritePolicy {
+    return {
+      spans: true,
+      position: (row) => this.pushBuffer(row),
+      flush: () => this.flushBuffer(repo, true),
+      log: (message) => console.log(`[car] ${message}`),
+    };
   }
 
   // ---- position write buffer ----
@@ -681,126 +600,4 @@ export class VehicleActor {
     await repo.insertTyreReading(reading);
     await this.storage.put("tyreMark", { at: reading.date_at, flags } satisfies TyreMark);
   }
-
-  // ---- summary ----
-
-  private buildSummary(
-    carId: number,
-    data: FsmData,
-    settings: { free_supercharging: boolean } & CarSettingsLike,
-  ): CarSummaryDto {
-    const v = data.lastResponse;
-    const c = v?.charge_state;
-    const cl = v?.climate_state;
-    const vs = v?.vehicle_state;
-    const d = v?.drive_state;
-    const su = vs?.software_update;
-
-    const doorsOpen = [vs?.df, vs?.pf, vs?.dr, vs?.pr].some((n) => typeof n === "number" && n > 0);
-    const trunkOpen = [vs?.ft, vs?.rt].some((n) => typeof n === "number" && n > 0);
-    const windowsOpen = [vs?.fd_window, vs?.fp_window, vs?.rd_window, vs?.rp_window].some(
-      (n) => typeof n === "number" && n > 0,
-    );
-
-    const blocker = v && data.state.name === "online" ? canFallAsleep(v, settings) : null;
-
-    const activeRoute = d?.active_route_destination
-      ? {
-          destination: d.active_route_destination,
-          minutesToArrival: d.active_route_minutes_to_arrival ?? null,
-          distanceKm: milesToKm(d.active_route_miles_to_arrival, 1),
-          trafficMinutesDelay: d.active_route_traffic_minutes_delay ?? null,
-          energyAtArrival: d.active_route_energy_at_arrival ?? null,
-        }
-      : null;
-
-    return {
-      carId,
-      provider: "tesla",
-      state: stateLabel(data.state),
-      since: data.lastStateChangeAt || null,
-      healthy: true,
-      batteryLevel: c?.battery_level ?? null,
-      usableBatteryLevel: c?.usable_battery_level ?? null,
-      chargeLimitSoc: c?.charge_limit_soc ?? null,
-      idealBatteryRangeKm: milesToKm(c?.ideal_battery_range, 2),
-      ratedBatteryRangeKm: milesToKm(c?.battery_range, 2),
-      estBatteryRangeKm: milesToKm(c?.est_battery_range, 2),
-      odometerKm: milesToKm(vs?.odometer, 1),
-      speedKmh: mphToKmh(d?.speed),
-      power: d?.power ?? null,
-      shiftState: d?.shift_state ?? null,
-      latitude: d?.latitude ?? null,
-      longitude: d?.longitude ?? null,
-      heading: d?.heading ?? null,
-      insideTemp: cl?.inside_temp ?? null,
-      outsideTemp: cl?.outside_temp ?? null,
-      driverTempSetting: cl?.driver_temp_setting ?? null,
-      isClimateOn: cl?.is_climate_on ?? null,
-      isPreconditioning: cl?.is_preconditioning ?? null,
-      locked: vs?.locked ?? null,
-      sentryMode: vs?.sentry_mode ?? null,
-      isUserPresent: vs?.is_user_present ?? null,
-      doorsOpen,
-      trunkOpen,
-      windowsOpen,
-      chargingState: c?.charging_state ?? null,
-      chargerPower: c?.charger_power ?? null,
-      chargerVoltage: c?.charger_voltage ?? null,
-      chargerCurrent: c?.charger_actual_current ?? null,
-      chargerPhases: c?.charger_phases ?? null,
-      chargeEnergyAdded: c?.charge_energy_added ?? null,
-      timeToFullCharge: c?.time_to_full_charge ?? null,
-      chargePortDoorOpen: c?.charge_port_door_open ?? null,
-      version: vs?.car_version ?? null,
-      updateAvailable: su?.status === "available",
-      updateVersion: su?.version ?? null,
-      tpmsPressureFl: vs?.tpms_pressure_fl ?? null,
-      tpmsPressureFr: vs?.tpms_pressure_fr ?? null,
-      tpmsPressureRl: vs?.tpms_pressure_rl ?? null,
-      tpmsPressureRr: vs?.tpms_pressure_rr ?? null,
-      tpmsSoftWarningFl: vs?.tpms_soft_warning_fl ?? null,
-      tpmsSoftWarningFr: vs?.tpms_soft_warning_fr ?? null,
-      tpmsSoftWarningRl: vs?.tpms_soft_warning_rl ?? null,
-      tpmsSoftWarningRr: vs?.tpms_soft_warning_rr ?? null,
-      tyres: tyreStatesOf(v),
-      dataAt: v ? snapshotDate(v) : null,
-      doorDfOpen: openOrNull(vs?.df),
-      doorPfOpen: openOrNull(vs?.pf),
-      doorDrOpen: openOrNull(vs?.dr),
-      doorPrOpen: openOrNull(vs?.pr),
-      windowFdOpen: openOrNull(vs?.fd_window),
-      windowFpOpen: openOrNull(vs?.fp_window),
-      windowRdOpen: openOrNull(vs?.rd_window),
-      windowRpOpen: openOrNull(vs?.rp_window),
-      chargeRateKmh: milesToKm(c?.charge_rate, 1),
-      // "<invalid>" is what an unplugged car reports, not a cable type.
-      connChargeCable: c?.conn_charge_cable && c.conn_charge_cable !== "<invalid>" ? c.conn_charge_cable : null,
-      batteryHeater: c?.battery_heater_on ?? cl?.battery_heater ?? null,
-      cabinOverheatProtection: cl?.cabin_overheat_protection ?? null,
-      copActivelyCooling: cl?.cabin_overheat_protection_actively_cooling ?? null,
-      passengerTempSetting: cl?.passenger_temp_setting ?? null,
-      autoSeatClimateLeft: cl?.auto_seat_climate_left ?? null,
-      autoSeatClimateRight: cl?.auto_seat_climate_right ?? null,
-      autoSteeringWheelHeat: cl?.auto_steering_wheel_heat ?? null,
-      dashcamState: vs?.dashcam_state ?? null,
-      scheduledChargingPending: c?.scheduled_charging_pending ?? null,
-      tripCharging: c?.trip_charging ?? null,
-      activeRoute,
-      sleepBlocker: blocker ? BLOCKER_MESSAGES[blocker] : null,
-      lastFetchAt: null,
-      lastError: null,
-    };
-  }
-}
-
-/** The tyres in a snapshot; four unknowns when it carries no reading. */
-function tyreStatesOf(v: VehicleData | null) {
-  const reading = v ? createTyreReading(v) : null;
-  return tyreStates(reading ? tyreReadingOf(reading) : null);
-}
-
-/** Tesla reports door/window positions as numbers; anything above 0 is open. */
-function openOrNull(n: number | null | undefined): boolean | null {
-  return n == null ? null : n > 0;
 }

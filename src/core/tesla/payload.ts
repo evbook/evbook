@@ -326,17 +326,17 @@ export interface ChargeAttrs {
   battery_heater_no_power: boolean | null;
   battery_level: number | null;
   usable_battery_level: number | null;
-  charge_energy_added: number;
+  charge_energy_added: number | null;
   charger_actual_current: number | null;
   charger_phases: number | null;
   charger_pilot_current: number | null;
-  charger_power: number;
+  charger_power: number | null;
   charger_voltage: number | null;
   conn_charge_cable: string | null;
   fast_charger_present: boolean | null;
   fast_charger_brand: string | null;
   fast_charger_type: string | null;
-  ideal_battery_range_km: number;
+  ideal_battery_range_km: number | null;
   rated_battery_range_km: number | null;
   not_enough_power_to_heat: boolean | null;
   outside_temp: number | null;
@@ -344,7 +344,12 @@ export interface ChargeAttrs {
   battery_temp_max: number | null;
 }
 
-/** Port of TeslaMate's insert_charge attrs, plus the pack temperatures TeslaMate has no source for. */
+/**
+ * Port of TeslaMate's insert_charge attrs, plus the pack temperatures TeslaMate
+ * has no source for. TeslaMate stores a missing energy counter, power or ideal
+ * range as 0; here it stays null (migration 0016): a car that does not report
+ * power did not charge at 0 kW.
+ */
 export function createCharge(v: VehicleData): ChargeAttrs {
   const c = v.charge_state;
   const cl = v.climate_state;
@@ -356,17 +361,17 @@ export function createCharge(v: VehicleData): ChargeAttrs {
     battery_heater_no_power: cl?.battery_heater_no_power ?? null,
     battery_level: c?.battery_level ?? null,
     usable_battery_level: c?.usable_battery_level ?? null,
-    charge_energy_added: c?.charge_energy_added ?? 0,
+    charge_energy_added: c?.charge_energy_added ?? null,
     charger_actual_current: c?.charger_actual_current ?? null,
     charger_phases: c?.charger_phases ?? null,
     charger_pilot_current: c?.charger_pilot_current ?? null,
-    charger_power: c?.charger_power ?? 0,
+    charger_power: c?.charger_power ?? null,
     charger_voltage: c?.charger_voltage ?? null,
     conn_charge_cable: c?.conn_charge_cable ?? null,
     fast_charger_present: c?.fast_charger_present ?? null,
     fast_charger_brand: c?.fast_charger_brand ?? null,
     fast_charger_type: c?.fast_charger_type ?? null,
-    ideal_battery_range_km: milesToKm(c?.ideal_battery_range, 2) ?? 0,
+    ideal_battery_range_km: milesToKm(c?.ideal_battery_range, 2),
     rated_battery_range_km: milesToKm(c?.battery_range, 2),
     not_enough_power_to_heat: c?.not_enough_power_to_heat ?? null,
     outside_temp: cl?.outside_temp ?? null,

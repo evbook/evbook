@@ -85,6 +85,12 @@ export function FilterPanel({
 }: FilterPanelProps) {
   const geofences = useGeofences();
   const places = geofences.data ?? [];
+  /**
+   * Bumped by "Clear all", remounting the debounced controls: one whose owner
+   * already held the cleared value (an empty search, still being typed into)
+   * saw no change, kept its pending draft, and put it back a moment later.
+   */
+  const [cleared, setCleared] = useState(0);
   const [expanded, setExpanded] = useState(
     () =>
       Object.values(state.ranges).some((r) => r.min !== "" || r.max !== "") ||
@@ -149,6 +155,7 @@ export function FilterPanel({
           <div className="relative flex-1 lg:flex-none">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <SearchInput
+              key={cleared}
               className="w-full pl-8 lg:w-48"
               placeholder="Search locations"
               value={state.search}
@@ -214,7 +221,7 @@ export function FilterPanel({
           ))}
           {ranges.map((range) => (
             <RangeFilter
-              key={range.key}
+              key={`${range.key}:${cleared}`}
               range={range}
               value={state.ranges[range.key] ?? EMPTY_RANGE}
               onChange={(value) => set((current) => ({ ranges: { ...current.ranges, [range.key]: value } }))}
@@ -239,7 +246,10 @@ export function FilterPanel({
           ))}
           {active && (
             <button
-              onClick={() => onChange(emptyFilters(defaultSort, rangeKeys))}
+              onClick={() => {
+                setCleared((n) => n + 1);
+                onChange(emptyFilters(defaultSort, rangeKeys));
+              }}
               className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
             >
               Clear all

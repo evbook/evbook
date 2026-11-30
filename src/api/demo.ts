@@ -1,5 +1,6 @@
 import type { CarSummaryDto } from "@shared/api-types";
-import type { AppConfig } from "../platform/env";
+import type { MiddlewareHandler } from "hono";
+import type { AppConfig, AppEnv } from "../platform/env";
 import type { SqlDatabase } from "../platform/ports";
 import { tyreStates, type TyreReadingLike } from "@shared/tyres";
 import { latestTyreReading } from "../db/queries/tyres";
@@ -33,6 +34,19 @@ export const DEMO_REFUSAL = {
   error: "demo_mode",
   message: "This is a demo with fixture data — there is no real car to talk to.",
 } as const;
+
+/**
+ * A route that answers `refusal` (403) in demo mode and runs as usual
+ * otherwise: the guard each refused endpoint used to repeat as its first line.
+ */
+export function rejectInDemo(refusal: { error: string; message: string } = DEMO_REFUSAL): MiddlewareHandler<{
+  Bindings: AppEnv;
+}> {
+  return async (c, next) => {
+    if (isDemo(c.env)) return c.json(refusal, 403);
+    await next();
+  };
+}
 
 interface LatestPositionRow {
   car_id: number;

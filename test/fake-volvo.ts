@@ -231,7 +231,7 @@ export class FakeVolvo {
   /** What volvo.evbook.app does with /token and /revoke: add EVBook's client and pass it on. */
   private async relay(request: Request, url: URL): Promise<Response> {
     if (request.headers.get("authorization")) throw new Error("an instance sent client credentials to the relay");
-    const form = new URLSearchParams(await request.text());
+    const form = new URLSearchParams(await formText(request));
     if (form.has("redirect_uri") || form.has("client_secret"))
       throw new Error("an instance sent fields the relay adds");
     if (url.pathname === "/token" && form.get("grant_type") === "authorization_code") {
@@ -262,7 +262,7 @@ export class FakeVolvo {
       );
     }
     const caller = presented === clients[0] ? FAKE_CLIENT.clientId : FAKE_LINK_CLIENT.clientId;
-    const form = new URLSearchParams(await request.text());
+    const form = new URLSearchParams(await formText(request));
     if (url.pathname.endsWith("/protocol/openid-connect/revoke")) {
       const token = form.get("token") ?? "";
       if (this.refreshTokens.has(token)) this.refreshTokens.set(token, "revoked");
@@ -426,4 +426,12 @@ export class FakeVolvo {
         return Response.json({ statusCode: 404, message: "NOT_FOUND" }, { status: 404 });
     }
   }
+}
+
+/**
+ * A form body as text. Read as bytes: workerd warns on `.text()` of a body
+ * whose type is not text, and form-encoded is not one of them.
+ */
+async function formText(request: Request): Promise<string> {
+  return new TextDecoder().decode(await request.arrayBuffer());
 }

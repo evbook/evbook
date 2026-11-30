@@ -290,19 +290,9 @@ describe("details", () => {
     expect(JSON.stringify(d)).not.toContain("XX 123456");
   });
 
-  it("survives a car with no specifications at all", () => {
-    expect(normalizeDetails({ data: { descriptions: {} } }).details).toEqual({
-      model: null,
-      modelYear: null,
-      batteryCapacityKwh: null,
-      colour: null,
-      driveType: null,
-      enginePowerKw: null,
-      firstRegistration: null,
-      seats: null,
-      curbWeightKg: null,
-      grossWeightKg: null,
-    });
+  it("survives a car with no specifications at all, and says nothing rather than all-empty", () => {
+    // Merged over the last good answer, an all-empty block would wipe it.
+    expect(normalizeDetails({ data: { descriptions: {} } })).toEqual({});
   });
 });
 

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
-import { queryNumber } from "./query";
+import { queryNumber, routeId } from "./query";
 import { COUNTED_TABLES, dataHealth } from "../db/queries/dataHealth";
 import { batteryHealth, chargeLevel, vampireDrain } from "../db/queries/stats/battery";
 import { chargingStats } from "../db/queries/stats/charging";
@@ -13,7 +13,8 @@ import { TIMELINE_KINDS, eventLog, parseCursor } from "../db/queries/timeline";
 import { tyrePressureSeries } from "../db/queries/tyres";
 import type { TimelineEventKind } from "../../shared/api-types";
 import { type FirstDay, statsWindow } from "../../shared/timeBuckets";
-import { toCsv } from "./csv";
+import { csvLines } from "./csv";
+import type { SqlDatabase } from "../platform/ports";
 import { readGlobalSettings } from "./settings";
 
 const DAY = 86_400_000;
@@ -35,9 +36,12 @@ const PeriodQuery = RangeQuery.extend({
   weekStart: queryNumber(z.number().int().min(1).max(7)).default(1),
 });
 
-const ChargeLevelQuery = RangeQuery.extend({
+const OdometerQuery = RangeQuery.extend({
   /** Upper bound on returned buckets; the width is snapped up to suit. */
   points: queryNumber(z.number().int().min(10).max(2000)).default(400),
+});
+
+const ChargeLevelQuery = OdometerQuery.extend({
   /** The level a car is "sitting high" at, in percent. */
   highSoc: queryNumber(z.number().int().min(1).max(100)).default(80),
 });
@@ -146,7 +150,7 @@ export const statsRoutes = new Hono<{ Bindings: AppEnv }>()
 
   /** The odometer over a window. One car only — two cars have two odometers. */
   .get("/stats/odometer", async (c) => {
-    const parsed = ChargeLevelQuery.safeParse(c.req.query());
+    const parsed = OdometerQuery.safeParse(c.req.query());
     if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
     const { carId, points } = parsed.data;
     if (carId === undefined) return c.json({ error: "invalid_request", message: "carId is required" }, 400);
@@ -175,7 +179,8 @@ export const statsRoutes = new Hono<{ Bindings: AppEnv }>()
   /** Lifetime address roll-up for the Places page; no window, by design. */
   .get("/stats/places", async (c) => {
     const carId = c.req.query("carId");
-    if (carId !== undefined && !Number.isInteger(Number(carId))) {
+    // routeId, not Number(): an empty `?carId=` is 0, a car nobody has.
+    if (carId !== undefined && routeId(carId) === null) {
       return c.json({ error: "invalid_request", message: "carId must be a number" }, 400);
     }
     // How many top places to return. Grown by the page's "Load more", so it is
@@ -192,15 +197,15 @@ export const statsRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   .get("/stats/battery-health", async (c) => {
-    const carId = Number(c.req.query("carId"));
-    if (!Number.isInteger(carId)) return c.json({ error: "invalid_request", message: "carId is required" }, 400);
+    const carId = routeId(c.req.query("carId"));
+    if (carId === null) return c.json({ error: "invalid_request", message: "carId is required" }, 400);
     const settings = await readGlobalSettings(c.env.DB);
     return c.json(await batteryHealth(c.env.DB, { carId, preferredRange: settings.preferredRange }));
   })
 
   .get("/stats/vampire-drain", async (c) => {
-    const carId = Number(c.req.query("carId"));
-    if (!Number.isInteger(carId)) return c.json({ error: "invalid_request", message: "carId is required" }, 400);
+    const carId = routeId(c.req.query("carId"));
+    if (carId === null) return c.json({ error: "invalid_request", message: "carId is required" }, 400);
     const minHours = Number(c.req.query("minHours") ?? 4);
     const settings = await readGlobalSettings(c.env.DB);
     return c.json(
@@ -303,11 +308,40 @@ export const statsRoutes = new Hono<{ Bindings: AppEnv }>()
   .get("/export/:table", async (c) => {
     const table = c.req.param("table").replace(/\.csv$/, "");
     if (!EXPORTABLE.has(table)) return c.json({ error: "unknown_table" }, 404);
-    const rows = await c.env.DB.prepare(`SELECT * FROM ${table} LIMIT 100000`).all<Record<string, unknown>>();
-    return new Response(toCsv(rows.results), {
+    return new Response(exportStream(c.env.DB, table), {
       headers: {
         "content-type": "text/csv; charset=utf-8",
         "content-disposition": `attachment; filename="evbook-${table}.csv"`,
       },
     });
   });
+
+/** Rows per query of an export. */
+const EXPORT_PAGE = 5_000;
+
+/**
+ * The whole table as CSV, a page at a time in id order. One query with a cap
+ * cut a real `positions` or `charges` table short without a word, and in no
+ * particular order; holding it all in memory would not fit a Worker either.
+ */
+function exportStream(db: SqlDatabase, table: string): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let after = 0;
+  let columns: string[] | null = null;
+  return new ReadableStream({
+    async pull(controller) {
+      const page = await db
+        .prepare(`SELECT * FROM ${table} WHERE id > ? ORDER BY id LIMIT ?`)
+        .bind(after, EXPORT_PAGE)
+        .all<Record<string, unknown> & { id: number }>();
+      const rows = page.results;
+      if (rows.length > 0) {
+        const head = columns === null;
+        columns ??= Object.keys(rows[0]!);
+        controller.enqueue(encoder.encode(`${head ? columns.join(",") : ""}\n${csvLines(rows, columns)}`));
+        after = rows[rows.length - 1]!.id;
+      }
+      if (rows.length < EXPORT_PAGE) controller.close();
+    },
+  });
+}

@@ -1,3 +1,4 @@
+import { redactVin } from "../core/provider/vin";
 import { decryptString } from "../core/crypto";
 import { prune } from "../core/provider/quota";
 import { mergeView } from "../core/provider/reading";
@@ -173,7 +174,7 @@ export class SkodaPoller implements ProviderPoller {
     if (!result.ok) {
       const error = result.error;
       state.failure = { kind: error.kind, at: now };
-      console.warn(`[skoda] car ${carId}: ${error.kind} (${error.status}) ${error.message.split(vin).join("…")}`);
+      console.warn(`[skoda] car ${carId}: ${error.kind} (${error.status}) ${redactVin(error.message, vin)}`);
       if (isKeyRefusal(error.kind)) {
         await this.refuse(account, error.kind, now);
         await save();
@@ -283,7 +284,6 @@ export class SkodaPoller implements ProviderPoller {
    * The car's name as the MySkoda app shows it (the owner's, or the model's,
    * "Enyaq", when they gave none), never over one set in EVBook.
    */
-  /** The car's name from Škoda, for a car that has none; never over a name the owner set. */
   private async applyName(carId: number, name: string): Promise<void> {
     await this.env.DB.prepare("UPDATE cars SET name = ?, updated_at = ? WHERE id = ? AND name IS NULL")
       .bind(name.slice(0, 60), Date.now(), carId)

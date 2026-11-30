@@ -6,6 +6,13 @@ import { runImport } from "../core/import/index";
 import type { ImportJobDto } from "@shared/api-types";
 
 /**
+ * An RPC call's promise as a plain one. Every property read on an RPC promise
+ * is a pipelined call of its own, so the matcher looking it over before
+ * awaiting it started calls that failed with nobody listening.
+ */
+const plain = <T>(call: Promise<T>): Promise<T> => Promise.resolve().then(() => call);
+
+/**
  * The import job itself: an uploaded zip in this object's storage, worked
  * through on alarms. Alarms are fired by hand here so a whole import runs
  * deterministically inside the spec.
@@ -24,9 +31,9 @@ function stub() {
 
 async function uploadAndStart(days = 1, label = `${TESSIE_VIN}.zip`): Promise<ImportJobDto> {
   const zip = await tessieZip(days);
-  await stub().begin(label);
+  const id = await stub().begin(label);
   for (let offset = 0; offset < zip.length; offset += SLICE_BYTES) {
-    await stub().append(zip.subarray(offset, offset + SLICE_BYTES));
+    await stub().append(id, offset, zip.subarray(offset, offset + SLICE_BYTES));
   }
   return stub().start({ carName: "Bro" });
 }
@@ -156,9 +163,9 @@ describe("running an import as a job", () => {
 
   it("carries the geocoding cache between slices, and drops it at the end", async () => {
     const zip = await tessieZip(21);
-    await stub().begin(`${TESSIE_VIN}.zip`);
+    const id = await stub().begin(`${TESSIE_VIN}.zip`);
     for (let offset = 0; offset < zip.length; offset += SLICE_BYTES) {
-      await stub().append(zip.subarray(offset, offset + SLICE_BYTES));
+      await stub().append(id, offset, zip.subarray(offset, offset + SLICE_BYTES));
     }
     // No geocoder is reachable, so every lookup fails — and a failure is exactly
     // what must be remembered, or each slice retries the same dead points.
@@ -254,7 +261,7 @@ describe("running an import as a job", () => {
     await runToCompletion();
     // A finished import has thrown its upload away.
     expect((await stub().status())!.resumable).toBe(false);
-    await expect(stub().resume()).rejects.toThrow(/cannot be resumed/);
+    await expect(plain(stub().resume())).rejects.toThrow(/cannot be resumed/);
   });
 
   it("picks up a job stored by an earlier version of the code", async () => {
@@ -300,7 +307,7 @@ describe("running an import as a job", () => {
       expect((await state.storage.list({ prefix: "bytes:" })).size).toBe(0);
     });
 
-    await expect(stub().resume()).rejects.toThrow(/no longer here/);
+    await expect(plain(stub().resume())).rejects.toThrow(/no longer here/);
   });
 
   it("keeps the upload while a resume is still on the table", async () => {
@@ -328,8 +335,8 @@ describe("running an import as a job", () => {
   });
 
   it("fails clearly when the upload is not an export it knows", async () => {
-    await stub().begin("notes.zip");
-    await stub().append(new TextEncoder().encode("just some text"));
+    const id = await stub().begin("notes.zip");
+    await stub().append(id, 0, new TextEncoder().encode("just some text"));
     const job = await stub().start({});
 
     expect(job.phase).toBe("failed");

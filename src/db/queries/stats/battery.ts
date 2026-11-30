@@ -292,7 +292,7 @@ export async function vampireDrain(
                 LEAD(d.start_date_at) OVER (ORDER BY d.start_date_at, d.id) AS to_at
          FROM drives d WHERE d.car_id = ?1 AND d.end_date_at IS NOT NULL
        )
-       SELECT e.from_at, e.to_at,
+       SELECT e.from_at, e.to_at, p1.date_at AS start_read_at, p2.date_at AS end_read_at,
               p1.${rangeCol} AS start_range, p2.${rangeCol} AS end_range,
               p1.battery_level AS start_soc, p2.battery_level AS end_soc,
               p1.latitude, p1.longitude
@@ -305,6 +305,7 @@ export async function vampireDrain(
        )
        WHERE e.to_at IS NOT NULL
          AND (e.to_at - e.from_at) >= ?2
+         AND (p2.date_at - p1.date_at) >= ?2
          AND p1.${rangeCol} IS NOT NULL AND p2.${rangeCol} IS NOT NULL
          AND NOT EXISTS (
            SELECT 1 FROM charging_processes cp
@@ -316,6 +317,8 @@ export async function vampireDrain(
     .all<{
       from_at: number;
       to_at: number;
+      start_read_at: number;
+      end_read_at: number;
       start_range: number;
       end_range: number;
       start_soc: number | null;
@@ -325,7 +328,11 @@ export async function vampireDrain(
     }>();
 
   const periods = rows.results.map((r) => {
-    const hours = (r.to_at - r.from_at) / 3_600_000;
+    // Over the time between the two readings, not the whole stretch: the last
+    // reading can be minutes after parking (before a drive whose origin was
+    // reconstructed), and two days of "drain" from five minutes of readings
+    // came out as next to none.
+    const hours = (r.end_read_at - r.start_read_at) / 3_600_000;
     const rangeLostKm = r.start_range - r.end_range;
     return {
       fromAt: r.from_at,

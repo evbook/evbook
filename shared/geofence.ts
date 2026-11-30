@@ -50,9 +50,11 @@ export function findGeofence(point: Point, geofences: GeofenceLike[]): GeofenceL
   let best: GeofenceLike | null = null;
   let bestDistance = Infinity;
   for (const g of geofences) {
+    // Latitude only: a box in longitude does not wrap at ±180°, and a place on
+    // the antimeridian lost the points on its other side. The list is short
+    // and the haversine handles the wrap.
     const box = boundingBox(g.latitude, g.longitude, g.radius);
     if (latitude < box.minLat || latitude > box.maxLat) continue;
-    if (longitude < box.minLon || longitude > box.maxLon) continue;
     const distance = haversineMeters(g.latitude, g.longitude, latitude, longitude);
     if (distance < g.radius && distance < bestDistance) {
       best = g;

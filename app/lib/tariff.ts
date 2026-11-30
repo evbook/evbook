@@ -73,9 +73,14 @@ export function previewPrice(draft: PriceDraft): TariffPriceDto {
     billingType: draft.billingType,
     rate: num(draft.rate),
     sessionFeeCents: null,
-    windows: draft.windows
-      .filter((w) => w.days.length > 0 && /^\d{2}:\d{2}$/.test(w.start) && /^\d{2}:\d{2}$/.test(w.end))
-      .map((w) => windowOf(w, num(w.rate))),
+    // Every window keeps its place, so the preview's window numbers are the
+    // draft's: one not filled in yet applies nowhere, rather than being dropped
+    // and shifting the colours and names of those after it.
+    windows: draft.windows.map((w) =>
+      w.days.length > 0 && /^\d{2}:\d{2}$/.test(w.start) && /^\d{2}:\d{2}$/.test(w.end)
+        ? windowOf(w, num(w.rate))
+        : { ...windowOf(w, num(w.rate)), days: [], start: "00:00", end: "00:00" },
+    ),
   };
 }
 

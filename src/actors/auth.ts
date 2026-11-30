@@ -32,6 +32,8 @@ export class AuthActor {
   constructor(
     protected readonly storage: ActorStorage,
     protected readonly env: AppEnv,
+    /** Tesla's token endpoint is reached through this; the specs pass a fake. */
+    protected readonly fetchImpl: typeof fetch = (...a) => fetch(...a),
   ) {}
 
   /** Validate a pasted token pair by refreshing immediately, then persist it. */
@@ -41,7 +43,7 @@ export class AuthActor {
     account = "default",
   ): Promise<{ ok: boolean; error?: string }> {
     const issuer = this.env.TESLA_AUTH_ISSUER || issuerFromAccessToken(accessToken);
-    const result = await refreshTokens(issuer, refreshToken);
+    const result = await refreshTokens(issuer, refreshToken, this.fetchImpl);
     if (!result.ok) {
       return {
         ok: false,
@@ -71,11 +73,6 @@ export class AuthActor {
     };
   }
 
-  /** Current access token, refreshing first if it is (nearly) expired. */
-  async getAccessToken(): Promise<string | null> {
-    return (await this.access())?.token ?? null;
-  }
-
   /**
    * Token, API host and expiry in one call, for a poller that caches the
    * answer. Fetching them separately is two wakes of this actor per poll —
@@ -86,12 +83,6 @@ export class AuthActor {
     const access = await this.access();
     if (!access) return null;
     return { token: access.token, apiHost: this.apiHostOf(access.auth), expiresAt: access.auth.expiresAt };
-  }
-
-  /** Owner API host for this account's region. */
-  async getApiHost(): Promise<string> {
-    if (this.env.TESLA_API_HOST) return this.env.TESLA_API_HOST;
-    return this.apiHostOf(await this.storage.get<StoredAuth>("auth"));
   }
 
   /** The stored pair, refreshed first if its access token is (nearly) expired, and that token in the clear. */
@@ -142,7 +133,13 @@ export class AuthActor {
     // was restricted keeps whatever host its token named, and this runs on
     // every refresh from then on.
     const issuer = this.env.TESLA_AUTH_ISSUER || teslaIssuer(auth.issuer);
-    const result = await refreshTokens(issuer, refreshToken);
+    const result = await refreshTokens(issuer, refreshToken, this.fetchImpl);
+    // While Tesla answered, this actor took other calls (a Durable Object does):
+    // a sign-out, or a sign-in with a new pair. What this refresh brings back
+    // must undo neither — not by storing its pair, nor by counting its failure
+    // against the new one.
+    const current = await this.storage.get<StoredAuth>("auth");
+    if (!current || current.refreshEnc !== auth.refreshEnc) return current ?? null;
     if (!result.ok) {
       const failures = ((await this.storage.get<number>("failures")) ?? 0) + 1;
       await this.storage.put("failures", failures);

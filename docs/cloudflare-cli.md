@@ -44,6 +44,7 @@ together.**
 | Set the update token | `bun run setup --github-token` | `bunx wrangler secret put UPDATE_GITHUB_TOKEN` |
 | List secret names | `bunx cf workers secrets list --worker evbook` | `bunx wrangler secret list` |
 | Live logs | — | `bunx wrangler tail evbook` |
+| Past logs and traces | Cloudflare dashboard → Workers → evbook → Observability (seven days; traces for one request in twenty) | |
 | Deployments | `bunx cf workers deployments list --worker evbook` | `bunx wrangler deployments list` |
 | Find any other command | `bunx cf cli search "<what you want to do>"` | |
 

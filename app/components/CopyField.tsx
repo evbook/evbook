@@ -15,10 +15,15 @@ export function CopyField({ value, label, className }: { value: string; label: s
         size="sm"
         aria-label={label}
         onClick={() => {
-          void navigator.clipboard?.writeText(value).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          });
+          void navigator.clipboard?.writeText(value).then(
+            () => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            },
+            // Refused (no permission, an insecure page): the text is on screen to
+            // copy by hand. Unhandled, it opened the crash prompt.
+            () => {},
+          );
         }}
       >
         {copied ? <Check /> : <Copy />}

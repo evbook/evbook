@@ -162,15 +162,10 @@ export function DriveDetailPage() {
   const mapPoints = d.reconstructed ? endpoints(d) : d.positions;
   // How much of the way the car reported a position along. Some makes report one
   // only every few minutes, or only where the drive started and ended.
-  const coverage = d.reconstructed
-    ? "none"
-    : routeCoverage(
-        trackStretches(
-          d.positions.filter(
-            (p): p is typeof p & { latitude: number; longitude: number } => p.latitude != null && p.longitude != null,
-          ),
-        ),
-      );
+  const located = d.positions.filter(
+    (p): p is typeof p & { latitude: number; longitude: number } => p.latitude != null && p.longitude != null,
+  );
+  const coverage = d.reconstructed ? "none" : routeCoverage(trackStretches(located));
 
   // Convert once for the charts so the axes match the user's units.
   const toDistance = (km: number | null) => (km == null ? null : Math.round(u.distanceValue(km, units) * 10) / 10);
@@ -321,8 +316,8 @@ export function DriveDetailPage() {
             )
           )}
         </div>
-        {/* Two points and nothing between is not a track worth downloading. */}
-        {coverage !== "none" && (
+        {/* Two points and nothing between is not a track worth downloading; one point is not a track at all. */}
+        {coverage !== "none" && located.length >= 2 && (
           <a
             href={`/api/v1/drives/${d.id}/gpx`}
             className="inline-flex h-9 items-center gap-2 rounded-md border bg-card px-4 text-sm font-medium shadow-card transition-colors hover:border-input hover:bg-muted/60 [&_svg]:size-4"

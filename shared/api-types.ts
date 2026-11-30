@@ -183,12 +183,6 @@ export interface SkodaCarDto {
   lastError: string | null;
 }
 
-/** POST /api/v1/skoda/cars: a key the owner created in the MySkoda app, for one car. */
-export interface SkodaCarInput {
-  vin: string;
-  apiKey: string;
-}
-
 /** The three makes the Pleos Vehicle Data API reads, as its `Brand` header names them. */
 export const PLEOS_BRANDS = ["hyundai", "kia", "genesis"] as const;
 export type PleosBrand = (typeof PLEOS_BRANDS)[number];
@@ -837,8 +831,10 @@ export interface ChargeSampleDto {
   at: number;
   batteryLevel: number | null;
   usableBatteryLevel: number | null;
-  energyAddedKwh: number;
-  powerKw: number;
+  /** Null when the car does not report it (a Pleos car never does). */
+  energyAddedKwh: number | null;
+  /** Null when the car does not report it — not 0 kW. */
+  powerKw: number | null;
   voltage: number | null;
   current: number | null;
   rangeKm: number | null;
@@ -1552,7 +1548,11 @@ export interface ImportRecordDto {
   vin: string;
   source: string;
   label: string | null;
-  status: "importing" | "done" | "deleting";
+  /**
+   * "importing" while it runs; "stopped" once it was cancelled, failed or thrown
+   * away, keeping what it had written (a resumed import is "importing" again).
+   */
+  status: "importing" | "stopped" | "done" | "deleting";
   /** EVBook's first reading of the car; history from before it was taken. */
   cutoffAt: number | null;
   firstAt: number | null;

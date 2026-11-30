@@ -100,6 +100,8 @@ export class VolvoAuthActor {
   constructor(
     protected readonly storage: ActorStorage,
     protected readonly env: AppEnv,
+    /** Volvo ID (or the linking service) is reached through this; the specs pass a fake. */
+    protected readonly fetchImpl: typeof fetch = (...a) => fetch(...a),
   ) {}
 
   private issuer(): string {
@@ -243,19 +245,26 @@ export class VolvoAuthActor {
     const client = await this.endpoint();
     if (!client) return { ok: false, error: "The Volvo credentials are missing." };
     // Through the linking service the redirect URI is its own, and it adds it.
-    const result = await exchangeCode(client.endpoint, {
-      code,
-      redirectUri: client.linked ? null : flow.redirectUri,
-      verifier: flow.verifier,
-    });
+    const result = await exchangeCode(
+      client.endpoint,
+      {
+        code,
+        redirectUri: client.linked ? null : flow.redirectUri,
+        verifier: flow.verifier,
+      },
+      this.fetchImpl,
+    );
     if (!result.ok) {
-      await this.storage.put(LAST_ERROR, `sign-in failed: ${result.error.message}`);
+      // Volvo's own words go to the log, where they help diagnose; the owner
+      // sees what EVBook makes of them (docs/providers.md).
+      console.warn(`[volvo] sign-in failed: ${result.error.kind}: ${result.error.message}`);
+      await this.storage.put(LAST_ERROR, `sign-in failed (${result.error.kind})`);
       return {
         ok: false,
         error:
           result.error.kind === "invalid_client"
             ? "Volvo refused the client ID or secret."
-            : `Volvo did not issue tokens (${result.error.message}).`,
+            : "Volvo did not issue tokens. Try connecting again.",
       };
     }
     if (!result.value.refreshToken) {
@@ -301,7 +310,12 @@ export class VolvoAuthActor {
       await revokeToken(
         client.endpoint,
         await decryptString(this.env.ENCRYPTION_KEY, grant.refreshEnc).catch(() => ""),
+        this.fetchImpl,
       );
+      // A consent completed in another tab while Volvo answered brought a new
+      // grant: the owner connected again, and that one stays.
+      const now = await this.storage.get<StoredGrant>(GRANT);
+      if (now && now.refreshEnc !== grant.refreshEnc) return;
     }
     await this.storage.delete(GRANT);
     await this.storage.delete(REAUTH);
@@ -351,12 +365,13 @@ export class VolvoAuthActor {
     const client = await this.endpoint();
     if (!client) return null;
     const refreshToken = await decryptString(this.env.ENCRYPTION_KEY, grant.refreshEnc);
-    const result = await refreshGrant(client.endpoint, refreshToken);
+    const result = await refreshGrant(client.endpoint, refreshToken, this.fetchImpl);
     // A consent or a disconnect while Volvo answered replaced the grant: its answer is about one that is gone.
     const current = await this.storage.get<StoredGrant>(GRANT);
     if (current?.refreshedAt !== grant.refreshedAt) return current ?? null;
     if (!result.ok) {
-      await this.storage.put(LAST_ERROR, `refresh failed: ${result.error.message}`);
+      console.warn(`[volvo] token refresh failed: ${result.error.kind}: ${result.error.message}`);
+      await this.storage.put(LAST_ERROR, `refresh failed (${result.error.kind})`);
       if (result.error.kind === "invalid_grant") {
         // The only answer that means the consent is gone. Anything else — a 5xx,
         // a timeout, a refused secret — leaves the grant for the next attempt.

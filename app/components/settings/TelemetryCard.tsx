@@ -1,3 +1,4 @@
+import { ActionFailed } from "@/components/LoadFailed";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { GlobalSettingsDto } from "@shared/api-types";
 import { api } from "@/lib/api";
@@ -27,6 +28,11 @@ export function TelemetryCard({ settings }: { settings: GlobalSettingsDto }) {
           Anonymous usage reporting to the EVBook project. Off by default; changes save immediately.
         </CardDescription>
       </CardHeader>
+      {save.isError && (
+        <CardContent className="pb-0">
+          <ActionFailed mutation={save} what="save the change" />
+        </CardContent>
+      )}
       <CardContent className={cn(FIELD_GRID, "sm:grid-cols-2 lg:grid-cols-3")}>
         <Field
           label="Share"

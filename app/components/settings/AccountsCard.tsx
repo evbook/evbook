@@ -1,3 +1,4 @@
+import { ActionFailed } from "@/components/LoadFailed";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -97,6 +98,7 @@ function AccountRow({ account }: { account: AccountDto }) {
           {account.label && make ? `${make.account} · ` : ""}
           {account.cars === 0 ? "No cars yet" : `${account.cars} car${account.cars === 1 ? "" : "s"}`}
         </p>
+        <ActionFailed mutation={drop} what="disconnect the account" />
         {account.lastError && <p className="text-sm text-destructive">{account.lastError}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">{actions}</div>

@@ -1,3 +1,4 @@
+import { geocodeAddress } from "./geocode";
 import { estimateDriveOrigin, WAKE_WINDOW_MS } from "../core/driveOrigin";
 import { abandoned, STALE_MS } from "./queries/dataHealth";
 import { Repo } from "./repo";
@@ -25,6 +26,19 @@ export const geocodePacing = { throttleMs: 1_200 };
  */
 class PacedRepo extends Repo {
   private static lastRequestAt = 0;
+  /** Whether the last lookup's POI layer answered; false after a rate-limited one. */
+  poiAnswered = true;
+
+  /** Records whether the POI layer answered, which the POI sweep needs before retiring a row. */
+  async resolveWithPoi(latitude: number, longitude: number): Promise<{ id: number | null; poiAnswered: boolean }> {
+    this.poiAnswered = true;
+    const id = await geocodeAddress(this.db, latitude, longitude, {
+      baseUrl: this.geocoderBaseUrl,
+      beforeRequest: () => this.beforeGeocodeRequest(),
+      poiAnswered: (answered) => (this.poiAnswered = answered),
+    });
+    return { id, poiAnswered: this.poiAnswered };
+  }
 
   protected override async beforeGeocodeRequest(): Promise<void> {
     const wait = PacedRepo.lastRequestAt + geocodePacing.throttleMs - Date.now();
@@ -35,8 +49,23 @@ class PacedRepo extends Repo {
   }
 }
 
-export async function repairMissingAddresses(db: SqlDatabase, geocoderBaseUrl?: string): Promise<{ repaired: number }> {
+/**
+ * How long a row the geocoder could not answer for waits before it is asked
+ * again. Long enough that a point with no answer at all costs a few requests a
+ * day, short enough that one asked during an outage is repaired the same day.
+ */
+export const ADDRESS_RETRY_MS = 6 * 3_600_000;
+
+export async function repairMissingAddresses(
+  db: SqlDatabase,
+  geocoderBaseUrl?: string,
+  now = Date.now(),
+): Promise<{ repaired: number }> {
   let repaired = 0;
+  // Rows never asked first (NULL sorts first), newest first; then the ones asked
+  // longest ago. A row the geocoder has no answer for is stamped and waits, so
+  // it cannot hold the budget against every older row (0019).
+  const retryBefore = now - ADDRESS_RETRY_MS;
 
   const drives = await db
     .prepare(
@@ -47,14 +76,15 @@ export async function repairMissingAddresses(db: SqlDatabase, geocoderBaseUrl?: 
         "LEFT JOIN positions ep ON ep.id = d.end_position_id " +
         "WHERE d.end_date_at IS NOT NULL " +
         // Redundant given the two-sided check below, but stated on its own it
-        // matches drives_missing_address (0006) word for word, which is what
+        // matches drives_missing_address (0019) word for word, which is what
         // lets the planner use that index instead of walking every drive.
         "  AND (d.start_address_id IS NULL OR d.end_address_id IS NULL) " +
+        "  AND (d.address_tried_at IS NULL OR d.address_tried_at < ?1) " +
         "  AND ((d.start_address_id IS NULL AND sp.latitude IS NOT NULL) " +
         "    OR (d.end_address_id IS NULL AND ep.latitude IS NOT NULL)) " +
-        "ORDER BY d.start_date_at DESC LIMIT ?",
+        "ORDER BY d.address_tried_at, d.start_date_at DESC LIMIT ?2",
     )
-    .bind(MAX_PER_RUN)
+    .bind(retryBefore, MAX_PER_RUN)
     .all<{
       id: number;
       car_id: number;
@@ -77,13 +107,17 @@ export async function repairMissingAddresses(db: SqlDatabase, geocoderBaseUrl?: 
     if (endId == null && drive.e_lat != null) {
       endId = await repo.resolveAddress(drive.e_lat, drive.e_lon);
     }
-    if (startId !== drive.start_address_id || endId !== drive.end_address_id) {
-      await db
-        .prepare("UPDATE drives SET start_address_id = ?, end_address_id = ? WHERE id = ?")
-        .bind(startId, endId, drive.id)
-        .run();
-      repaired++;
-    }
+    // Stamped whether or not it worked: a repaired row has left the sweep, and
+    // one still missing an end waits its turn. COALESCE keeps an address another
+    // writer (a re-close) gave the row while the geocoder was being asked.
+    await db
+      .prepare(
+        "UPDATE drives SET start_address_id = COALESCE(start_address_id, ?), " +
+          "end_address_id = COALESCE(end_address_id, ?), address_tried_at = ? WHERE id = ?",
+      )
+      .bind(startId, endId, now, drive.id)
+      .run();
+    if (startId !== drive.start_address_id || endId !== drive.end_address_id) repaired++;
   }
 
   const sessions = await db
@@ -91,9 +125,10 @@ export async function repairMissingAddresses(db: SqlDatabase, geocoderBaseUrl?: 
       "SELECT cp.id, cp.car_id, p.latitude, p.longitude FROM charging_processes cp " +
         "LEFT JOIN positions p ON p.id = cp.position_id " +
         "WHERE cp.address_id IS NULL AND p.latitude IS NOT NULL " +
-        "ORDER BY cp.start_date_at DESC LIMIT ?",
+        "  AND (cp.address_tried_at IS NULL OR cp.address_tried_at < ?1) " +
+        "ORDER BY cp.address_tried_at, cp.start_date_at DESC LIMIT ?2",
     )
-    .bind(MAX_PER_RUN)
+    .bind(retryBefore, MAX_PER_RUN)
     .all<{ id: number; car_id: number; latitude: number; longitude: number }>();
 
   for (const session of sessions.results) {
@@ -101,10 +136,11 @@ export async function repairMissingAddresses(db: SqlDatabase, geocoderBaseUrl?: 
       session.latitude,
       session.longitude,
     );
-    if (addressId != null) {
-      await db.prepare("UPDATE charging_processes SET address_id = ? WHERE id = ?").bind(addressId, session.id).run();
-      repaired++;
-    }
+    await db
+      .prepare("UPDATE charging_processes SET address_id = COALESCE(address_id, ?), address_tried_at = ? WHERE id = ?")
+      .bind(addressId, now, session.id)
+      .run();
+    if (addressId != null) repaired++;
   }
 
   return { repaired };
@@ -145,19 +181,26 @@ export async function repairMissingPois(
   for (const row of rows.results) {
     const sites = await endpointsAt(db, row.id);
     let answered = sites.length > 0;
+    // One lookup per place, not per visit: a town everybody parks in can carry
+    // hundreds of drive ends at a handful of spots, each paced a second apart.
+    const asked = new Map<string, { id: number | null; poiAnswered: boolean }>();
 
     for (const site of sites) {
-      const repo = new PacedRepo(db, site.carId, geocoderBaseUrl);
-      const resolved = await repo.resolveAddress(site.latitude, site.longitude);
-      // A point the geocoder would not answer for at all. Leave the row unmarked
-      // so a later sweep tries again: a rate-limited minute must not spend the
-      // backlog.
-      if (resolved == null) {
+      const spot = `${site.latitude.toFixed(4)},${site.longitude.toFixed(4)}`;
+      let result = asked.get(spot);
+      if (!result) {
+        result = await new PacedRepo(db, site.carId, geocoderBaseUrl).resolveWithPoi(site.latitude, site.longitude);
+        asked.set(spot, result);
+      }
+      // A point the geocoder would not answer for at all, or whose POI lookup
+      // was rate-limited: leave the row unmarked so a later sweep tries again.
+      // A limited minute must not spend the backlog, nor retire a row unasked.
+      if (result.id == null || !result.poiAnswered) {
         answered = false;
         continue;
       }
-      if (resolved === row.id) continue;
-      await db.prepare(`UPDATE ${site.table} SET ${site.column} = ? WHERE id = ?`).bind(resolved, site.id).run();
+      if (result.id === row.id) continue;
+      await db.prepare(`UPDATE ${site.table} SET ${site.column} = ? WHERE id = ?`).bind(result.id, site.id).run();
       named++;
     }
 
@@ -325,7 +368,9 @@ export async function repairDriveOrigins(
               pp.odometer AS parked_km, pp.elevation AS parked_elev
        FROM (SELECT id, car_id, import_id, start_after_at, start_before_at, origin_reconstructed,
                     start_position_id FROM drives
-             WHERE (?1 IS NULL OR id < ?1) AND end_date_at IS NOT NULL AND reconstructed = 0
+             -- Not (?1 IS NULL OR id < ?1): the OR keeps SQLite from seeking the
+             -- primary key, and each run read every drive above the cursor.
+             WHERE id < COALESCE(?1, 9223372036854775807) AND end_date_at IS NOT NULL AND reconstructed = 0
              ORDER BY id DESC LIMIT ?2) AS d
        LEFT JOIN positions sp ON sp.id = d.start_position_id
        LEFT JOIN positions pp ON pp.id =

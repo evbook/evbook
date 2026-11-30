@@ -1,3 +1,5 @@
+import { FAILURE_TEXT } from "../core/volvo/errors";
+import { redactVin } from "../core/provider/vin";
 import { decryptString, encryptString } from "../core/crypto";
 import { withDeadline } from "../core/deadline";
 import { VolvoClient, apiOf, type Endpoint, type VolvoApi } from "../core/volvo/api";
@@ -91,24 +93,6 @@ export function modeOf(view: VolvoView): Mode {
   if (view.charging?.v === "charging") return "charging";
   return "parked";
 }
-
-/** The words the car card shows for a failure kind; never the vendor's message, which carries the VIN. */
-export const FAILURE_TEXT: Record<VolvoErrorKind | "token", string> = {
-  quota: "Volvo's daily call quota is used up for part of the API",
-  key_refused: "Volvo refused the API key (vcc-api-key) — check it in Settings",
-  unauthorized: "Volvo no longer accepts the sign-in — reconnect in Settings",
-  token: "Not connected to Volvo — connect in Settings",
-  rate_limited: "Rate limited by Volvo",
-  // Seen on a Cypriot EX30 that Home Assistant reads fine: the refusal follows
-  // the Volvo application the sign-in went through, not only the car.
-  // Volvo judges the market by where the call comes from: a Cypriot EX30
-  // was refused from Cloudflare (whose egress geolocates to the US) and read
-  // fine from Cyprus.
-  market: "Volvo refuses this car's market for calls from where this EVBook runs — see docs/volvo.md (VOLVO_API_HOST)",
-  not_found: "Volvo does not know this car on the connected account",
-  forbidden: "Volvo refused part of the API for this car",
-  unavailable: "Volvo's API did not answer",
-};
 
 interface AuthCache {
   tokenEnc: string;
@@ -229,6 +213,12 @@ export class VolvoPoller implements ProviderPoller {
     let refused = 0;
     let egressLogged = false;
     let sawMarket = false;
+    /**
+     * Why the car as a whole stops for now, part way through. What the pass
+     * already read still goes to the state machine and the charge session:
+     * stopping here used to drop it, and the energy sample with it.
+     */
+    let halt: { untilMs: number; error: string } | null = null;
 
     for (let i = 0; i < queue.length; i++) {
       const endpoint = queue[i]!;
@@ -249,8 +239,8 @@ export class VolvoPoller implements ProviderPoller {
           spend(state.budget, api, client.calls[api] - before - 1);
           state.failure = { kind: "unauthorized", endpoint, at: now };
           state.pausedUntil = now + PAUSE_TOKEN_MS;
-          await save();
-          return { kind: "wait", untilMs: PAUSE_TOKEN_MS, error: FAILURE_TEXT.unauthorized };
+          halt = { untilMs: PAUSE_TOKEN_MS, error: FAILURE_TEXT.unauthorized };
+          break;
         }
         creds = renewed;
         result = await client.get(endpoint, vin, creds);
@@ -270,7 +260,10 @@ export class VolvoPoller implements ProviderPoller {
           const mode = modeOf(state.view);
           if (mode !== state.mode) {
             state.mode = mode;
-            for (const extra of [...SETTLE, ...dueEndpoints(state.lastFetched, mode, now, blocked)]) {
+            // Not one Volvo already refused: a 403 on location would be asked
+            // again on every change of mode, spending quota to be refused.
+            const settle = SETTLE.filter((extra) => !blocked.has(extra));
+            for (const extra of [...settle, ...dueEndpoints(state.lastFetched, mode, now, blocked)]) {
               if (!done.has(extra) && !queue.includes(extra)) queue.push(extra);
             }
           }
@@ -282,7 +275,7 @@ export class VolvoPoller implements ProviderPoller {
       state.failure = { kind: error.kind, endpoint, at: now };
       // Volvo's own words help diagnose a car; the VIN in them (from the URL) does not.
       console.warn(
-        `[volvo] car ${carId} ${endpoint}: ${error.kind} (${error.status}) ${error.message.split(vin).join("…")}`,
+        `[volvo] car ${carId} ${endpoint}: ${error.kind} (${error.status}) ${redactVin(error.message, vin)}`,
       );
       if (error.kind === "quota") {
         state.quotaUntil[api] = now + (error.retryInMs ?? PACE_MS.rare);
@@ -314,11 +307,11 @@ export class VolvoPoller implements ProviderPoller {
             ? PAUSE_KEY_MS
             : PAUSE_TOKEN_MS;
       state.pausedUntil = now + wait;
-      await save();
-      return { kind: "wait", untilMs: wait, error: FAILURE_TEXT[error.kind] };
+      halt = { untilMs: wait, error: FAILURE_TEXT[error.kind] };
+      break;
     }
 
-    if (!readSomething && notFound > 0 && refused === done.size && state.readAt === null) {
+    if (!halt && !readSomething && notFound > 0 && refused === done.size && state.readAt === null) {
       // Every endpoint asked refused the car, and it has never been read. A 403
       // among them (Location without its scope, on a real car) does not keep a
       // car Volvo will not serve polling for nothing.
@@ -329,7 +322,9 @@ export class VolvoPoller implements ProviderPoller {
     }
     if (readSomething) {
       state.readAt = now;
-      if (state.failure && state.failure.kind !== "quota") state.failure = null;
+      // Not the failure that stopped this pass: the wait it set says why on the
+      // car's card until it is over (rather than "Paused").
+      if (state.failure && state.failure.kind !== "quota" && !halt) state.failure = null;
     }
     state.mode = modeOf(state.view);
     // Only a fresh power reading moves the session on: the last one held over a
@@ -339,13 +334,17 @@ export class VolvoPoller implements ProviderPoller {
     }
     await save();
 
+    if (halt && !readSomething) return { kind: "wait", ...halt };
     if (state.readAt === null) {
       // Nothing has ever been read: there is no snapshot to hand the state machine.
       const error = state.failure ? FAILURE_TEXT[state.failure.kind] : "Waiting for Volvo";
       return { kind: "wait", untilMs: PACE_MS.parked, error };
     }
-    const nextAt = nextDueAt(state.lastFetched, state.mode, now, (endpoint) =>
-      Math.max(state.missingUntil[endpoint] ?? 0, state.quotaUntil[apiOf(endpoint)] ?? 0),
+    const nextAt = Math.max(
+      nextDueAt(state.lastFetched, state.mode, now, (endpoint) =>
+        Math.max(state.missingUntil[endpoint] ?? 0, state.quotaUntil[apiOf(endpoint)] ?? 0),
+      ),
+      halt ? now + halt.untilMs : 0,
     );
     if (!readSomething) {
       // Nothing answered this pass: the view is no newer than the last pass's,

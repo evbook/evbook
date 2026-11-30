@@ -1,6 +1,6 @@
 import { Repo } from "../../db/repo";
 import { boundingBox, haversineMeters } from "@shared/geofence";
-import type { SqlDatabase } from "../../platform/ports";
+import type { SqlDatabase, SqlStatement } from "../../platform/ports";
 
 /**
  * The write layer used during an import: the live `Repo`, with reverse geocoding
@@ -59,6 +59,17 @@ export interface GeocodeOptions {
 
 const DEFAULT_RADIUS_M = 25;
 
+/**
+ * Which state rows are the import's own: above the baseline taken when it
+ * started, and dated before it started. Rows the live logger writes meanwhile
+ * are above the baseline too, but dated after — an export's history predates
+ * its upload.
+ */
+export interface ImportOwnership {
+  statesAbove: number;
+  before: number;
+}
+
 export class ImportRepo extends Repo {
   /** Points looked at so far, including the ones that failed. */
   private readonly seen: KnownPoint[];
@@ -78,6 +89,7 @@ export class ImportRepo extends Repo {
     db: SqlDatabase,
     carId: number,
     private readonly geocode: GeocodeOptions,
+    private readonly owned: ImportOwnership,
   ) {
     super(db, carId, geocode.baseUrl);
     this.radiusMeters = geocode.radiusMeters ?? DEFAULT_RADIUS_M;
@@ -100,6 +112,72 @@ export class ImportRepo extends Repo {
   /** When the last request went out, to keep the next slice's spacing honest. */
   lastRequestAt(): number {
     return this.lastLookupAt;
+  }
+
+  /**
+   * The replay's state rows chain onto each other, never onto the car's live
+   * history. Through the live `startState` the first imported state closed
+   * whatever row the car had open — the current one, at a date months before it
+   * began — and the import's last state was left open for the live logger to
+   * carry on from.
+   *
+   * A car has one open state row (`states_one_open_per_car`), and while an
+   * import runs that one is the live logger's. So the import's latest row is
+   * written closed where it begins, and moved on as the next one starts;
+   * `closeImportedState` gives the last one its real end.
+   */
+  override async startState(state: "online" | "asleep" | "offline", at: number): Promise<void> {
+    const last = await this.lastImportedState();
+    if (last?.state === state) return;
+    const statements: SqlStatement[] = [];
+    if (last) {
+      statements.push(
+        this.db.prepare("UPDATE states SET end_date_at = MAX(?, start_date_at) WHERE id = ?").bind(at, last.id),
+      );
+    }
+    statements.push(
+      this.db
+        .prepare("INSERT INTO states (car_id, state, start_date_at, end_date_at) VALUES (?, ?, ?, ?)")
+        .bind(this.carId, state, at, at),
+    );
+    await this.db.batch(statements);
+  }
+
+  /**
+   * Once the import is done: ends its last state where the car's next recorded
+   * state begins. With nothing recorded after it, it is the car's latest state
+   * and is left open — unless the car already has an open state of its own,
+   * which the live logger continues.
+   */
+  async closeImportedState(): Promise<void> {
+    const last = await this.lastImportedState();
+    if (!last) return;
+    const next = await this.db
+      .prepare("SELECT MIN(start_date_at) AS at FROM states WHERE car_id = ? AND id <> ? AND start_date_at > ?")
+      .bind(this.carId, last.id, last.start_date_at)
+      .first<{ at: number | null }>();
+    if (next?.at != null) {
+      await this.db.prepare("UPDATE states SET end_date_at = ? WHERE id = ?").bind(next.at, last.id).run();
+      return;
+    }
+    await this.db
+      .prepare(
+        "UPDATE states SET end_date_at = NULL WHERE id = ? AND NOT EXISTS " +
+          "(SELECT 1 FROM states WHERE car_id = ? AND end_date_at IS NULL)",
+      )
+      .bind(last.id, this.carId)
+      .run();
+  }
+
+  /** The import's latest state row. */
+  private async lastImportedState(): Promise<{ id: number; state: string; start_date_at: number } | null> {
+    return this.db
+      .prepare(
+        "SELECT id, state, start_date_at FROM states WHERE car_id = ? AND id > ? AND start_date_at < ? " +
+          "ORDER BY start_date_at DESC, id DESC LIMIT 1",
+      )
+      .bind(this.carId, this.owned.statesAbove, this.owned.before)
+      .first<{ id: number; state: string; start_date_at: number }>();
   }
 
   /**

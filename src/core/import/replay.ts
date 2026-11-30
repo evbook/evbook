@@ -1,14 +1,6 @@
-import {
-  DRIVE_TIMEOUT_MIN,
-  PENDING_ID,
-  handle,
-  resolvePendingId,
-  type CarSettingsLike,
-  type Decision,
-  type FsmData,
-  type FsmEvent,
-} from "../fsm";
-import { createPosition, snapshotDate, type PositionAttrs, type VehicleData } from "../tesla/payload";
+import { applyDecision, type BufferedPosition, type EffectSink, type WritePolicy } from "../effects";
+import { DRIVE_TIMEOUT_MIN, handle, type CarSettingsLike, type FsmData, type FsmEvent } from "../fsm";
+import { createPosition, type VehicleData } from "../tesla/payload";
 import type { Repo } from "../../db/repo";
 import type { ImportProgress, ImportSnapshot } from "./types";
 
@@ -17,9 +9,10 @@ import type { ImportProgress, ImportSnapshot } from "./types";
  *
  * This is the whole point of the import design: instead of guessing at drive and
  * charge boundaries, an imported history is fed to `core/fsm.ts` exactly as the
- * Durable Object feeds it live polls, and the effects are written with the same
- * `Repo`. Drive segmentation, the close rule, energy and cost derivations and
- * efficiency all behave identically to data the logger recorded itself.
+ * Durable Object feeds it live polls, and the effects are written by the same
+ * executor (`core/effects.ts`) through the same `Repo`. Drive segmentation, the
+ * close rule, energy and cost derivations and efficiency all behave identically
+ * to data the logger recorded itself.
  *
  * Two things replace the parts of reality an export cannot carry:
  *
@@ -38,21 +31,7 @@ import type { ImportProgress, ImportSnapshot } from "./types";
  */
 
 /** The subset of `Repo` the replay writes through. */
-type ReplaySink = Pick<
-  Repo,
-  | "startState"
-  | "updateCar"
-  | "insertPositions"
-  | "openDrive"
-  | "closeDrive"
-  | "openChargingProcess"
-  | "insertCharges"
-  | "completeChargingProcess"
-  | "openUpdate"
-  | "finishUpdate"
-  | "cancelUpdate"
-  | "synthesizeChargingProcess"
->;
+type ReplaySink = EffectSink & Pick<Repo, "insertPositions">;
 
 interface ReplayOptions {
   settings: CarSettingsLike;
@@ -147,7 +126,7 @@ export async function replay(
       };
 
   let data: FsmData | null = options.resume?.fsm ?? null;
-  let buffer: { driveId: number | null; attrs: PositionAttrs }[] = [];
+  let buffer: BufferedPosition[] = [];
   let nextHeartbeatAt = options.resume?.nextHeartbeatAt ?? 0;
   /** When the reducer asked to be called again — see the note at the top. */
   let nextDueAt = options.resume?.nextDueAt ?? 0;
@@ -160,24 +139,57 @@ export async function replay(
     counters.positions += rows.length;
   }
 
+  /**
+   * How replay writes (core/effects.ts): no spans, since an export's silences
+   * are where the car could not be reached, not readings; positions batched in
+   * memory; the reducer's log left to the report; every write counted.
+   */
+  const policy: WritePolicy = {
+    spans: false,
+    position: async (row) => {
+      buffer.push(row);
+      if (buffer.length >= batchSize) await flush();
+    },
+    flush,
+    log: () => {},
+    written: (effect, result) => {
+      switch (effect.type) {
+        case "start_state":
+          counters.states++;
+          break;
+        case "close_drive": {
+          const closed = result as Awaited<ReturnType<Repo["closeDrive"]>>;
+          if (closed.deleted) counters.drivesDiscarded++;
+          else {
+            counters.drives++;
+            counters.distanceKm += closed.distance ?? 0;
+          }
+          break;
+        }
+        case "open_charging_process":
+          counters.chargingProcesses++;
+          counters.positions++; // the session's own position row
+          break;
+        case "insert_charge":
+          counters.charges++;
+          break;
+        case "complete_charging_process":
+          counters.energyAddedKwh += (result as Awaited<ReturnType<Repo["completeChargingProcess"]>>).energyAdded ?? 0;
+          break;
+        case "synthesize_charging_process":
+          counters.chargingProcesses++;
+          counters.charges += effect.charges.length;
+          counters.positions++;
+          break;
+      }
+    },
+  };
+
   /** Runs one event to completion, following the reducer's redispatch chain. */
   async function dispatch(event: FsmEvent, now: number): Promise<void> {
     for (let i = 0; i < MAX_REDISPATCH; i++) {
-      const current = data!;
-      const decision = handle(current, event, settings, now);
-      const openedId = await executeEffects(decision, current, now);
-
-      let nextState = decision.next;
-      if (openedId !== null) nextState = resolvePendingId(nextState, openedId);
-
-      data = {
-        state: nextState,
-        lastUsedAt: decision.resetLastUsed ? now : current.lastUsedAt,
-        lastStateChangeAt: decision.stateChanged ? now : current.lastStateChangeAt,
-        lastResponse: event.type === "vehicle_data" ? event.data : current.lastResponse,
-        onlineProbeStreak: event.type === "probe" ? (event.state === "online" ? current.onlineProbeStreak + 1 : 0) : 0,
-      };
-
+      const decision = handle(data!, event, settings, now);
+      data = (await applyDecision(sink, policy, data!, decision, event, now)).next;
       if (!decision.redispatch) {
         nextDueAt = now + Math.max(0, decision.scheduleS) * 1000;
         return;
@@ -194,85 +206,6 @@ export async function replay(
       previous.charge_state?.charging_state !== next.charge_state?.charging_state ||
       previous.vehicle_state?.software_update?.status !== next.vehicle_state?.software_update?.status
     );
-  }
-
-  async function executeEffects(decision: Decision, current: FsmData, now: number): Promise<number | null> {
-    let openedId: number | null = null;
-
-    for (const effect of decision.effects) {
-      if (effect.type === "insert_position") {
-        const driveId = effect.driveId === PENDING_ID ? openedId : effect.driveId;
-        buffer.push({ driveId, attrs: effect.attrs });
-        if (buffer.length >= batchSize) await flush();
-        continue;
-      }
-
-      // Anything else must see a consistent set of rows.
-      await flush();
-
-      switch (effect.type) {
-        case "start_state":
-          await sink.startState(effect.state, effect.at);
-          counters.states++;
-          break;
-        case "update_car":
-          await sink.updateCar(effect.attrs);
-          break;
-        case "open_drive":
-          openedId = await sink.openDrive(effect.at);
-          break;
-        case "close_drive": {
-          const closed = await sink.closeDrive(effect.driveId);
-          if (closed.deleted) counters.drivesDiscarded++;
-          else {
-            counters.drives++;
-            counters.distanceKm += closed.distance ?? 0;
-          }
-          break;
-        }
-        case "open_charging_process":
-          openedId = await sink.openChargingProcess(effect.at, effect.position);
-          counters.chargingProcesses++;
-          counters.positions++; // the session's own position row
-          break;
-        case "insert_charge": {
-          const cprocId = effect.cprocId === PENDING_ID ? openedId : effect.cprocId;
-          if (cprocId !== null) {
-            await sink.insertCharges(cprocId, [effect.attrs]);
-            counters.charges++;
-          }
-          break;
-        }
-        case "complete_charging_process": {
-          const completed = await sink.completeChargingProcess(effect.cprocId);
-          counters.energyAddedKwh += completed.energyAdded ?? 0;
-          break;
-        }
-        case "open_update":
-          openedId = await sink.openUpdate(effect.at);
-          break;
-        case "finish_update":
-          await sink.finishUpdate(effect.updateId, effect.version, effect.at);
-          break;
-        case "cancel_update":
-          await sink.cancelUpdate(effect.updateId);
-          break;
-        case "synthesize_charging_process":
-          await sink.synthesizeChargingProcess(
-            effect.position,
-            effect.charges,
-            current.lastResponse ? snapshotDate(current.lastResponse) : now,
-          );
-          counters.chargingProcesses++;
-          counters.charges += effect.charges.length;
-          counters.positions++;
-          break;
-        case "log":
-          break; // the report replaces the live log
-      }
-    }
-
-    return openedId;
   }
 
   /**

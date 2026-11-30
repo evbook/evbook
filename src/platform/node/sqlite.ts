@@ -24,13 +24,18 @@ interface Meta {
   rows_written: number;
 }
 
-/** D1 rejects booleans and undefined; be as forgiving as the real thing is not. */
+/**
+ * Binds what D1 binds — null, numbers, strings, bytes, and booleans as 0/1 —
+ * and refuses what it refuses. Turning undefined into NULL and an object into
+ * its string here let a mistake pass on Node that D1 throws on.
+ */
 function coerce(value: unknown): Bindable {
-  if (value === undefined || value === null) return null;
+  if (value === null) return null;
   if (typeof value === "boolean") return value ? 1 : 0;
   if (typeof value === "number" || typeof value === "bigint" || typeof value === "string") return value;
   if (value instanceof Uint8Array) return value;
-  return String(value);
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  throw new TypeError(`cannot bind ${value === undefined ? "undefined" : typeof value}: D1 does not accept it either`);
 }
 
 /**
@@ -43,7 +48,6 @@ const STATEMENT_CACHE_SIZE = 500;
 class SqliteD1 {
   /** Least recently used first (a Map iterates in insertion order). */
   private readonly statements = new Map<string, StatementSync>();
-  private transactionDepth = 0;
 
   constructor(readonly db: DatabaseSync) {}
 
@@ -66,29 +70,24 @@ class SqliteD1 {
   }
 
   async batch(statements: SqliteD1Statement[]): Promise<unknown[]> {
-    // D1 batches are atomic.
-    const savepoint = this.transactionDepth > 0;
-    // Counted only once it is open: a BEGIN that throws must not leave every
-    // later batch thinking it is nested.
-    this.db.exec(savepoint ? "SAVEPOINT d1_batch" : "BEGIN");
-    this.transactionDepth++;
+    // D1 batches are atomic. Nothing awaits inside, so one can never start
+    // while another is open: no nesting to handle.
+    this.db.exec("BEGIN");
     try {
       const results = statements.map((statement) => statement.execute());
-      this.db.exec(savepoint ? "RELEASE d1_batch" : "COMMIT");
+      this.db.exec("COMMIT");
       return results;
     } catch (error) {
-      // ROLLBACK TO keeps the savepoint open; RELEASE pops it.
-      this.db.exec(savepoint ? "ROLLBACK TO d1_batch; RELEASE d1_batch" : "ROLLBACK");
+      // When SQLite has already rolled back (a COMMIT that failed on a full
+      // disk, say), the ROLLBACK throws too — and the error worth reporting is
+      // the first one.
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Already rolled back.
+      }
       throw error;
-    } finally {
-      this.transactionDepth--;
     }
-  }
-
-  async exec(sql: string): Promise<{ count: number; duration: number }> {
-    const started = performance.now();
-    this.db.exec(sql);
-    return { count: 0, duration: performance.now() - started };
   }
 }
 
@@ -149,13 +148,6 @@ class SqliteD1Statement {
   async run(): Promise<unknown> {
     const { success, meta } = this.execute();
     return { success, meta, results: [] };
-  }
-
-  async raw(options?: { columnNames?: boolean }): Promise<unknown[]> {
-    const { results } = this.execute();
-    const columns = results[0] ? Object.keys(results[0]) : [];
-    const rows = results.map((row) => columns.map((column) => row[column]));
-    return options?.columnNames ? [columns, ...rows] : rows;
   }
 }
 

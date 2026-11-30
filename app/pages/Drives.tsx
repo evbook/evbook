@@ -1,3 +1,4 @@
+import { LoadFailed } from "@/components/LoadFailed";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -191,6 +192,7 @@ export function DrivesPage() {
           />
         }
       />
+      <LoadFailed queries={[drives, density]} />
 
       <FilterPanel
         state={filters}
@@ -279,7 +281,7 @@ export function DrivesPage() {
 
       <Card>
         <CardContent className="p-0">
-          {!loadingRows && rows.length === 0 ? (
+          {!loadingRows && rows.length === 0 && !drives.isError ? (
             <p className="p-6 text-sm text-muted-foreground">
               {hasActiveFilters(filters)
                 ? "No drives match these filters."

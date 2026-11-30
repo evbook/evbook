@@ -57,12 +57,24 @@ function liveClasses(exportsMap, migrations = []) {
   return Object.fromEntries([...live].sort());
 }
 
+/** wrangler's snake_case keys as cf's camelCase ones (`head_sampling_rate` → `headSamplingRate`). */
+function camelKeys(value) {
+  if (Array.isArray(value)) return value.map(camelKeys);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, inner]) => [
+      key.replace(/_([a-z])/g, (_, c) => c.toUpperCase()),
+      camelKeys(inner),
+    ]),
+  );
+}
+
 const checks = {
   name: [w.name, worker.name],
   entrypoint: [w.main, worker.entrypoint],
   compatibilityDate: [w.compatibility_date, worker.compatibilityDate],
   compatibilityFlags: [w.compatibility_flags ?? [], worker.compatibilityFlags ?? []],
-  observability: [w.observability ?? {}, worker.observability ?? {}],
+  observability: [camelKeys(w.observability ?? {}), worker.observability ?? {}],
   notFoundHandling: [w.assets?.not_found_handling, worker.assets?.notFoundHandling],
   runWorkerFirst: [w.assets?.run_worker_first, worker.assets?.runWorkerFirst],
   assetsBinding: [w.assets?.binding, byType("assets").map(([k]) => k)[0]],

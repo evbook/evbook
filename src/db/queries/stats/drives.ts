@@ -33,7 +33,7 @@ export async function efficiencyStats(
   const params = [opts.from, opts.to, ...car.params];
   const energy = energyExpr(opts.preferredRange);
 
-  const driven = await db
+  const drivenQuery = db
     .prepare(
       `SELECT SUM(d.distance) AS distance, SUM(${energy}) AS energy_kwh,
               ${METERED_DISTANCE(energy)} AS metered_distance
@@ -43,13 +43,15 @@ export async function efficiencyStats(
     .bind(...params)
     .first<{ distance: number | null; energy_kwh: number | null; metered_distance: number | null }>();
 
-  const charged = await db
+  const chargedQuery = db
     .prepare(
       // Losses are read only off sessions that report both ends, so a car that
       // reports one of them for some sessions does not skew the ratio either way.
       `SELECT SUM(charge_energy_used) AS used,
-              SUM(CASE WHEN charge_energy_used IS NOT NULL THEN charge_energy_added END) AS paired_added,
-              SUM(CASE WHEN charge_energy_added IS NOT NULL THEN charge_energy_used END) AS paired_used,
+              -- A pair needs both ends measured: a session that added 0 (a counter
+              -- that never moved) while drawing energy counted every kWh as lost.
+              SUM(CASE WHEN charge_energy_used > 0 AND charge_energy_added > 0 THEN charge_energy_added END) AS paired_added,
+              SUM(CASE WHEN charge_energy_used > 0 AND charge_energy_added > 0 THEN charge_energy_used END) AS paired_used,
               SUM(CASE WHEN charge_energy_used IS NULL THEN charge_energy_added END) AS unpaired_added
        FROM charging_processes
        WHERE end_date_at IS NOT NULL AND start_date_at >= ? AND start_date_at < ?${car.sql}`,
@@ -67,7 +69,7 @@ export async function efficiencyStats(
     drive at -3 °C would land in the 0 band and be averaged in with a mild day, which
     is exactly the comparison this panel exists to make.
   */
-  const bands = await db
+  const bandsQuery = db
     .prepare(
       `SELECT CAST(FLOOR(d.outside_temp_avg / ${TEMP_BAND_C}.0) AS INTEGER) * ${TEMP_BAND_C} AS band,
               COUNT(*) AS drives, SUM(d.distance) AS distance, SUM(${energy}) AS energy_kwh,
@@ -84,6 +86,8 @@ export async function efficiencyStats(
       energy_kwh: number | null;
       metered_distance: number | null;
     }>();
+  // Independent reads: on D1 each is a round trip, so they go out together.
+  const [driven, charged, bands] = await Promise.all([drivenQuery, chargedQuery, bandsQuery]);
 
   const distanceKm = driven?.distance ?? null;
   const per100 = (kwh: number | null) => consumptionPer100km(kwh, distanceKm);
@@ -171,7 +175,7 @@ export async function driveStats(
   const window = `d.end_date_at IS NOT NULL AND d.start_date_at >= ? AND d.start_date_at < ?${car.sql}`;
   const params = [opts.from, opts.to, ...car.params];
 
-  const totals = await db
+  const totalsQuery = db
     .prepare(
       `SELECT COUNT(*) AS count, SUM(d.distance) AS distance, MAX(d.speed_max) AS max_speed,
               SUM(${energyExpr(opts.preferredRange)}) AS energy_kwh,
@@ -191,7 +195,7 @@ export async function driveStats(
 
   // The middle drive by distance. SQLite has no median, and one ordered row at an
   // offset is cheaper than reading every distance back to sort in TypeScript.
-  const median = await db
+  const medianQuery = db
     .prepare(
       `SELECT d.distance AS distance FROM drives d
        WHERE ${window} AND d.distance IS NOT NULL
@@ -201,7 +205,7 @@ export async function driveStats(
     .bind(...params, ...params)
     .first<{ distance: number | null }>();
 
-  const bands = await db
+  const bandsQuery = db
     .prepare(
       `SELECT (CAST(p.speed AS INTEGER) / ${SPEED_BAND_KMH}) * ${SPEED_BAND_KMH} AS band, COUNT(*) AS count
        FROM positions p
@@ -214,7 +218,7 @@ export async function driveStats(
 
   // Each destination carries where its latest drive parked, so the page can offer
   // to make an unnamed one a geofence with the pin already on the spot.
-  const destinations = await db
+  const destinationsQuery = db
     .prepare(
       `WITH ends AS (
          SELECT ${DRIVE_END_LABEL} AS label, ${DRIVE_END_REGION} AS region, d.distance AS distance,
@@ -242,6 +246,13 @@ export async function driveStats(
       latitude: number | null;
       longitude: number | null;
     }>();
+  // Independent reads: on D1 each is a round trip, so they go out together.
+  const [totals, median, bands, destinations] = await Promise.all([
+    totalsQuery,
+    medianQuery,
+    bandsQuery,
+    destinationsQuery,
+  ]);
 
   const distanceKm = totals?.distance ?? null;
   const energyKwh = totals?.energy_kwh ?? null;

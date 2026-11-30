@@ -21,7 +21,12 @@ function repoRoot(): string {
 export const ROOT = repoRoot();
 const E2E_DIR = resolve(ROOT, "e2e");
 export const STORIES_DIR = resolve(E2E_DIR, "stories");
-export const ARTIFACT_DIR = resolve(E2E_DIR, ".artifacts");
+/**
+ * Where a run keeps its logs, reports and process ids. `bun run e2e` runs the
+ * two viewports side by side (harness/parallel.mjs), each with a folder, a
+ * state directory and ports of its own.
+ */
+export const ARTIFACT_DIR = resolve(process.env.E2E_ARTIFACT_DIR ?? resolve(E2E_DIR, ".artifacts"));
 export const RUNTIME_FILE = resolve(ARTIFACT_DIR, "runtime.json");
 
 /**
@@ -47,7 +52,7 @@ export const LIVE_URL = `http://localhost:${PORTS.live}`;
 export const MOCK_URL = `http://localhost:${PORTS.mock}`;
 
 /** One SQLite file per server, side by side in one state directory. */
-const STATE_DIR = resolve(E2E_DIR, ".state");
+const STATE_DIR = resolve(process.env.E2E_STATE_DIR ?? resolve(E2E_DIR, ".state"));
 export const DB_PATHS = {
   app: resolve(STATE_DIR, "app.sqlite"),
   auth: resolve(STATE_DIR, "auth.sqlite"),

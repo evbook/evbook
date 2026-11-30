@@ -120,16 +120,15 @@ export function priceCharge(charge: ChargeForPricing, place: PlacePricing | null
 interface Segment {
   from: number;
   to: number;
-  /** Share of the session's energy, 0–1. */
-  share: number;
+  /** The energy the samples either side put in it, kWh: power times time. */
+  kwh: number;
   flexible: boolean;
 }
 
-/** The energy's whereabouts in time, as shares of the whole. */
+/** The energy's whereabouts in time. */
 function segments(charge: ChargeForPricing): Segment[] {
   const samples = charge.samples;
-  const weights: Segment[] = [];
-  let total = 0;
+  const found: Segment[] = [];
   for (let i = 1; i < samples.length; i++) {
     const a = samples[i - 1]!;
     const b = samples[i]!;
@@ -137,16 +136,34 @@ function segments(charge: ChargeForPricing): Segment[] {
     const power = (Math.max(0, a.powerKw ?? 0) + Math.max(0, b.powerKw ?? 0)) / 2;
     const energy = (power * (b.at - a.at)) / 3_600_000;
     if (energy <= 0) continue;
-    weights.push({ from: a.at, to: b.at, share: energy, flexible: b.at - a.at > MAX_SAMPLE_GAP_MS });
-    total += energy;
+    found.push({ from: a.at, to: b.at, kwh: energy, flexible: b.at - a.at > MAX_SAMPLE_GAP_MS });
   }
-  if (total > 0) return weights.map((w) => ({ ...w, share: w.share / total }));
+  if (found.length > 0) return found;
 
   // Nothing says when it flowed: anywhere between the earliest the session
   // can have started and the latest it can have ended.
   const from = Math.min(charge.startAfter ?? charge.startAt, charge.startAt);
   const to = Math.max(charge.endBefore ?? charge.endAt, charge.endAt, from);
-  return [{ from, to, share: 1, flexible: true }];
+  return [{ from, to, kwh: 0, flexible: true }];
+}
+
+/**
+ * The billed energy shared out over the segments. A stretch the samples
+ * watched keeps the energy they measured in it — scaled down only if that is
+ * more than was billed. A gap between samples says nothing of how much flowed
+ * in it, only that it was what the watched stretches leave: the remainder goes
+ * to the gaps, in proportion to their power-times-time. Weighting the gaps
+ * alongside the watched stretches let a long gap ending at 0 kW take most of
+ * an hour that was measured at a peak rate.
+ */
+function allocate(stretches: Segment[], billed: number): number[] {
+  const watched = stretches.reduce((sum, s) => sum + (s.flexible ? 0 : s.kwh), 0);
+  const gaps = stretches.reduce((sum, s) => sum + (s.flexible ? s.kwh : 0), 0);
+  if (watched + gaps <= 0) return stretches.map(() => billed / stretches.length);
+  if (watched <= 0 || gaps <= 0) return stretches.map((s) => (billed * s.kwh) / (watched + gaps));
+  const scale = Math.min(1, billed / watched);
+  const rest = Math.max(0, billed - watched);
+  return stretches.map((s) => (s.flexible ? (rest * s.kwh) / gaps : s.kwh * scale));
 }
 
 function capKw(charge: ChargeForPricing, place: PlacePricing): number {
@@ -242,10 +259,13 @@ function perKwh(charge: ChargeForPricing, place: PlacePricing, price: TariffPric
   const cap = capKw(charge, place);
   const low: Placement = new Map();
   const high: Placement = new Map();
-  for (const segment of segments(charge)) {
+  const stretches = segments(charge);
+  const lows = allocate(stretches, billed.min);
+  const highs = allocate(stretches, billed.max);
+  stretches.forEach((segment, i) => {
     const slices = rateSlices(price, place.timeZone, segment.from, Math.max(segment.to, segment.from + 1));
-    const lowKwh = billed.min * segment.share;
-    const highKwh = billed.max * segment.share;
+    const lowKwh = lows[i]!;
+    const highKwh = highs[i]!;
     if (segment.flexible) {
       pour(slices, lowKwh, cap, "cheap", low);
       pour(slices, highKwh, cap, "dear", high);
@@ -253,7 +273,7 @@ function perKwh(charge: ChargeForPricing, place: PlacePricing, price: TariffPric
       spread(slices, lowKwh, low);
       spread(slices, highKwh, high);
     }
-  }
+  });
 
   const a = bill(price, low);
   const b = bill(price, high);

@@ -193,6 +193,31 @@ describe("a Volvo car's logger", () => {
     expect(positions!.n).toBeGreaterThanOrEqual(3);
   });
 
+  it("hands on what a pass read before Volvo stopped it part way", async () => {
+    await poll();
+    fake.set({ engine: "RUNNING" });
+    // The engine reads as running; the odometer that a drive's start then asks
+    // for is refused for the moment.
+    fake.failures.push({ match: "/odometer", status: 429, body: "{}", headers: { "Retry-After": "120" } });
+    await rewind(10 * MIN);
+    await poll();
+    expect(await fsmState()).toBe("driving");
+    // And the car still waits as long as Volvo said.
+    expect((await dueIn())!).toBeGreaterThan(110_000);
+  });
+
+  it("does not ask again for a location Volvo refused, when the car changes mode", async () => {
+    fake.failures.push({ match: "/location/", status: 403, body: '{"error":{"message":"Access Denied"}}' });
+    await poll();
+    const asked = () => fake.calls.filter((c) => c.includes("/location/")).length;
+    const before = asked();
+    fake.set({ engine: "RUNNING" });
+    await rewind(10 * MIN);
+    await poll();
+    expect(await fsmState()).toBe("driving");
+    expect(asked()).toBe(before);
+  });
+
   it("logs a charging session with the energy integrated from the reported power", async () => {
     await poll();
     fake.set({ cable: "CONNECTED", charging: "CHARGING", chargeType: "AC", powerKw: 11 });

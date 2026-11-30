@@ -436,3 +436,10 @@ describe("labelling the window", () => {
     expect(rangeLabel(withPreset("custom", { from: "2026-06-01", to: "" }), ctx())).toBe("2026-06-01 – …");
   });
 });
+
+describe("range bounds in the URL", () => {
+  it("drops one that is not a number", () => {
+    const state = fromUrlParams(new URLSearchParams("distanceMin=abc&distanceMax=12.5"), "date", ["distance"]);
+    expect(state.ranges.distance).toEqual({ min: "", max: "12.5" });
+  });
+});

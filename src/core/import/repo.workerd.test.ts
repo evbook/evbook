@@ -40,14 +40,22 @@ async function storeAddress(latitude: number, longitude: number, osmId: number):
  * without leaving the runtime. Anything that returns an id therefore came from
  * the cache, which is exactly what these specs are about.
  */
+/** No history of the car predates these specs: every state row is theirs. */
+const NO_HISTORY = { statesAbove: 0, before: Number.MAX_SAFE_INTEGER };
+
 function repo(options: { enabled?: boolean; radiusMeters?: number; throttleMs?: number; lastLookupAt?: number } = {}) {
-  return new ImportRepo(env.DB, CAR_ID, {
-    enabled: options.enabled ?? true,
-    radiusMeters: options.radiusMeters,
-    throttleMs: options.throttleMs ?? 0,
-    lastLookupAt: options.lastLookupAt,
-    baseUrl: "no-geocoder-here",
-  });
+  return new ImportRepo(
+    env.DB,
+    CAR_ID,
+    {
+      enabled: options.enabled ?? true,
+      radiusMeters: options.radiusMeters,
+      throttleMs: options.throttleMs ?? 0,
+      lastLookupAt: options.lastLookupAt,
+      baseUrl: "no-geocoder-here",
+    },
+    NO_HISTORY,
+  );
 }
 
 describe("geocoding during an import", () => {
@@ -133,12 +141,17 @@ describe("geocoding during an import", () => {
 
     // The next slice must not spend that request again — a failure is an answer.
     const known = JSON.parse(JSON.stringify(first.knownPoints()));
-    const second = new ImportRepo(env.DB, CAR_ID, {
-      enabled: true,
-      throttleMs: 0,
-      baseUrl: "no-geocoder-here",
-      known,
-    });
+    const second = new ImportRepo(
+      env.DB,
+      CAR_ID,
+      {
+        enabled: true,
+        throttleMs: 0,
+        baseUrl: "no-geocoder-here",
+        known,
+      },
+      NO_HISTORY,
+    );
     expect(await second.resolveAddress(HOME.latitude + 0.0001, HOME.longitude)).toBeNull();
     expect(second.requests).toBe(0);
   });

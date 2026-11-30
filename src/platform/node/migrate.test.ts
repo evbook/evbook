@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -80,6 +80,50 @@ describe("runMigrations", () => {
       record(sqlite, ["0001_init.sql"]);
       expect(() => runMigrations(sqlite, "./migrations")).toThrow(/pre-release migrations/);
     });
+  });
+
+  it("0016 keeps every charge sample, and turns a Pleos car's stored zeros back into unknowns", () => {
+    // The schema as it stood before 0016.
+    const directory = mkdtempSync(join(tmpdir(), "evbook-0016-"));
+    for (const name of readdirSync("./migrations").filter((name) => name < "0016")) {
+      copyFileSync(join("./migrations", name), join(directory, name));
+    }
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec("PRAGMA foreign_keys = ON");
+    runMigrations(sqlite, directory);
+    sqlite.exec(
+      "INSERT INTO cars (id, vin, name, provider, inserted_at, updated_at) VALUES (1, 'T', 'Tesla', 'tesla', 0, 0), (2, 'P', 'Ioniq', 'pleos', 0, 0);" +
+        "INSERT INTO charging_processes (id, car_id, start_date_at, end_date_at, charge_energy_used, cost_cents) " +
+        "VALUES (10, 1, 0, 60000, 0, 50), (20, 2, 0, 60000, 0, 50);" +
+        "INSERT INTO charges (charging_process_id, date_at, charge_energy_added, charger_power, ideal_battery_range_km, " +
+        "rated_battery_range_km) VALUES (10, 0, 0, 0, 0, 300), (10, 60000, 0, 0, 0, 300), " +
+        "(20, 0, 0, 0, 0, 280), (20, 60000, 0, 0, 0, 281);",
+    );
+
+    expect(runMigrations(sqlite, "./migrations")).toContain("0016_nullable_charge_readings.sql");
+    const samples = sqlite
+      .prepare(
+        "SELECT charging_process_id AS session, charge_energy_added AS energy, charger_power AS power, " +
+          "ideal_battery_range_km AS ideal, rated_battery_range_km AS rated FROM charges ORDER BY id",
+      )
+      .all();
+    expect(samples).toEqual([
+      // A Tesla's 0 kW is a reading: plugged in, drawing nothing.
+      { session: 10, energy: 0, power: 0, ideal: 0, rated: 300 },
+      { session: 10, energy: 0, power: 0, ideal: 0, rated: 300 },
+      { session: 20, energy: null, power: null, ideal: null, rated: 280 },
+      { session: 20, energy: null, power: null, ideal: null, rated: 281 },
+    ]);
+    expect(
+      sqlite
+        .prepare("SELECT id, charge_energy_used AS used, cost_stale AS stale FROM charging_processes ORDER BY id")
+        .all(),
+    ).toEqual([
+      { id: 10, used: 0, stale: 0 },
+      { id: 20, used: null, stale: 1 },
+    ]);
+    // A sample without power can be written now.
+    sqlite.exec("INSERT INTO charges (charging_process_id, date_at) VALUES (20, 120000)");
   });
 
   it("rolls a failing migration back and leaves it unrecorded", () => {

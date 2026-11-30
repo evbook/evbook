@@ -1,3 +1,4 @@
+import { toB64Url } from "../crypto";
 import { isTimeout, withDeadline } from "../deadline";
 
 /**
@@ -79,15 +80,9 @@ export function checkClientId(clientId: string): string | null {
   return null;
 }
 
-function base64url(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 export async function pkceChallenge(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  return base64url(new Uint8Array(digest));
+  return toB64Url(new Uint8Array(digest));
 }
 
 export function authorizeUrl(opts: {

@@ -25,24 +25,45 @@ describe("startCron", () => {
     // The wall clock stands 5 ms before :10:00 when armed — and still does
     // when the timer fires, as an early timer sees it.
     spyOn(Date, "now").mockReturnValue(TEN - 5);
-    const runs: number[] = [];
-    const cron = startCron(env, async (_env, scheduledTime) => {
-      runs.push(scheduledTime);
+    const runs: string[] = [];
+    const cron = startCron(env, {
+      polls: async () => void runs.push("polls"),
+      sweeps: async () => void runs.push("sweeps"),
     });
     await until(() => runs.length > 0);
     await new Promise((resolve) => setTimeout(resolve, 50));
     await cron.stop();
     // :10:00, so the ten-minute sweep runs; and not armed again for the same minute.
-    expect(runs).toEqual([TEN]);
+    expect(runs).toEqual(["polls", "sweeps"]);
+  });
+
+  it("polls the cars on the next minute while a sweep is still going", async () => {
+    let now = TEN - 1;
+    spyOn(Date, "now").mockImplementation(() => now);
+    let polls = 0;
+    let sweepDone!: () => void;
+    const cron = startCron(env, {
+      polls: async () => void polls++,
+      sweeps: () => new Promise<void>((resolve) => (sweepDone = resolve)),
+    });
+    // Armed for :10:00; the clock then stands just before :11:00, so the next
+    // boundary follows at once instead of a real minute later.
+    now = TEN + 60_000 - 1;
+    await until(() => polls === 2);
+    sweepDone();
+    await cron.stop();
   });
 
   it("waits for a run in flight when stopped", async () => {
     spyOn(Date, "now").mockReturnValue(TEN - 1);
     let finish!: () => void;
     let started = false;
-    const cron = startCron(env, () => {
-      started = true;
-      return new Promise<void>((resolve) => (finish = resolve));
+    const cron = startCron(env, {
+      polls: () => {
+        started = true;
+        return new Promise<void>((resolve) => (finish = resolve));
+      },
+      sweeps: async () => {},
     });
     await until(() => started);
 

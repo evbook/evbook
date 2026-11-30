@@ -7,7 +7,7 @@ import { normalize } from "../core/skoda/normalize";
 import type { AppEnv } from "../platform/env";
 import type { SkodaCarDto } from "@shared/api-types";
 import { keyAccounts, type AccountAdapter } from "./accountAdapter";
-import { DEMO_REFUSAL, isDemo } from "./demo";
+import { rejectInDemo } from "./demo";
 import { jsonObject } from "./jsonBody";
 
 /**
@@ -105,14 +105,12 @@ async function startLogging(env: AppEnv, vin: string): Promise<void> {
 }
 
 export const skodaRoutes = new Hono<{ Bindings: AppEnv }>()
-  .get("/skoda", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .get("/skoda", rejectInDemo(), async (c) => {
     return c.json(await listSkodaCars(c.env));
   })
 
   /** A car and its key: checked with one read, then stored and logged. */
-  .post("/skoda/cars", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/skoda/cars", rejectInDemo(), async (c) => {
     const parsed = parseInput(await jsonObject(c.req));
     if (typeof parsed === "string") return c.json({ error: "invalid_request", message: parsed }, 400);
     const { vin, apiKey } = parsed;
@@ -155,8 +153,7 @@ export const skodaRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   /** A new key for a car EVBook already reads: checked against the same VIN, then swapped in. */
-  .put("/skoda/cars/:account/key", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .put("/skoda/cars/:account/key", rejectInDemo(), async (c) => {
     const account = c.req.param("account");
     const row = await c.env.DB.prepare("SELECT vin FROM skoda_keys WHERE account = ?")
       .bind(account)

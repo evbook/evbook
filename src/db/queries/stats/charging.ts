@@ -61,7 +61,7 @@ export async function chargingStats(
 
   // Grouped by Supercharger as well as by current type, so the Supercharger share
   // of the spend falls out of the same pass rather than costing another query.
-  const split = await db
+  const splitQuery = db
     .prepare(
       `SELECT CASE WHEN ${DC_SESSION} THEN 'dc' ELSE 'ac' END AS kind,
               CASE WHEN ${SUPERCHARGER} THEN 1 ELSE 0 END AS supercharger,
@@ -84,7 +84,7 @@ export async function chargingStats(
       unpriced: number;
     }>();
 
-  const locations = await db
+  const locationsQuery = db
     .prepare(
       `SELECT ${CHARGE_LOCATION_LABEL} AS label, MAX(g.id) AS geofence_id,
               COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents,
@@ -98,7 +98,7 @@ export async function chargingStats(
 
   // Ordered by spend, which is a different ten places: a cheap home charger tops the
   // energy table and a handful of motorway stops top this one.
-  const byCost = await db
+  const byCostQuery = db
     .prepare(
       `SELECT ${CHARGE_LOCATION_LABEL} AS label, MAX(g.id) AS geofence_id,
               COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy, SUM(cp.cost_cents) AS cost_cents,
@@ -111,7 +111,7 @@ export async function chargingStats(
     .all<LocationRow>();
 
   // Which 10 % battery bands sessions start from.
-  const bands = await db
+  const bandsQuery = db
     .prepare(
       `SELECT (start_battery_level / 10) * 10 AS band, COUNT(*) AS count, SUM(${SESSION_ENERGY_KWH}) AS energy
        FROM charging_processes cp
@@ -122,7 +122,7 @@ export async function chargingStats(
     .bind(...params)
     .all<{ band: number; count: number; energy: number | null }>();
 
-  const distance = await db
+  const distanceQuery = db
     .prepare(
       `SELECT SUM(distance) AS distance FROM drives
        WHERE end_date_at IS NOT NULL AND start_date_at >= ? AND start_date_at < ?${car.sql}`,
@@ -138,7 +138,7 @@ export async function chargingStats(
     with. One row per session is a small read: a heavy user charges a few hundred
     times a year, not a few hundred thousand.
   */
-  const starts = await db
+  const startsQuery = db
     .prepare(
       `SELECT cp.start_date_at AS at, ${SESSION_ENERGY_KWH} AS energy
        FROM charging_processes cp WHERE ${cpWhere}`,
@@ -150,7 +150,7 @@ export async function chargingStats(
   // actually delivering, so the idle minutes at either end of a session do not drag
   // the curve down. DC is DC_SESSION's positive evidence: a missing phase count is
   // common on AC too.
-  const curve = await db
+  const curveQuery = db
     .prepare(
       `SELECT (ch.battery_level / 10) * 10 AS band, AVG(ch.charger_power) AS avg_power, COUNT(*) AS samples
        FROM charges ch
@@ -162,13 +162,25 @@ export async function chargingStats(
     .bind(...params)
     .all<{ band: number; avg_power: number | null; samples: number }>();
 
-  const brandReported = await db
+  const brandReportedQuery = db
     .prepare(
       `SELECT EXISTS (SELECT 1 FROM charges ch JOIN charging_processes cp ON cp.id = ch.charging_process_id
                       WHERE ${cpWhere} AND ch.fast_charger_brand IS NOT NULL) AS reported`,
     )
     .bind(...params)
     .first<{ reported: number }>();
+
+  // Independent reads: on D1 each is a round trip, so they go out together.
+  const [split, locations, byCost, bands, distance, starts, curve, brandReported] = await Promise.all([
+    splitQuery,
+    locationsQuery,
+    byCostQuery,
+    bandsQuery,
+    distanceQuery,
+    startsQuery,
+    curveQuery,
+    brandReportedQuery,
+  ]);
 
   const sumOf = (
     rows: typeof split.results,

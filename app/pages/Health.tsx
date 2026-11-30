@@ -1,3 +1,4 @@
+import { LoadFailed } from "@/components/LoadFailed";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type {
@@ -190,6 +191,7 @@ export function HealthPage() {
         }
         actions={<CarSwitcher cars={cars} value={carId} onChange={choose} />}
       />
+      <LoadFailed queries={[health, drain, updates, efficiency, tyres, odometer]} />
 
       <StatTiles
         stats={[
@@ -242,13 +244,13 @@ export function HealthPage() {
         ]}
       />
 
-      <TyreTile data={tyreData} loading={tyreData == null} units={units} />
+      <TyreTile data={tyreData} loading={tyreData == null && !tyres.isError} units={units} />
       {/* Keyed by the warning, so a page that opens on a low tyre opens the
           history with it — the slope is the first thing worth seeing then. */}
       <TyreHistory
         key={`${carId}:${tyresWarn}`}
         data={tyreData}
-        loading={tyreData == null || tyres.isPlaceholderData}
+        loading={(tyreData == null && !tyres.isError) || tyres.isPlaceholderData}
         range={tyreRange}
         onRange={setTyreRange}
         units={units}

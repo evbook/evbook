@@ -35,3 +35,11 @@ describe("geofence matching", () => {
     expect(haversineMeters(52.52, 13.405, box.maxLat, 13.405)).toBeCloseTo(100, 0);
   });
 });
+
+describe("a place on the antimeridian", () => {
+  it("matches a point on its other side", () => {
+    const fiji = { id: 1, latitude: -16.5, longitude: 179.9998, radius: 100 };
+    // 44.5 m east of the centre, across 180°.
+    expect(findGeofence({ latitude: -16.5, longitude: -179.9998 }, [fiji])?.id).toBe(1);
+  });
+});

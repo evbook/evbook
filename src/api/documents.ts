@@ -1,10 +1,11 @@
+import { routeId } from "./query";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { DocumentCategory, DocumentDto, DocumentStorage } from "@shared/api-types";
 import { sqlBlobs } from "../db/blobs";
 import type { AppEnv } from "../platform/env";
 import type { BlobStore } from "../platform/ports";
-import { isDemo } from "./demo";
+import { rejectInDemo } from "./demo";
 import { readGlobalSettings } from "./settings";
 
 /**
@@ -35,6 +36,31 @@ const ACCEPTED_TYPES = new Set(["image/avif", "image/webp", "image/jpeg", "image
 const ACCEPTED_THUMB_TYPES = new Set(["image/avif", "image/webp", "image/jpeg", "image/png"]);
 
 const Category = z.enum(["title", "inspection", "tax", "insurance"]);
+
+/**
+ * What the bytes themselves say they are, from their first few: the type is
+ * the browser's word, and a file served back from the app's own origin should
+ * be what it claims.
+ */
+export function sniffType(bytes: Uint8Array): string | null {
+  const at = (offset: number, text: string) => [...text].every((char, i) => bytes[offset + i] === char.charCodeAt(0));
+  if (at(0, "%PDF-")) return "application/pdf";
+  if (bytes[0] === 0x89 && at(1, "PNG\r\n\x1a\n")) return "image/png";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
+  if (at(4, "ftypavif") || at(4, "ftypavis")) return "image/avif";
+  return null;
+}
+
+/**
+ * An enforced policy for what is served back. Nothing it loads may fetch
+ * anything, and an image runs sandboxed. A PDF is not sandboxed: Chrome's
+ * viewer shows a sandboxed PDF as a blank page, and the viewer runs on an
+ * origin of its own anyway.
+ */
+function servedPolicy(contentType: string): string {
+  return contentType === "application/pdf" ? "default-src 'none'" : "default-src 'none'; sandbox";
+}
 
 interface Row {
   id: string;
@@ -89,9 +115,7 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   /** The file as the raw request body; car, category and filename as query params. */
-  .post("/documents", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_UPLOAD_REFUSAL, 403);
-
+  .post("/documents", rejectInDemo(DEMO_UPLOAD_REFUSAL), async (c) => {
     const category = Category.safeParse(c.req.query("category"));
     if (!category.success) {
       return c.json(
@@ -102,8 +126,8 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
 
     // A document is one car's paperwork; an upload with no car has no drawer
     // to land in, and one for a car this installation has never seen is a bug.
-    const carId = Number(c.req.query("car"));
-    if (!Number.isInteger(carId)) {
+    const carId = routeId(c.req.query("car"));
+    if (carId === null) {
       return c.json({ error: "invalid_car", message: "car must be the id of one of your cars" }, 400);
     }
     const car = await c.env.DB.prepare("SELECT id FROM cars WHERE id = ?").bind(carId).first<{ id: number }>();
@@ -132,6 +156,10 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
         { error: "too_large", message: `Documents over ${MAX_DOCUMENT_BYTES >> 20} MB are not accepted.` },
         413,
       );
+    }
+
+    if (sniffType(bytes) !== contentType) {
+      return c.json({ error: "unsupported_type", message: "The file is not the kind of file it says it is." }, 415);
     }
 
     // The display name is whatever the picker said; the blob key never is.
@@ -173,13 +201,11 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
    * document itself. A document without one is fine — the list shows a
    * placeholder — so the client fires this and does not fret over failures.
    */
-  .post("/documents/:id/thumbnail", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_UPLOAD_REFUSAL, 403);
-
+  .post("/documents/:id/thumbnail", rejectInDemo(DEMO_UPLOAD_REFUSAL), async (c) => {
     const id = c.req.param("id");
-    const row = await c.env.DB.prepare("SELECT blob_store FROM documents WHERE id = ?")
+    const row = await c.env.DB.prepare("SELECT blob_store, thumb_key FROM documents WHERE id = ?")
       .bind(id)
-      .first<{ blob_store: DocumentStorage }>();
+      .first<{ blob_store: DocumentStorage; thumb_key: string | null }>();
     if (!row) return c.json({ error: "not_found" }, 404);
     // The preview lives beside its document.
     const store = storeOf(c.env, row.blob_store);
@@ -189,15 +215,20 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
     if (!ACCEPTED_THUMB_TYPES.has(contentType)) {
       return c.json({ error: "unsupported_type", message: "Send an AVIF, WebP, JPEG or PNG image." }, 415);
     }
+    // Served with "immutable": the browser keeps whatever it fetched first, so a
+    // second preview under the same key would never be seen.
+    if (row.thumb_key) return c.json({ error: "exists", message: "This document already has a preview." }, 409);
 
+    const tooLarge = () =>
+      c.json({ error: "too_large", message: `Thumbnails over ${MAX_THUMB_BYTES >> 10} KB are not accepted.` }, 413);
+    const declared = Number(c.req.header("content-length"));
+    if (Number.isFinite(declared) && declared > MAX_THUMB_BYTES) return tooLarge();
     const bytes = new Uint8Array(await c.req.arrayBuffer());
     if (bytes.byteLength === 0)
       return c.json({ error: "empty_body", message: "Send the image as the request body." }, 400);
-    if (bytes.byteLength > MAX_THUMB_BYTES) {
-      return c.json(
-        { error: "too_large", message: `Thumbnails over ${MAX_THUMB_BYTES >> 10} KB are not accepted.` },
-        413,
-      );
+    if (bytes.byteLength > MAX_THUMB_BYTES) return tooLarge();
+    if (sniffType(bytes) !== contentType) {
+      return c.json({ error: "unsupported_type", message: "The image is not the kind it says it is." }, 415);
     }
 
     const key = `documents/${id}.thumb`;
@@ -222,6 +253,7 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
     return c.body(bytes, 200, {
       "content-type": row.thumb_type,
       "content-length": String(bytes.byteLength),
+      "content-security-policy": servedPolicy(row.thumb_type),
       // Written once, straight after the upload, and only fetched after the
       // listing says it exists — so the browser may keep it like the file.
       "cache-control": "private, max-age=31536000, immutable",
@@ -249,14 +281,14 @@ export const documentRoutes = new Hono<{ Bindings: AppEnv }>()
       "content-type": row.content_type,
       "content-length": String(bytes.byteLength),
       "content-disposition": `inline; filename="${filename}"`,
+      "content-security-policy": servedPolicy(row.content_type),
       // A document never changes under its id — replacing one is a new id —
       // so the browser may keep it. Private: it sits behind the session cookie.
       "cache-control": "private, max-age=31536000, immutable",
     });
   })
 
-  .delete("/documents/:id", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_UPLOAD_REFUSAL, 403);
+  .delete("/documents/:id", rejectInDemo(DEMO_UPLOAD_REFUSAL), async (c) => {
     const id = c.req.param("id");
     const row = await c.env.DB.prepare("SELECT blob_key, thumb_key, blob_store FROM documents WHERE id = ?")
       .bind(id)

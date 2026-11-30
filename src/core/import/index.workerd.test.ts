@@ -6,6 +6,7 @@ import { TESSIE_DAY, TESSIE_VIN, tessieCsvFiles } from "../../../test/tessie-exp
 import type { ImportBundle } from "./types";
 import { reconstructHiddenEvents } from "../../db/hiddenEvents";
 import { repairDriveOrigins } from "../../db/repair";
+import { Repo } from "../../db/repo";
 
 /**
  * End to end: a Tessie-shaped export in, rows out of the real D1 — car
@@ -185,6 +186,47 @@ describe("running an import", () => {
       id: number;
     }>();
     expect(surviving!.id).toBe(morningDrive!.id);
+  });
+
+  it("keeps a drive it starts inside, and the state the car is in now", async () => {
+    const first = await runImport({ db: env.DB, bundle: tessieExport() });
+    // The live logger takes over at noon.
+    await new Repo(env.DB, first.carId).startState("online", Date.parse(`${DAY}T12:00:00Z`));
+    const drive = await env.DB.prepare(
+      "SELECT id, distance, end_position_id FROM drives ORDER BY start_date_at LIMIT 1",
+    ).first<{ id: number; distance: number; end_position_id: number }>();
+    const track = await count("positions WHERE drive_id = " + drive!.id);
+
+    // An import that begins inside the morning drive and ends before noon.
+    await runImport({
+      db: env.DB,
+      bundle: tessieExport(),
+      since: Date.parse(`${DAY}T08:05:00Z`),
+      until: Date.parse(`${DAY}T08:30:00Z`),
+    });
+
+    // The drive it began inside keeps its track and its end.
+    const kept = await env.DB.prepare("SELECT distance, end_position_id FROM drives WHERE id = ?")
+      .bind(drive!.id)
+      .first<{ distance: number; end_position_id: number }>();
+    expect(kept).toEqual({ distance: drive!.distance, end_position_id: drive!.end_position_id });
+    expect(await count("positions WHERE drive_id = " + drive!.id)).toBe(track);
+    expect(await count("positions WHERE id = " + drive!.end_position_id)).toBe(1);
+
+    // Noon's state is still the open one, and the only one.
+    const open = await env.DB.prepare(
+      "SELECT state, start_date_at FROM states WHERE car_id = ? AND end_date_at IS NULL",
+    )
+      .bind(first.carId)
+      .all<{ state: string; start_date_at: number }>();
+    expect(open.results).toEqual([{ state: "online", start_date_at: Date.parse(`${DAY}T12:00:00Z`) }]);
+    // The import's last state ends where noon's begins.
+    const last = await env.DB.prepare(
+      "SELECT end_date_at FROM states WHERE car_id = ? AND end_date_at IS NOT NULL ORDER BY start_date_at DESC LIMIT 1",
+    )
+      .bind(first.carId)
+      .first<{ end_date_at: number }>();
+    expect(last!.end_date_at).toBe(Date.parse(`${DAY}T12:00:00Z`));
   });
 
   it("leaves another car's history untouched", async () => {

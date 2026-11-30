@@ -345,7 +345,7 @@ The app's own endpoints, if you would rather script it:
 | `DELETE /api/v1/imports/current` | Stop the running import, keeping it resumable (`?discard=true` to throw the upload away) |
 | `POST /api/v1/imports/current/resume` | Carry on from where a stopped or failed import got to |
 | `POST /api/v1/imports/current/parts?offset=<n>` | A further part of an upload begun with `more=true`; the part without `more=true` starts the import |
-| `GET /api/v1/imports/history` | TeslaMate imports on record, per car, with their counts and cut-off |
+| `GET /api/v1/imports/history` | TeslaMate imports on record, per car, with their counts, cut-off and status: `importing` while it runs, `stopped` once cancelled, failed or thrown away (what it wrote stays), `done`, or `deleting` |
 | `DELETE /api/v1/imports/history/:id` | Remove everything one import brought; answers `202` with `done: false` while there is more to delete — ask again |
 
 ```bash

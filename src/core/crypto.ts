@@ -1,6 +1,6 @@
 const enc = new TextEncoder();
 
-function toB64Url(buf: ArrayBuffer | Uint8Array): string {
+export function toB64Url(buf: ArrayBuffer | Uint8Array): string {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   let s = "";
   for (const b of bytes) s += String.fromCharCode(b);

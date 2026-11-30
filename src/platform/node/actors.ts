@@ -48,8 +48,19 @@ CREATE TABLE IF NOT EXISTS actor_alarms (
 /** How long `shutdown` waits for in-flight actor work before giving up. */
 const DRAIN_TIMEOUT_MS = 10_000;
 
-/** Backoff before re-running an alarm handler that threw, like workerd's retry. */
+/**
+ * Backoff before re-running an alarm handler that threw, like workerd's retry:
+ * doubling from the first, up to the cap. Workerd gives up after a handful of
+ * tries; a self-hosted server keeps trying — hourly — rather than leave a car
+ * unpolled until someone restarts it.
+ */
 const ALARM_RETRY_MS = 30_000;
+const ALARM_RETRY_MAX_MS = 60 * 60_000;
+
+/** The wait before retrying an alarm whose handler has now thrown `failures` times in a row. */
+export function alarmRetryMs(failures: number): number {
+  return Math.min(ALARM_RETRY_MAX_MS, ALARM_RETRY_MS * 2 ** Math.max(0, failures - 1));
+}
 
 /** setTimeout's ceiling (2^31 - 1 ms, ~24.8 days); a longer delay fires at once. */
 const MAX_TIMER_MS = 2_147_483_647;
@@ -93,9 +104,7 @@ const AUTH_METHODS: Methods<AuthHandle> = {
   signIn: true,
   signOut: true,
   status: true,
-  getAccessToken: true,
   getAccessContext: true,
-  getApiHost: true,
   forceRefresh: true,
 };
 const VOLVO_METHODS: Methods<VolvoHandle> = {
@@ -146,6 +155,8 @@ class Host {
   timer: NodeJS.Timeout | null = null;
   /** Bumped by every setAlarm/deleteAlarm, so `fire` can tell whether the handler touched the alarm. */
   alarmWrites = 0;
+  /** Alarm handlers in a row that threw, for the retry's backoff. */
+  alarmFailures = 0;
   readonly actor: { alarm(): Promise<void> };
 
   constructor(
@@ -257,6 +268,7 @@ class Runtime {
       const writes = host.alarmWrites;
       try {
         await host.actor.alarm();
+        host.alarmFailures = 0;
         if (host.alarmWrites === writes) {
           this.prepare("DELETE FROM actor_alarms WHERE actor = ?").run(host.key);
         }
@@ -265,7 +277,8 @@ class Runtime {
         // The handler blew up before rescheduling anything: retry the way
         // workerd would, with a short backoff. If it managed to re-arm (the
         // auth and import actors schedule their own retries), leave that be.
-        if (host.alarmWrites === writes) this.armTimer(host, Date.now() + ALARM_RETRY_MS);
+        host.alarmFailures++;
+        if (host.alarmWrites === writes) this.armTimer(host, Date.now() + alarmRetryMs(host.alarmFailures));
       }
     });
   }

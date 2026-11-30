@@ -1,6 +1,6 @@
-import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
-import { resetCar } from "../../test/db";
+import { env, runInDurableObject } from "cloudflare:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clearDurableObject, resetCar } from "../../test/db";
 import { authed, login } from "../../test/http";
 
 /** HTTP tests for the vehicle list, live summaries and the logging switches. */
@@ -72,6 +72,54 @@ describe("cars and summaries", () => {
     const body = (await (await authed(cookie, "/api/v1/cars")).json()) as { id: number; logged: boolean }[];
     expect(body).toHaveLength(1);
     expect(body[0]).toMatchObject({ id: CAR_ID, logged: false });
+  });
+
+  it("lists the account's cars on discover, without switching on a car the owner switched off", async () => {
+    const newVin = "5YJ3E7EB0LF000430";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/token")) {
+        return Response.json({ access_token: "access-1", refresh_token: "refresh-1", expires_in: 28_800 });
+      }
+      if (url.includes("/api/1/products")) {
+        return Response.json({
+          response: [
+            { id: 10, vehicle_id: 20, vin: "VIN1", display_name: "Bro" },
+            { id: 4300, vehicle_id: 4301, vin: newVin, display_name: "New one" },
+          ],
+        });
+      }
+      throw new Error(`unexpected request to ${url}`);
+    });
+    const auth = () => env.AUTH_DO.getByName("default");
+    let addedId: number | null = null;
+    try {
+      await clearDurableObject(auth);
+      // Signed in straight on the actor: the sign-in route would switch every car on.
+      expect((await auth().signIn("access-0", "refresh-0")).ok).toBe(true);
+      await env.DB.prepare("UPDATE car_settings SET enabled = 0 WHERE car_id = ?").bind(CAR_ID).run();
+
+      const cookie = await login();
+      const res = await authed(cookie, "/api/v1/cars/discover", { method: "POST" });
+      expect(res.status).toBe(200);
+      const cars = (await res.json()) as { id: number; vin: string; name: string | null; logged: boolean }[];
+      addedId = cars.find((car) => car.vin === newVin)?.id ?? null;
+
+      expect(cars.map((car) => [car.vin, car.name, car.logged])).toEqual([
+        ["VIN1", "Bro", false],
+        [newVin, "New one", true],
+      ]);
+      // The new car is set polling; the switched-off one's actor is not woken to poll it.
+      const alarmOf = (id: number) =>
+        runInDurableObject(env.VEHICLE_DO.getByName(`car:${id}`), (_instance, state) => state.storage.getAlarm());
+      expect(await alarmOf(addedId!)).not.toBeNull();
+      expect(await alarmOf(CAR_ID)).toBeNull();
+    } finally {
+      // The new car's actor was set going; stop it before it polls.
+      if (addedId !== null) await clearDurableObject(() => env.VEHICLE_DO.getByName(`car:${addedId}`));
+      await clearDurableObject(auth);
+      vi.restoreAllMocks();
+    }
   });
 
   it("returns an empty summary list before any car has been polled", async () => {

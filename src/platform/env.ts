@@ -75,6 +75,12 @@ export interface AppEnv extends AppConfig {
    * address that came from here.
    */
   clientAddress(request: Request): string | null;
+  /**
+   * The address of the socket `request` came in on, where the runtime has one:
+   * the Node server's. Cloudflare has none to give; there a request always
+   * comes through its edge.
+   */
+  peerAddress?(request: Request): string | undefined;
 }
 
 export interface DocumentBucket {

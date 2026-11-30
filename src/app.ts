@@ -1,3 +1,5 @@
+import { CRON_SLACK_MS } from "./actors/providerPoll";
+import { rematchIfQueued } from "./db/geofenceMatch";
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { verifySession } from "./core/crypto";
@@ -21,6 +23,7 @@ import { tripRoutes } from "./api/trips";
 import { versionRoutes } from "./api/version";
 import { pleosRoutes } from "./api/pleos";
 import { skodaRoutes } from "./api/skoda";
+import { teslaRoutes } from "./api/tesla";
 import { volvoRoutes } from "./api/volvo";
 import { checkForUpdate } from "./core/update";
 import { forgetLoginFailures } from "./core/loginThrottle";
@@ -37,9 +40,6 @@ import type { SessionInfo } from "@shared/api-types";
  * (`src/platform/node/main.ts`) both serve this same app and drive the same
  * `runScheduled` clock.
  */
-
-/** Half the cron's period — see `runScheduled`. */
-const CRON_SLACK_MS = 30_000;
 
 export const app = new Hono<{ Bindings: AppEnv }>();
 
@@ -74,16 +74,14 @@ app.get("/api/v1/session", async (c) => {
   const missing = (["APP_PASSWORD", "ENCRYPTION_KEY"] as const).filter((name) => !c.env[name]);
   const setupRequired = missing.length > 0;
   const authenticated = await isAuthenticated(c.env, c.req.raw);
-  // `tesla` is the original account's status, which docs/api.md promises here.
-  const [tesla, accounts] = authenticated
-    ? await Promise.all([c.env.actors.auth().status(), accountsForShell(c.env)])
-    : [null, { connected: false, notices: [] }];
+  const accounts = authenticated ? await accountsForShell(c.env) : null;
   const info: SessionInfo = {
     authenticated,
     setupRequired,
-    tesla,
-    connected: accounts.connected,
-    notices: accounts.notices,
+    // The original Tesla account's status, which docs/api.md promises here.
+    tesla: accounts?.session.tesla ?? null,
+    connected: accounts?.connected ?? false,
+    notices: accounts?.notices ?? [],
     // Names only, and only while there is nothing to protect yet: the screen
     // can then give the one command for this runtime instead of both.
     ...(setupRequired && {
@@ -103,7 +101,8 @@ app.use("/api/*", rejectCrossSiteWrites);
 // Everything else under /api requires a valid session.
 app.use("/api/v1/*", async (c, next) => {
   const path = c.req.path;
-  if (path === "/api/v1/session" || path === "/api/v1/auth/login") return next();
+  // GET /session is answered above, before this runs.
+  if (path === "/api/v1/auth/login") return next();
   if (!(await isAuthenticated(c.env, c.req.raw))) return c.json({ error: "unauthorized" }, 401);
   return next();
 });
@@ -111,6 +110,7 @@ app.use("/api/v1/*", async (c, next) => {
 app.route("/api/v1", authRoutes);
 app.route("/api/v1", carRoutes);
 app.route("/api/v1", accountRoutes);
+app.route("/api/v1", teslaRoutes);
 app.route("/api/v1", volvoRoutes);
 app.route("/api/v1", skodaRoutes);
 app.route("/api/v1", pleosRoutes);
@@ -140,7 +140,9 @@ app.onError(async (error, c) => {
     await reportError(c.env.DB, "server", {
       message: error instanceof Error ? error.message : String(error),
       stack: error instanceof Error ? error.stack : undefined,
-      context: `${c.req.method} ${c.req.path}`,
+      // The route's pattern, not the path: a path can carry ids and whatever
+      // else a caller put in it.
+      context: `${c.req.method} ${c.req.routePath}`,
     });
   } catch {
     // The database being the thing that failed is exactly this case.
@@ -172,16 +174,32 @@ app.notFound(async (c) => {
  * does.
  */
 export async function runScheduled(env: AppEnv, scheduledTime: number): Promise<void> {
-  // Each car and each sweep job stands alone: one that throws is logged and the
-  // run carries on, so a broken car or a failing repair cannot starve the rest.
-  // The jobs that depend on an earlier one check its cursor themselves.
-  const isolated = async (what: string, work: () => Promise<unknown>): Promise<void> => {
-    try {
-      await work();
-    } catch (error) {
-      console.error(`[cron] ${what} failed:`, error);
-    }
-  };
+  await pollCars(env);
+  // Geocoding repair is a ten-minute job that happened to share the old
+  // ten-minute trigger. The poll clock now runs every minute; this does not.
+  if (isSweepMinute(scheduledTime)) await runSweeps(env);
+}
+
+/** Whether a run at `scheduledTime` also does the ten-minute sweeps. */
+export function isSweepMinute(scheduledTime: number): boolean {
+  return new Date(scheduledTime).getUTCMinutes() % 10 === 0;
+}
+
+/**
+ * Each car and each sweep job stands alone: one that throws is logged and the
+ * run carries on, so a broken car or a failing repair cannot starve the rest.
+ * The jobs that depend on an earlier one check its cursor themselves.
+ */
+async function isolated(what: string, work: () => Promise<unknown>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    console.error(`[cron] ${what} failed:`, error);
+  }
+}
+
+/** The minute's half of the cron: every car whose deadline has come round. */
+export async function pollCars(env: AppEnv): Promise<void> {
   // Demo mode has no Tesla account: waking a logger would only make it fail
   // against the real API, and the fixture history needs no repair.
   if (isDemo(env)) return;
@@ -205,46 +223,55 @@ export async function runScheduled(env: AppEnv, scheduledTime: number): Promise<
       }
     });
   }
-  // Geocoding repair is a ten-minute job that happened to share the old
-  // ten-minute trigger. The poll clock now runs every minute; this does not.
-  if (new Date(scheduledTime).getUTCMinutes() % 10 === 0) {
-    // First: a drive closed here is a drive the address pass below can then
-    // resolve, and an abandoned one costs every page it appears on until it is.
-    await isolated("closeAbandonedSessions", () => closeAbandonedSessions(env.DB, env.NOMINATIM_HOST));
-    await isolated("repairMissingAddresses", () => repairMissingAddresses(env.DB, env.NOMINATIM_HOST));
-    // After it, not beside it: both talk to Nominatim, and running them
-    // concurrently would put two requests a second on a service that asks for
-    // one. A place with no address at all is the worse gap, so it goes first.
-    await isolated("repairMissingPois", () => repairMissingPois(env.DB, env.NOMINATIM_HOST));
-    // Last, and one-off: reconstructs the missed start of drives recorded
-    // before openDrive learned to. Self-terminating via its settings cursor.
-    await isolated("repairDriveOrigins", () => repairDriveOrigins(env.DB, env.NOMINATIM_HOST));
-    // After it, always: a gap before a drive is the origin sweep's to explain
-    // first, and this one waits until that sweep is done.
-    await isolated("reconstructHiddenEvents", () => reconstructHiddenEvents(env.DB));
-    // Costs a tariff change, a moved place or the arrival of tariffs left
-    // stale, a batch at a time (db/pricing.ts). After the sweep above, whose
-    // reconstructed charges are priced as they are written.
-    await isolated("repriceStale", () => repriceStale(env.DB, BUDGET_PER_SWEEP));
-    // Failed sign-ins nobody needs to remember any more; a scan, so here
-    // rather than on every wrong password (core/loginThrottle.ts).
-    await isolated("forgetLoginFailures", () => forgetLoginFailures(env.DB, now));
+}
 
-    // And, at most once a day — the interval is a stamp in the database, not a
-    // clause here — whether there is a newer EVBook to install. It swallows
-    // its own network failures, so a GitHub that is down cannot fail the run.
-    await isolated("checkForUpdate", () => checkForUpdate(env.DB, env));
+/**
+ * The ten-minute half: repairs, repricing and housekeeping. Its own job, so a
+ * runtime with one long-lived clock (Node) can run it beside the minute's
+ * polls — paced at Nominatim's one request a second, it can outlast a minute.
+ */
+export async function runSweeps(env: AppEnv): Promise<void> {
+  if (isDemo(env)) return;
+  const now = Date.now();
+  // First: a drive closed here is a drive the address pass below can then
+  // resolve, and an abandoned one costs every page it appears on until it is.
+  await isolated("closeAbandonedSessions", () => closeAbandonedSessions(env.DB, env.NOMINATIM_HOST));
+  await isolated("repairMissingAddresses", () => repairMissingAddresses(env.DB, env.NOMINATIM_HOST));
+  // After it, not beside it: both talk to Nominatim, and running them
+  // concurrently would put two requests a second on a service that asks for
+  // one. A place with no address at all is the worse gap, so it goes first.
+  await isolated("repairMissingPois", () => repairMissingPois(env.DB, env.NOMINATIM_HOST));
+  // Last, and one-off: reconstructs the missed start of drives recorded
+  // before openDrive learned to. Self-terminating via its settings cursor.
+  await isolated("repairDriveOrigins", () => repairDriveOrigins(env.DB, env.NOMINATIM_HOST));
+  // After it, always: a gap before a drive is the origin sweep's to explain
+  // first, and this one waits until that sweep is done.
+  await isolated("reconstructHiddenEvents", () => reconstructHiddenEvents(env.DB));
+  // A change to the places whose re-match did not finish (db/geofenceMatch.ts).
+  // Before repricing: a session that moves place is queued to be priced.
+  await isolated("rematchIfQueued", () => rematchIfQueued(env.DB));
+  // Costs a tariff change, a moved place or the arrival of tariffs left
+  // stale, a batch at a time (db/pricing.ts). After the sweep above, whose
+  // reconstructed charges are priced as they are written.
+  await isolated("repriceStale", () => repriceStale(env.DB, BUDGET_PER_SWEEP));
+  // Failed sign-ins nobody needs to remember any more; a scan, so here
+  // rather than on every wrong password (core/loginThrottle.ts).
+  await isolated("forgetLoginFailures", () => forgetLoginFailures(env.DB, now));
 
-    // Telemetry, only ever from here: notice an install or update, take the
-    // daily statistics snapshot (its interval is a stamp too), and export the
-    // outbox to the collector. All opt-in, all no-ops at the default 'off' —
-    // and none of it is allowed to fail the run that polls the cars.
-    try {
-      await recordVersionMilestones(env.DB);
-      await collectTelemetryStats(env.DB);
-      await flushTelemetry(env.DB, env);
-    } catch (error) {
-      console.warn("[telemetry] cron pass failed:", error);
-    }
+  // And, at most once a day — the interval is a stamp in the database, not a
+  // clause here — whether there is a newer EVBook to install. It swallows
+  // its own network failures, so a GitHub that is down cannot fail the run.
+  await isolated("checkForUpdate", () => checkForUpdate(env.DB, env));
+
+  // Telemetry, only ever from here: notice an install or update, take the
+  // daily statistics snapshot (its interval is a stamp too), and export the
+  // outbox to the collector. All opt-in, all no-ops at the default 'off' —
+  // and none of it is allowed to fail the run that polls the cars.
+  try {
+    await recordVersionMilestones(env.DB);
+    await collectTelemetryStats(env.DB);
+    await flushTelemetry(env.DB, env);
+  } catch (error) {
+    console.warn("[telemetry] cron pass failed:", error);
   }
 }

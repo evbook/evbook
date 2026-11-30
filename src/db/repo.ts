@@ -99,9 +99,10 @@ export class Repo {
   constructor(
     /** Protected so the import's subclass can reuse the same connection. */
     protected db: SqlDatabase,
-    private carId: number,
+    /** Protected for the same reason. */
+    protected readonly carId: number,
     /** Fixture geocoder for local runs; empty or omitted means real Nominatim. */
-    private geocoderBaseUrl?: string,
+    protected readonly geocoderBaseUrl?: string,
     /** Fixture terrain service for local runs; empty or omitted means real Open-Meteo. */
     private elevationBaseUrl?: string,
   ) {}
@@ -302,20 +303,30 @@ export class Repo {
            WINDOW w AS (ORDER BY date_at ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
            LIMIT 1
          ),
+         -- Each range from the readings that carry it. One filter on ideal range
+         -- for both dropped the rated one wherever ideal was missing (a Tessie
+         -- export without the deprecated column), rated-range owners included.
          r AS (
            SELECT
              FIRST_VALUE(ideal_battery_range_km) OVER w AS start_ideal_range_km,
-             LAST_VALUE(ideal_battery_range_km) OVER w AS end_ideal_range_km,
-             FIRST_VALUE(rated_battery_range_km) OVER w AS start_rated_range_km,
-             LAST_VALUE(rated_battery_range_km) OVER w AS end_rated_range_km
+             LAST_VALUE(ideal_battery_range_km) OVER w AS end_ideal_range_km
            FROM positions
            WHERE drive_id = ?1 AND ideal_battery_range_km IS NOT NULL AND odometer IS NOT NULL
            WINDOW w AS (ORDER BY date_at ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
            LIMIT 1
+         ),
+         rr AS (
+           SELECT
+             FIRST_VALUE(rated_battery_range_km) OVER w AS start_rated_range_km,
+             LAST_VALUE(rated_battery_range_km) OVER w AS end_rated_range_km
+           FROM positions
+           WHERE drive_id = ?1 AND rated_battery_range_km IS NOT NULL AND odometer IS NOT NULL
+           WINDOW w AS (ORDER BY date_at ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+           LIMIT 1
          )
          SELECT d.*, r.start_ideal_range_km, r.end_ideal_range_km,
-                r.start_rated_range_km, r.end_rated_range_km
-         FROM d LEFT JOIN r ON 1 = 1`,
+                rr.start_rated_range_km, rr.end_rated_range_km
+         FROM d LEFT JOIN r ON 1 = 1 LEFT JOIN rr ON 1 = 1`,
       )
       .bind(driveId)
       .first<{
@@ -435,20 +446,52 @@ export class Repo {
   // ---- charging ----
 
   /** `quietAt`: the last reading that showed the car not charging, which bounds the start. */
-  async openChargingProcess(at: number, position: PositionAttrs, quietAt: number | null = null): Promise<number> {
-    const positionId = await this.insertPositions([{ driveId: null, attrs: position }]);
+  /**
+   * Opens a session with its own position row and, when given, its first sample —
+   * in one batch. Written one after another, a sample that failed left the
+   * session behind with the actor's state still saying "not charging", so the
+   * next poll opened a second session beside it.
+   */
+  async openChargingProcess(
+    at: number,
+    position: PositionAttrs,
+    quietAt: number | null = null,
+    firstCharge?: ChargeAttrs,
+  ): Promise<number> {
     const geofenceId = await this.geofenceForPoint(position);
     const addressId = await this.resolveAddress(position.latitude, position.longitude);
     const startAfter = quietAt != null && quietAt < at ? quietAt : null;
-    const row = await this.db
-      .prepare(
-        "INSERT INTO charging_processes (car_id, start_date_at, position_id, geofence_id, address_id, " +
-          "start_after_at, start_before_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
-      )
-      .bind(this.carId, at, positionId, geofenceId, addressId, startAfter, startAfter != null ? at : null)
-      .first<{ id: number }>();
-    if (!row) throw new Error("failed to open charging process");
-    return row.id;
+    const positionColumns = ["car_id", "drive_id", ...POSITION_COLUMNS];
+    const chargeColumns = ["charging_process_id", ...CHARGE_COLUMNS];
+    // Each insert takes the row before it from last_insert_rowid(): a batch runs
+    // in order on one connection, as one transaction.
+    const statements = [
+      this.db
+        .prepare(
+          `INSERT INTO positions (${positionColumns.join(", ")}) VALUES (${positionColumns.map(() => "?").join(", ")})`,
+        )
+        .bind(this.carId, null, ...POSITION_COLUMNS.map((c) => bind(position[c]))),
+      this.db
+        .prepare(
+          "INSERT INTO charging_processes (car_id, start_date_at, position_id, geofence_id, address_id, " +
+            "start_after_at, start_before_at) VALUES (?, ?, last_insert_rowid(), ?, ?, ?, ?) RETURNING id",
+        )
+        .bind(this.carId, at, geofenceId, addressId, startAfter, startAfter != null ? at : null),
+    ];
+    if (firstCharge) {
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO charges (${chargeColumns.join(", ")}) ` +
+              `VALUES (last_insert_rowid(), ${CHARGE_COLUMNS.map(() => "?").join(", ")})`,
+          )
+          .bind(...CHARGE_COLUMNS.map((c) => bind(firstCharge[c]))),
+      );
+    }
+    const results = await this.db.batch<{ id: number }>(statements);
+    const id = results[1]?.results?.[0]?.id;
+    if (id == null) throw new Error("failed to open charging process");
+    return id;
   }
 
   async insertCharges(cprocId: number, rows: ChargeAttrs[]): Promise<void> {
@@ -464,6 +507,8 @@ export class Repo {
   async completeChargingProcess(
     cprocId: number,
     seenAt?: number,
+    /** False when the caller changes the session's span after and prices it then. */
+    price = true,
   ): Promise<{ energyAdded: number | null; durationMin: number | null }> {
     const samples = await this.db
       .prepare(
@@ -536,7 +581,7 @@ export class Repo {
 
     // The place's tariff over what was just aggregated; a cost the owner typed
     // in, or one kept from before tariffs, is left as it is (db/pricing.ts).
-    await repriceCharge(this.db, cprocId);
+    if (price) await repriceCharge(this.db, cprocId);
     await this.recalculateEfficiency();
     return { energyAdded, durationMin };
   }
@@ -553,7 +598,8 @@ export class Repo {
     // Marked before completing, so the efficiency recalculation there skips it.
     await this.db.prepare("UPDATE charging_processes SET reconstructed = 1 WHERE id = ?").bind(cprocId).run();
     await this.insertCharges(cprocId, charges);
-    await this.completeChargingProcess(cprocId);
+    // Priced once, below, once its span is the outage's.
+    await this.completeChargingProcess(cprocId, undefined, false);
     const times = charges.map((c) => c.date_at);
     const after = Math.min(at, ...times);
     const before = Math.max(at, ...times);

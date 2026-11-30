@@ -3,6 +3,7 @@ import { directImporter, type DirectProgress } from "../core/import/direct";
 import { countingDatabase } from "../core/import/budget";
 import {
   captureBaseline,
+  clearDirectAttempt,
   clearOverlap,
   clearSliceAttempt,
   resolveCar,
@@ -94,9 +95,11 @@ export class ImportActor {
 
   // ---- upload ----
 
-  /** Clears any previous import and starts collecting bytes. */
-  async begin(label: string): Promise<void> {
+  /** Clears any previous import and starts collecting bytes; returns the upload's id. */
+  async begin(label: string): Promise<string> {
     await this.storage.deleteAlarm();
+    // The job it replaces can no longer be resumed: its rows are what it left.
+    await this.markImports("stopped");
     await this.storage.deleteAll();
     const job: JobRecord = {
       id: crypto.randomUUID(),
@@ -122,11 +125,21 @@ export class ImportActor {
     };
     await this.storage.put("job", job);
     await this.storage.put("size", 0);
+    return job.id;
   }
 
-  /** Appends part of the upload. Called repeatedly as the body streams in. */
-  async append(bytes: Uint8Array): Promise<void> {
+  /**
+   * Appends part of the upload, called repeatedly as a body streams in. Each
+   * piece names its upload and where it starts: the route's offset check runs
+   * before the body is read, so two requests for the same part both passed it
+   * and both appended, and a part still streaming after a cancel landed in the
+   * next upload.
+   */
+  async append(uploadId: string, at: number, bytes: Uint8Array): Promise<boolean> {
+    const job = await this.job();
+    if (job?.id !== uploadId || job.phase !== "uploading") return false;
     let size = (await this.storage.get<number>("size")) ?? 0;
+    if (size !== at) return false;
     const writes: Record<string, Uint8Array> = {};
 
     let offset = 0;
@@ -151,6 +164,7 @@ export class ImportActor {
 
     await this.storage.put(writes);
     await this.storage.put("size", size);
+    return true;
   }
 
   /** Bytes received so far — where the next part of a multi-part upload must start. */
@@ -194,10 +208,13 @@ export class ImportActor {
       if (car.how === "only-car") {
         notes.push(`the export carries no VIN — importing into the only car on record (${carId})`);
       }
-      await this.storage.put("baseline", await captureBaseline(this.env.DB));
+      const baseline = await captureBaseline(this.env.DB);
 
       // Knowing the period up front is what lets the UI show a percentage.
       const span = source.span ? await source.span(bundle) : null;
+
+      if (!(await this.stillStarting(job))) return this.superseded();
+      await this.storage.put("baseline", baseline);
 
       const started: JobRecord = {
         ...job,
@@ -217,10 +234,28 @@ export class ImportActor {
       await this.storage.setAlarm(Date.now() + this.tickDelayMs());
       return this.toDto(started, notes, false);
     } catch (error) {
+      // Not if it was cancelled or replaced meanwhile: failing it would undo that.
+      if (!(await this.stillStarting(job))) return this.superseded();
       // Nothing about this upload can be salvaged — a file that is not an export,
       // or no way to tell which car it belongs to.
       return this.fail(job, error, { keepUpload: false });
     }
+  }
+
+  /**
+   * Whether `job` is still the upload waiting to start. Starting awaits the
+   * database (the car, the baseline, a TeslaMate backup's bookkeeping), and on
+   * Cloudflare a cancel, a discard or a new upload can run in between.
+   */
+  private async stillStarting(job: JobRecord): Promise<boolean> {
+    return (await this.sameJob(job))?.phase === "uploading";
+  }
+
+  /** What a start that lost to a cancel, a discard or a new upload answers: the job as it now is. */
+  private async superseded(): Promise<ImportJobDto> {
+    const now = await this.status();
+    if (!now) throw new Error("the upload was discarded while the import was starting");
+    return now;
   }
 
   /**
@@ -247,6 +282,7 @@ export class ImportActor {
       warn: (message) => notes.push(message),
     });
     const progress = importer.progress(state, null, null);
+    if (!(await this.stillStarting(job))) return this.superseded();
     await this.storage.put("direct", state);
     const started: JobRecord = {
       ...job,
@@ -288,6 +324,7 @@ export class ImportActor {
     await this.storage.deleteAlarm();
     if (!job) return;
     if (job.phase === "done") return;
+    await this.markImports("stopped");
     const expiresAt = Date.now() + UPLOAD_TTL_MS;
     await this.storage.put("job", {
       ...job,
@@ -322,6 +359,7 @@ export class ImportActor {
       uploadExpiresAt: null,
     };
     await this.storage.put("job", resumed);
+    await this.markImports("importing");
     await this.storage.setAlarm(Date.now() + this.tickDelayMs());
     return this.toDto(resumed, (await this.storage.get<string[]>("warnings")) ?? [], false);
   }
@@ -329,6 +367,7 @@ export class ImportActor {
   /** Throws the whole job away, upload included. */
   async discard(): Promise<void> {
     await this.storage.deleteAlarm();
+    await this.markImports("stopped");
     await this.storage.deleteAll();
   }
 
@@ -378,13 +417,18 @@ export class ImportActor {
     // Places asked about in earlier slices, so the same home address is not
     // looked up once per slice.
     const known = job.geocode ? ((await this.storage.get<KnownPoint[]>("geocache")) ?? []) : [];
-    const repo = new ImportRepo(counting.db, job.carId!, {
-      enabled: job.geocode,
-      baseUrl: this.env.NOMINATIM_HOST,
-      radiusMeters: job.geocodeRadiusMeters ?? undefined,
-      known,
-      lastLookupAt: job.geocode ? ((await this.storage.get<number>("geoclock")) ?? 0) : 0,
-    });
+    const repo = new ImportRepo(
+      counting.db,
+      job.carId!,
+      {
+        enabled: job.geocode,
+        baseUrl: this.env.NOMINATIM_HOST,
+        radiusMeters: job.geocodeRadiusMeters ?? undefined,
+        known,
+        lastLookupAt: job.geocode ? ((await this.storage.get<number>("geoclock")) ?? 0) : 0,
+      },
+      { statesAbove: baseline.states, before: job.startedAt },
+    );
     const settings = await repo.getCarSettings();
 
     // A slice is not one transaction: an attempt that wrote rows and then failed
@@ -464,6 +508,7 @@ export class ImportActor {
     }
 
     if (result.done) {
+      await repo.closeImportedState();
       // The upload and the replay state have done their job; the report stays.
       await this.discardUpload();
       await this.storage.put("job", next);
@@ -484,6 +529,20 @@ export class ImportActor {
     const state = await this.storage.get<unknown>("direct");
     if (state === undefined) throw new Error("the import's progress was lost — upload the backup again");
     const warnings = new Set((await this.storage.get<string[]>("warnings")) ?? []);
+
+    // As with a replay slice (tick): an attempt killed after committing some
+    // batches never saved its state, so its retry starts from the same cursor
+    // and would write those rows again. The mark names them.
+    const { cursor, importIds } = importer.checkpoint(state);
+    const mark = await this.storage.get<DirectSliceMark>("directSlice");
+    if (mark && mark.cursor === cursor) {
+      await clearDirectAttempt(this.env.DB, importIds, mark.baseline);
+    } else {
+      await this.storage.put("directSlice", {
+        cursor,
+        baseline: await captureBaseline(this.env.DB),
+      } satisfies DirectSliceMark);
+    }
 
     // How far into the upload this slice has read, for the progress bar.
     let reached = 0;
@@ -593,6 +652,7 @@ export class ImportActor {
     await this.storage.delete("geoclock");
     await this.storage.delete("direct");
     await this.storage.delete("slice");
+    await this.storage.delete("directSlice");
   }
 
   /** Drops the upload a stopped import was holding in case it was resumed. */
@@ -606,6 +666,8 @@ export class ImportActor {
   private async fail(job: JobRecord, error: unknown, options: { keepUpload: boolean }): Promise<ImportJobDto> {
     const message = error instanceof Error ? error.message : String(error);
     await this.storage.deleteAlarm();
+    // Before the upload goes: the direct state it drops is what names the rows.
+    await this.markImports("stopped");
     if (!options.keepUpload) await this.discardUpload();
     const expiresAt = options.keepUpload ? Date.now() + UPLOAD_TTL_MS : null;
     const failed: JobRecord = {
@@ -618,6 +680,27 @@ export class ImportActor {
     await this.storage.put("job", failed);
     if (expiresAt !== null) await this.storage.setAlarm(expiresAt);
     return this.toDto(failed, (await this.storage.get<string[]>("warnings")) ?? [], options.keepUpload);
+  }
+
+  /**
+   * Keeps a direct import's `imports` rows (one per car) saying what the job is
+   * doing: "importing" while it runs, "stopped" once it is cancelled, fails or
+   * is thrown away, and "importing" again if it is resumed. They used to stay "importing" for good, so the history list
+   * could not tell a stopped import from one still under way. A replayed import
+   * keeps no such rows; it has no direct state, and nothing to mark.
+   */
+  private async markImports(status: "importing" | "stopped"): Promise<void> {
+    const state = await this.storage.get<unknown>("direct");
+    const job = await this.job();
+    if (state === undefined || !job?.source) return;
+    const { importIds } = directImporter(job.source).checkpoint(state);
+    if (importIds.length === 0) return;
+    await this.env.DB.prepare(
+      `UPDATE imports SET status = ? WHERE id IN (${importIds.map(() => "?").join(", ")}) ` +
+        "AND status IN ('importing', 'stopped')",
+    )
+      .bind(status, ...importIds)
+      .run();
   }
 
   private toDto(job: JobRecord, warnings: string[], resumable: boolean): ImportJobDto {
@@ -660,6 +743,12 @@ export class ImportActor {
 /** The rows an attempt at a slice may leave behind: those above `baseline`, while the cursor is still `cursor`. */
 interface SliceMark {
   cursor: number | null;
+  baseline: ImportBaseline;
+}
+
+/** The same for a direct import, whose state has no single cursor: the importer names it. */
+interface DirectSliceMark {
+  cursor: string;
   baseline: ImportBaseline;
 }
 

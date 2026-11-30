@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { memoryBundle } from "./bundle";
 import { runImport } from "./index";
 import { purgeImport } from "./purge";
+import { repriceCharge } from "../../db/pricing";
 import { teslamateImporter } from "./teslamate";
 import { openSqlite, type LocalSqlite } from "../../platform/node/sqlite";
 import { runMigrations } from "../../platform/node/migrate";
@@ -123,7 +124,18 @@ describe("importing a TeslaMate backup", () => {
       "SELECT * FROM charging_processes WHERE start_date_at = ?",
       at("2023-01-01 18:00:00"),
     );
-    expect(session).toMatchObject({ charge_energy_added: 45.2, charge_energy_used: 49.5, cost_cents: 420 });
+    expect(session).toMatchObject({
+      charge_energy_added: 45.2,
+      charge_energy_used: 49.5,
+      cost_cents: 420,
+      cost_source: "legacy",
+    });
+    // A repricing (a time zone change, a tariff edit) keeps the owner's figure:
+    // the place's tariff does not reproduce it.
+    await repriceCharge(local.db, session!.id!);
+    expect(rows(local, "SELECT cost_cents, cost_source FROM charging_processes WHERE id = ?", session!.id!)).toEqual([
+      { cost_cents: 420, cost_source: "legacy" },
+    ]);
     const [where] = rows<{ date_at: number; drive_id: number | null }>(
       local,
       "SELECT date_at, drive_id FROM positions WHERE id = ?",
@@ -300,5 +312,30 @@ describe("in slices", () => {
       );
     expect(sessions(sliced)).toEqual(sessions(whole));
     expect(teslamateImporter.progress(state, null, null)).toMatchObject({ fraction: 1, drives: 3, positions: 10 });
+  });
+
+  it("keeps a table's place when another table becomes ready earlier in the next stream", async () => {
+    const whole = freshDb();
+    await runImport({ db: whole.db, bundle: backup() });
+
+    // Stops only inside positions and charges, so the stream that finishes
+    // charging_processes runs on into positions and stops part-way through it.
+    // The next stream meets charges, now ready, before positions.
+    const sliced = freshDb();
+    const bundle = backup();
+    let state = await teslamateImporter.prepare(sliced.db, bundle, { label: "teslamate.bck" });
+    for (let slices = 0; ; slices++) {
+      const copy = JSON.parse(JSON.stringify(state)) as typeof state;
+      const result = await teslamateImporter.slice(sliced.db, bundle, copy, {
+        stopAfter: () =>
+          (copy.current?.table === "positions" || copy.current?.table === "charges") && copy.current.rows > 0,
+        batchRows: 2,
+      });
+      state = result.state;
+      if (result.done) break;
+      expect(slices).toBeLessThan(200);
+    }
+
+    expect(snapshot(sliced)).toEqual(snapshot(whole));
   });
 });

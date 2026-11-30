@@ -1,4 +1,5 @@
-import type { AccountDto, AccountNotice, Provider } from "@shared/api-types";
+import { switchOff } from "./carLogging";
+import type { AccountDto, AccountNotice, Provider, SessionInfo } from "@shared/api-types";
 import type { AppEnv } from "../platform/env";
 
 /**
@@ -41,6 +42,8 @@ export interface AccountShell {
   connected: boolean;
   /** One for each of its accounts that has stopped reading. */
   notices: AccountNotice[];
+  /** Fields of its own that GET /session carries (Tesla's original account's status, which docs/api.md promises). */
+  session?: Partial<SessionInfo>;
 }
 
 /** Where an account's trouble is put right when its make has no page of its own for it. */
@@ -96,17 +99,9 @@ export function keyAccounts({ provider, refusal, forget }: KeyAccounts): Account
       return { connected: false, notices };
     },
     async remove(env, name) {
-      const cars = await env.DB.prepare("SELECT id FROM cars WHERE account = ? AND provider = ?")
-        .bind(name, provider)
-        .all<{ id: number }>();
-      await env.DB.batch([
-        env.DB.prepare(
-          "UPDATE car_settings SET enabled = 0 WHERE car_id IN (SELECT id FROM cars WHERE account = ? AND provider = ?)",
-        ).bind(name, provider),
-        env.DB.prepare(`DELETE FROM ${table} WHERE account = ?`).bind(name),
-      ]);
+      await env.DB.prepare(`DELETE FROM ${table} WHERE account = ?`).bind(name).run();
       await forget?.(env, name);
-      for (const car of cars.results) await env.actors.vehicle(car.id).stop(car.id);
+      await switchOff(env, provider, name);
     },
   };
 }

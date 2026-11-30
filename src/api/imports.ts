@@ -3,7 +3,7 @@ import { listSources } from "../core/import/sources";
 import { purgeImport } from "../core/import/purge";
 import type { ImportJobDto, ImportRecordDto, ImportSourceDto } from "@shared/api-types";
 import type { AppEnv } from "../platform/env";
-import { DEMO_REFUSAL, isDemo } from "./demo";
+import { rejectInDemo } from "./demo";
 import { routeId } from "./query";
 
 /**
@@ -60,8 +60,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   /** Stops a running import, keeping the upload so it can be resumed. */
-  .delete("/imports/current", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .delete("/imports/current", rejectInDemo(), async (c) => {
     const stub = importer(c.env);
     if (c.req.query("discard") === "true") await stub.discard();
     else await stub.cancel();
@@ -69,8 +68,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
   })
 
   /** Carries on from where a stopped or failed import got to. */
-  .post("/imports/current/resume", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/imports/current/resume", rejectInDemo(), async (c) => {
     try {
       return c.json(await importer(c.env).resume(), 202);
     } catch (error) {
@@ -85,8 +83,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
    * part: the rest follow through `/imports/current/parts`, and the last one
    * starts the import.
    */
-  .post("/imports", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/imports", rejectInDemo(), async (c) => {
     const stub = importer(c.env);
     const existing = await stub.status();
     if (existing && (existing.phase === "importing" || existing.phase === "uploading")) {
@@ -103,8 +100,8 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
     if (!body) return c.json({ error: "empty_body", message: "Send the export as the request body." }, 400);
 
     const label = c.req.query("filename") ?? "export.zip";
-    await stub.begin(label);
-    const received = await receive(stub, body, 0);
+    const uploadId = await stub.begin(label);
+    const received = await receive(stub, body, uploadId, 0);
     if ("error" in received) return c.json(received, received.status);
     if (c.req.query("more") === "true") return c.json(await stub.status(), 202);
     return startImport(c.env, c.req.query.bind(c.req));
@@ -115,8 +112,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
    * the previous part ended, so a retried or reordered part cannot corrupt the
    * file; the part without `more=true` starts the import.
    */
-  .post("/imports/current/parts", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .post("/imports/current/parts", rejectInDemo(), async (c) => {
     const stub = importer(c.env);
     const existing = await stub.status();
     const body = c.req.raw.body;
@@ -130,7 +126,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
       await body.pipeTo(new WritableStream());
       return c.json({ error: "bad_offset", message: `Expected the part starting at byte ${size}.` }, 409);
     }
-    const received = await receive(stub, body, size);
+    const received = await receive(stub, body, existing.id, size);
     if ("error" in received) return c.json(received, received.status);
     if (c.req.query("more") === "true") return c.json(await stub.status(), 202);
     return startImport(c.env, c.req.query.bind(c.req));
@@ -138,6 +134,10 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
 
   /** Every direct import on record, newest first, per car. */
   .get("/imports/history", async (c) => {
+    // Imports stopped before the actor marked them say "importing" still. With
+    // nothing running, that cannot be true.
+    const live = await importer(c.env).status();
+    const running = live?.phase === "importing" || live?.phase === "uploading";
     const rows = await c.env.DB.prepare(
       `SELECT i.id, i.car_id, c.name AS car_name, c.vin, i.source, i.label, i.status, i.cutoff_at, i.counts,
               i.first_at, i.last_at, i.created_at
@@ -167,7 +167,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
           vin: row.vin,
           source: row.source,
           label: row.label,
-          status: row.status,
+          status: row.status === "importing" && !running ? "stopped" : row.status,
           cutoffAt: row.cutoff_at,
           firstAt: row.first_at,
           lastAt: row.last_at,
@@ -187,8 +187,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
    * this deletes for a while and answers 202 with `done: false` when there is
    * more; ask again until it says `done: true`.
    */
-  .delete("/imports/history/:id", async (c) => {
-    if (isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+  .delete("/imports/history/:id", rejectInDemo(), async (c) => {
     const id = routeId(c.req.param("id"));
     if (id === null) return c.json({ error: "invalid_id" }, 400);
     const row = await c.env.DB.prepare("SELECT id, status FROM imports WHERE id = ?")
@@ -211,12 +210,16 @@ type Stub = ReturnType<typeof importer>;
 async function receive(
   stub: Stub,
   body: ReadableStream<Uint8Array>,
+  uploadId: string,
   already: number,
-): Promise<{ total: number } | { error: string; message: string; status: 400 | 413 }> {
+): Promise<{ total: number } | { error: string; message: string; status: 400 | 409 | 413 }> {
   const reader = body.getReader();
   let pending: Uint8Array[] = [];
   let pendingBytes = 0;
   let total = 0;
+  /** Where the next piece goes. */
+  let offset = already;
+  let refused = false;
 
   const flush = async () => {
     if (pendingBytes === 0) return;
@@ -228,7 +231,11 @@ async function receive(
     }
     pending = [];
     pendingBytes = 0;
-    await stub.append(slice);
+    if (!(await stub.append(uploadId, offset, slice))) {
+      refused = true;
+      throw new Error("refused");
+    }
+    offset += slice.length;
   };
 
   try {
@@ -255,9 +262,19 @@ async function receive(
     }
     await flush();
   } catch (error) {
+    if (refused) {
+      // Another request got there first (the same part twice), or the upload
+      // was cancelled or replaced: that upload is not this request's to discard.
+      await reader.cancel().catch(() => {});
+      return {
+        error: "bad_offset",
+        message: "This part no longer fits the upload: it was sent twice, or the upload was replaced.",
+        status: 409,
+      };
+    }
     await stub.discard();
-    const message = error instanceof Error ? error.message : String(error);
-    return { error: "upload_failed", message, status: 400 };
+    console.warn("[imports] upload failed:", error);
+    return { error: "upload_failed", message: "The upload broke off before it was complete.", status: 400 };
   }
 
   if (total === 0) {
@@ -268,16 +285,23 @@ async function receive(
 }
 
 async function startImport(env: AppEnv, query: (name: string) => string | undefined): Promise<Response> {
-  const job = await importer(env).start({
-    sourceId: query("source"),
-    vin: query("vin"),
-    carId: numberParam(query("carId")),
-    carName: query("name"),
-    since: numberParam(query("since")),
-    until: numberParam(query("until")),
-    geocode: query("geocode") === "true",
-    geocodeRadiusMeters: numberParam(query("geocodeRadius")),
-  });
+  const job = await importer(env)
+    .start({
+      sourceId: query("source"),
+      vin: query("vin"),
+      carId: numberParam(query("carId")),
+      carName: query("name"),
+      since: numberParam(query("since")),
+      until: numberParam(query("until")),
+      geocode: query("geocode") === "true",
+      geocodeRadiusMeters: numberParam(query("geocodeRadius")),
+    })
+    // Discarded while it was starting: there is no job to report.
+    .catch(async (error: unknown) => {
+      if (await importer(env).status()) throw error;
+      return null;
+    });
+  if (!job) return Response.json({ error: "not_uploading", message: "The upload was discarded." }, { status: 409 });
   return Response.json(job, { status: job.phase === "failed" ? 422 : 202 });
 }
 

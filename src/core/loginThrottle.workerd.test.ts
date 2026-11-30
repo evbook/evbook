@@ -5,7 +5,6 @@ import {
   beginLogin,
   FORGET_AFTER_MS,
   forgetLoginFailures,
-  loginFailed,
   REMEMBER_LOCKED_MS,
   loginSucceeded,
   UNKNOWN_CLIENT,
@@ -16,11 +15,9 @@ const MINUTE = 60 * 1000;
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
 const ADDRESS = "203.0.113.7";
 
-/** One wrong password from `client` at `now`: the attempt as it began. */
+/** One wrong password from `client` at `now`: the attempt as it began. Counted as it begins. */
 async function wrong(client: string | null, now: number): Promise<LoginAttempt> {
-  const attempt = await beginLogin(env.DB, client, now);
-  if (attempt.kind === "check") await loginFailed(env.DB, client, now);
-  return attempt;
+  return beginLogin(env.DB, client, now);
 }
 
 /** `count` wrong passwords from `client`, a second apart; returns the last attempt. */
@@ -111,21 +108,32 @@ describe("a known address", () => {
 describe("an unknown client", () => {
   beforeEach(() => clearTables("login_failures"));
 
-  it("is never locked, only kept waiting, a second doubling up to eight", async () => {
+  it("is kept waiting from the sixth attempt, a second doubling up to eight", async () => {
     const waits: number[] = [];
+    // Each attempt arrives once the one before it has had its turn.
+    let now = T0;
     for (let i = 0; i < 9; i++) {
-      await wrong(null, T0 + i * 1000);
-      const attempt = await beginLogin(env.DB, null, T0 + i * 1000 + 500);
-      if (attempt.kind !== "check") throw new Error("an unknown client was locked");
+      const attempt = await wrong(null, now);
+      if (attempt.kind !== "check") throw new Error("an unknown client was refused");
       expect(attempt.lockedUntil).toBeNull();
       waits.push(attempt.waitMs / 1000);
+      now += attempt.waitMs + 1000;
     }
-    expect(waits).toEqual([0, 0, 0, 0, 1, 2, 4, 8, 8]);
+    expect(waits).toEqual([0, 0, 0, 0, 0, 1, 2, 4, 8]);
+  });
+
+  it("queues a burst of parallel attempts one after another, and refuses past half a minute", async () => {
+    const attempts = await Promise.all(Array.from({ length: 12 }, () => wrong(null, T0)));
+    const checked = attempts.filter((a) => a.kind === "check").map((a) => (a as { waitMs: number }).waitMs / 1000);
+    // Five at once, then each a turn after the last: 1, 3, 7, 15, 23 and 31 s on.
+    expect(checked.sort((a, b) => a - b)).toEqual([0, 0, 0, 0, 0, 1, 3, 7, 15, 23, 31]);
+    expect(attempts.filter((a) => a.kind === "locked")).toHaveLength(1);
   });
 
   it("stops waiting after a quiet quarter hour or a successful sign-in", async () => {
     await fail(null, 6, T0);
-    expect(await beginLogin(env.DB, null, T0 + 5000 + FORGET_AFTER_MS + 1)).toEqual(open);
+    // Quiet for a quarter hour after the sixth attempt's turn, a second after it was sent.
+    expect(await beginLogin(env.DB, null, T0 + 6000 + FORGET_AFTER_MS + 1)).toEqual(open);
     await loginSucceeded(env.DB, null);
     const row = await env.DB.prepare("SELECT 1 FROM login_failures WHERE client = ?").bind(UNKNOWN_CLIENT).first();
     expect(row).toBeNull();

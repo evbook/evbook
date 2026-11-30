@@ -772,6 +772,40 @@ describe("vampire drain", () => {
     expect(body.periods[0]!.hours).toBeCloseTo(11.5, 1);
   });
 
+  it("measures over the readings it has, not the whole stretch", async () => {
+    const cookie = await login();
+    const day = berlin(2026, 6, 10, 8);
+    const first = await env.DB.prepare(
+      "INSERT INTO drives (car_id, start_date_at, end_date_at) VALUES (?, ?, ?) RETURNING id",
+    )
+      .bind(CAR_ID, day, day + 1_800_000)
+      .first<{ id: number }>();
+    const endPos = await env.DB.prepare(
+      "INSERT INTO positions (car_id, date_at, rated_battery_range_km, battery_level) VALUES (?, ?, 300, 80) RETURNING id",
+    )
+      .bind(CAR_ID, day + 1_800_000)
+      .first<{ id: number }>();
+    await env.DB.prepare("UPDATE drives SET end_position_id = ? WHERE id = ?").bind(endPos!.id, first!.id).run();
+    // The last reading with a range is five minutes after parking; the next
+    // drive's origin, ten hours on, was reconstructed and carries none.
+    await env.DB.prepare(
+      "INSERT INTO positions (car_id, date_at, rated_battery_range_km, battery_level) VALUES (?, ?, 299.9, 80)",
+    )
+      .bind(CAR_ID, day + 1_800_000 + 5 * 60_000)
+      .run();
+    const later = day + 12 * 3_600_000;
+    await env.DB.prepare("INSERT INTO drives (car_id, start_date_at, end_date_at) VALUES (?, ?, ?)")
+      .bind(CAR_ID, later, later + 1_800_000)
+      .run();
+    await env.DB.prepare("INSERT INTO positions (car_id, date_at) VALUES (?, ?)").bind(CAR_ID, later).run();
+
+    const body = (await (
+      await authed(cookie, `/api/v1/stats/vampire-drain?carId=${CAR_ID}&minHours=4`)
+    ).json()) as VampireDrainDto;
+    // Five minutes of readings say nothing about a night's drain.
+    expect(body.periods).toHaveLength(0);
+  });
+
   it("ignores idle periods that include a charge", async () => {
     const cookie = await login();
     const day = berlin(2026, 6, 10, 8);
@@ -1963,6 +1997,21 @@ describe("CSV export", () => {
     const csv = await res.text();
     expect(csv.split("\n")[0]).toContain("start_date_at");
     expect(csv.split("\n")).toHaveLength(2);
+  });
+
+  it("exports every row, in id order, across pages", async () => {
+    const cookie = await login();
+    // More than one page of 5,000.
+    const values = Array.from({ length: 5_003 }, (_, i) => `(${CAR_ID}, ${i})`);
+    for (let i = 0; i < values.length; i += 500) {
+      await env.DB.prepare(
+        `INSERT INTO positions (car_id, date_at) VALUES ${values.slice(i, i + 500).join(", ")}`,
+      ).run();
+    }
+    const lines = (await (await authed(cookie, "/api/v1/export/positions.csv")).text()).split("\n");
+    expect(lines).toHaveLength(5_004);
+    const ids = lines.slice(1).map((line) => Number(line.split(",")[0]!.replaceAll('"', "")));
+    expect(ids).toEqual([...ids].sort((a, b) => a - b));
   });
 
   it("refuses an unknown table", async () => {

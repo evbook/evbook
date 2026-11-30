@@ -124,5 +124,6 @@
   // which run without a Durable Object alarm so their object can be evicted
   // between polls. src/index.ts `scheduled` explains the split.
   "triggers": { "crons": ["* * * * *"] },
-  "observability": { "enabled": true }
+  // Traces for one request in twenty: cloudflare.config.ts says why.
+  "observability": { "enabled": true, "traces": { "enabled": true, "head_sampling_rate": 0.05 } }
 }

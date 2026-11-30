@@ -48,14 +48,11 @@ export interface SqlStatement {
   first<T = Record<string, unknown>>(): Promise<T | null>;
   run<T = Record<string, unknown>>(): Promise<SqlResult<T>>;
   all<T = Record<string, unknown>>(): Promise<SqlResult<T>>;
-  raw<T = unknown[]>(options: { columnNames: true }): Promise<[string[], ...T[]]>;
-  raw<T = unknown[]>(options?: { columnNames?: false }): Promise<T[]>;
 }
 
 export interface SqlDatabase {
   prepare(query: string): SqlStatement;
   batch<T = unknown>(statements: SqlStatement[]): Promise<SqlResult<T>[]>;
-  exec(query: string): Promise<{ count: number; duration: number }>;
 }
 
 /**
@@ -127,9 +124,7 @@ export interface AuthHandle {
   signIn(accessToken: string, refreshToken: string, account?: string): Promise<{ ok: boolean; error?: string }>;
   signOut(): Promise<void>;
   status(): Promise<TeslaAuthStatus>;
-  getAccessToken(): Promise<string | null>;
   getAccessContext(): Promise<{ token: string; apiHost: string; expiresAt: number } | null>;
-  getApiHost(): Promise<string>;
   forceRefresh(): Promise<boolean>;
 }
 
@@ -202,8 +197,13 @@ export interface StartImportOptions {
 }
 
 export interface ImportHandle {
-  begin(label: string): Promise<void>;
-  append(bytes: Uint8Array): Promise<void>;
+  /** Starts a new upload, dropping any previous import; returns the id every part names. */
+  begin(label: string): Promise<string>;
+  /**
+   * Appends to upload `uploadId` at byte `offset`. False, and nothing written,
+   * when that is not the upload under way or not where it has got to.
+   */
+  append(uploadId: string, offset: number, bytes: Uint8Array): Promise<boolean>;
   uploadedBytes(): Promise<number>;
   start(options: StartImportOptions): Promise<ImportJobDto>;
   status(): Promise<ImportJobDto | null>;

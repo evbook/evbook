@@ -210,9 +210,15 @@ export function ChargeMap({ points, timezone, currency, className }: ChargeMapPr
     // size worth measuring: tiles fill a strip of the container, and a view
     // fitted to that phantom size lands zoomed in on the middle of nowhere.
     // Both are settled by re-measuring and re-fitting once the size is real.
+    // Only until the owner takes the map in hand: refitting on every resize
+    // threw away their pan and zoom whenever a phone turned.
+    let handled = false;
+    const handle = () => (handled = true);
+    for (const type of ["pointerdown", "wheel", "keydown"])
+      container.current.addEventListener(type, handle, { once: true });
     const observer = new ResizeObserver(() => {
       instance.invalidateSize();
-      fitView.current();
+      if (!handled) fitView.current();
       draw.current();
     });
     observer.observe(container.current);

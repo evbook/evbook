@@ -16,10 +16,10 @@ import type { SqlDatabase } from "../platform/ports";
 
 /**
  * Rows per D1 statement or batch. The terrain lookup binds two parameters per
- * row, so this keeps the widest of these queries inside D1's bound-parameter
- * ceiling with room to spare.
+ * row and D1 allows 100 per statement: 40 rows is 80, with room to spare (50
+ * was exactly the ceiling).
  */
-const D1_BATCH = 50;
+const D1_BATCH = 40;
 
 /**
  * What one drive close may spend on terrain lookups. Driving is polled every
