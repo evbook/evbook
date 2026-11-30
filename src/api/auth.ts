@@ -3,9 +3,6 @@ import { deleteCookie, setCookie } from "hono/cookie";
 import { safeEqual, signSession } from "../core/crypto";
 import { beginLogin, clientKey, loginSucceeded, retryAfterSeconds } from "../core/loginThrottle";
 import type { AppConfig, AppEnv } from "../platform/env";
-import { switchOff } from "./carLogging";
-import { discoverCars, listCars } from "./cars";
-import { rejectInDemo } from "./demo";
 import { jsonObject, stringField } from "./jsonBody";
 
 export const SESSION_COOKIE = "evbook_session";
@@ -75,25 +72,5 @@ export const authRoutes = new Hono<{ Bindings: AppEnv }>()
 
   .delete("/auth/logout", (c) => {
     deleteCookie(c, SESSION_COOKIE, { path: "/" });
-    return c.json({ ok: true });
-  })
-
-  .post("/auth/tesla", rejectInDemo(), async (c) => {
-    const body = await jsonObject(c.req);
-    const access = stringField(body, "access");
-    const refresh = stringField(body, "refresh");
-    if (!access || !refresh) {
-      return c.json({ error: "invalid_request", message: "access and refresh tokens are required" }, 400);
-    }
-    const wasSignedIn = (await c.env.actors.auth().status()).signedIn;
-    const result = await c.env.actors.auth().signIn(access.trim(), refresh.trim());
-    if (!result.ok) return c.json({ error: "tesla_sign_in_failed", message: result.error }, 422);
-    await discoverCars(c.env, "default", { restart: true, reconnect: !wasSignedIn });
-    return c.json({ ok: true, cars: await listCars(c.env) });
-  })
-
-  .delete("/auth/tesla", rejectInDemo(), async (c) => {
-    await c.env.actors.auth().signOut();
-    await switchOff(c.env, "tesla", "default");
     return c.json({ ok: true });
   });

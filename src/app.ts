@@ -23,6 +23,7 @@ import { tripRoutes } from "./api/trips";
 import { versionRoutes } from "./api/version";
 import { pleosRoutes } from "./api/pleos";
 import { skodaRoutes } from "./api/skoda";
+import { teslaRoutes } from "./api/tesla";
 import { volvoRoutes } from "./api/volvo";
 import { checkForUpdate } from "./core/update";
 import { forgetLoginFailures } from "./core/loginThrottle";
@@ -109,6 +110,7 @@ app.use("/api/v1/*", async (c, next) => {
 app.route("/api/v1", authRoutes);
 app.route("/api/v1", carRoutes);
 app.route("/api/v1", accountRoutes);
+app.route("/api/v1", teslaRoutes);
 app.route("/api/v1", volvoRoutes);
 app.route("/api/v1", skodaRoutes);
 app.route("/api/v1", pleosRoutes);
