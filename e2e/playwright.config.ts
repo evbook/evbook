@@ -33,6 +33,10 @@ export default defineConfig({
     baseURL: APP_URL,
     trace: "retain-on-failure",
     screenshot: "off",
+    // The service worker fetches map tiles itself (app/sw.js), and a request
+    // it makes never reaches `page.route` — so with it running, the tile stub
+    // in harness/story.ts is bypassed and the run downloads real OSM tiles.
+    serviceWorkers: "block",
     locale: "en-GB",
     timezoneId: "Europe/Berlin",
     // Screencast of every story, sized to the viewport under test — with
