@@ -231,4 +231,15 @@ describe("TeslaMate imports on record", () => {
     const missing = await authed(cookie, `/api/v1/imports/history/${bolt.id}`, { method: "DELETE" });
     expect(missing.status).toBe(404);
   });
+
+  it("calls an import stopped before its record was kept up to date stopped, with nothing running", async () => {
+    await env.DB.prepare(
+      "INSERT INTO cars (id, eid, vid, vin, name, inserted_at, updated_at) VALUES (7, 7, 7, 'VIN7', 'Old', 0, 0)",
+    ).run();
+    await env.DB.prepare(
+      "INSERT INTO imports (car_id, source, label, status, created_at) VALUES (7, 'teslamate', 'old.bck', 'importing', 0)",
+    ).run();
+    const history = await getJson<ImportRecordDto[]>(cookie, "/api/v1/imports/history");
+    expect(history.map((record) => record.status)).toEqual(["stopped"]);
+  });
 });

@@ -98,6 +98,8 @@ export class ImportActor {
   /** Clears any previous import and starts collecting bytes; returns the upload's id. */
   async begin(label: string): Promise<string> {
     await this.storage.deleteAlarm();
+    // The job it replaces can no longer be resumed: its rows are what it left.
+    await this.markImports("stopped");
     await this.storage.deleteAll();
     const job: JobRecord = {
       id: crypto.randomUUID(),
@@ -322,6 +324,7 @@ export class ImportActor {
     await this.storage.deleteAlarm();
     if (!job) return;
     if (job.phase === "done") return;
+    await this.markImports("stopped");
     const expiresAt = Date.now() + UPLOAD_TTL_MS;
     await this.storage.put("job", {
       ...job,
@@ -356,6 +359,7 @@ export class ImportActor {
       uploadExpiresAt: null,
     };
     await this.storage.put("job", resumed);
+    await this.markImports("importing");
     await this.storage.setAlarm(Date.now() + this.tickDelayMs());
     return this.toDto(resumed, (await this.storage.get<string[]>("warnings")) ?? [], false);
   }
@@ -363,6 +367,7 @@ export class ImportActor {
   /** Throws the whole job away, upload included. */
   async discard(): Promise<void> {
     await this.storage.deleteAlarm();
+    await this.markImports("stopped");
     await this.storage.deleteAll();
   }
 
@@ -661,6 +666,8 @@ export class ImportActor {
   private async fail(job: JobRecord, error: unknown, options: { keepUpload: boolean }): Promise<ImportJobDto> {
     const message = error instanceof Error ? error.message : String(error);
     await this.storage.deleteAlarm();
+    // Before the upload goes: the direct state it drops is what names the rows.
+    await this.markImports("stopped");
     if (!options.keepUpload) await this.discardUpload();
     const expiresAt = options.keepUpload ? Date.now() + UPLOAD_TTL_MS : null;
     const failed: JobRecord = {
@@ -673,6 +680,27 @@ export class ImportActor {
     await this.storage.put("job", failed);
     if (expiresAt !== null) await this.storage.setAlarm(expiresAt);
     return this.toDto(failed, (await this.storage.get<string[]>("warnings")) ?? [], options.keepUpload);
+  }
+
+  /**
+   * Keeps a direct import's `imports` rows (one per car) saying what the job is
+   * doing: "importing" while it runs, "stopped" once it is cancelled, fails or
+   * is thrown away, and "importing" again if it is resumed. They used to stay "importing" for good, so the history list
+   * could not tell a stopped import from one still under way. A replayed import
+   * keeps no such rows; it has no direct state, and nothing to mark.
+   */
+  private async markImports(status: "importing" | "stopped"): Promise<void> {
+    const state = await this.storage.get<unknown>("direct");
+    const job = await this.job();
+    if (state === undefined || !job?.source) return;
+    const { importIds } = directImporter(job.source).checkpoint(state);
+    if (importIds.length === 0) return;
+    await this.env.DB.prepare(
+      `UPDATE imports SET status = ? WHERE id IN (${importIds.map(() => "?").join(", ")}) ` +
+        "AND status IN ('importing', 'stopped')",
+    )
+      .bind(status, ...importIds)
+      .run();
   }
 
   private toDto(job: JobRecord, warnings: string[], resumable: boolean): ImportJobDto {

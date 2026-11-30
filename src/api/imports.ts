@@ -134,6 +134,10 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
 
   /** Every direct import on record, newest first, per car. */
   .get("/imports/history", async (c) => {
+    // Imports stopped before the actor marked them say "importing" still. With
+    // nothing running, that cannot be true.
+    const live = await importer(c.env).status();
+    const running = live?.phase === "importing" || live?.phase === "uploading";
     const rows = await c.env.DB.prepare(
       `SELECT i.id, i.car_id, c.name AS car_name, c.vin, i.source, i.label, i.status, i.cutoff_at, i.counts,
               i.first_at, i.last_at, i.created_at
@@ -163,7 +167,7 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
           vin: row.vin,
           source: row.source,
           label: row.label,
-          status: row.status,
+          status: row.status === "importing" && !running ? "stopped" : row.status,
           cutoffAt: row.cutoff_at,
           firstAt: row.first_at,
           lastAt: row.last_at,

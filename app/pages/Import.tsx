@@ -557,7 +557,8 @@ function HistoryCard({
                   {record.skippedOverlapping + record.skippedUnfinished > 0
                     ? ` · ${number(record.skippedOverlapping + record.skippedUnfinished, 0)} left out`
                     : ""}
-                  {record.status === "importing" ? " · incomplete" : ""}
+                  {record.status === "importing" ? " · still importing" : ""}
+                  {record.status === "stopped" ? " · stopped part way" : ""}
                   {record.status === "deleting" ? " · being deleted" : ""}
                 </p>
                 {record.cutoffAt && (

@@ -198,6 +198,45 @@ describe("a slice interrupted by the user", () => {
   });
 });
 
+describe("a direct import's record", () => {
+  /** What the import's rows say, once each: the dump carries more than one car, a row each. */
+  const statuses = async () => [
+    ...new Set(
+      (await env.DB.prepare("SELECT status FROM imports ORDER BY id").all<{ status: string }>()).results.map(
+        (row) => row.status,
+      ),
+    ),
+  ];
+
+  it("says it stopped when cancelled, and importing again once resumed", async () => {
+    const w = world();
+    await upload(w.actor, "teslamate.bck", new TextEncoder().encode(NEW_DUMP));
+    expect(await statuses()).toEqual(["importing"]);
+
+    await w.actor.cancel();
+    expect(await statuses()).toEqual(["stopped"]);
+
+    await w.actor.resume();
+    expect(await statuses()).toEqual(["importing"]);
+
+    await runToCompletion(w);
+    expect(await statuses()).toEqual(["done"]);
+  });
+
+  it("says it stopped when thrown away, or replaced by the next upload", async () => {
+    const w = world();
+    await upload(w.actor, "teslamate.bck", new TextEncoder().encode(NEW_DUMP));
+    await w.actor.discard();
+    expect(await statuses()).toEqual(["stopped"]);
+
+    const again = world();
+    await env.DB.prepare("DELETE FROM imports").run();
+    await upload(again.actor, "teslamate.bck", new TextEncoder().encode(NEW_DUMP));
+    await again.actor.begin("next.zip");
+    expect(await statuses()).toEqual(["stopped"]);
+  });
+});
+
 describe("a slice that fails partway", () => {
   it("is retried without writing its rows twice", async () => {
     const w = world();

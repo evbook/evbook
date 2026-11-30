@@ -1548,7 +1548,11 @@ export interface ImportRecordDto {
   vin: string;
   source: string;
   label: string | null;
-  status: "importing" | "done" | "deleting";
+  /**
+   * "importing" while it runs; "stopped" once it was cancelled, failed or thrown
+   * away, keeping what it had written (a resumed import is "importing" again).
+   */
+  status: "importing" | "stopped" | "done" | "deleting";
   /** EVBook's first reading of the car; history from before it was taken. */
   cutoffAt: number | null;
   firstAt: number | null;
