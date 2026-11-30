@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { baseLayer } from "@/lib/tiles";
 import type { GeofenceDto } from "@shared/api-types";
 
 interface GeofenceOverviewMapProps {
@@ -31,10 +32,7 @@ export function GeofenceOverviewMap({ geofences, onSelect, className }: Geofence
   useEffect(() => {
     if (!container.current || map.current) return;
     const instance = L.map(container.current, { zoomControl: true, scrollWheelZoom: false });
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(instance);
+    baseLayer().addTo(instance);
     map.current = instance;
     layer.current = L.layerGroup().addTo(instance);
 

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { baseLayer } from "@/lib/tiles";
 import type { ChargeMapPointDto } from "@shared/api-types";
 import type { CurrencyCode } from "@shared/currency";
 import { cost, rate } from "@/lib/format";
@@ -197,10 +198,7 @@ export function ChargeMap({ points, timezone, currency, className }: ChargeMapPr
   useEffect(() => {
     if (!container.current || map.current) return;
     const instance = L.map(container.current, { zoomControl: true, scrollWheelZoom: false });
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(instance);
+    baseLayer().addTo(instance);
     map.current = instance;
     layer.current = L.layerGroup().addTo(instance);
     instance.on("zoomend", () => draw.current());

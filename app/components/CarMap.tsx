@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { baseLayer } from "@/lib/tiles";
 import type { PlaceDto } from "@shared/api-types";
 import { api } from "@/lib/api";
 import * as u from "@/lib/units";
@@ -55,10 +56,7 @@ export function CarMap({ latitude, longitude, heading, zoom = 15, className, det
     }).setView([latitude, longitude], zoom);
     L.control.attribution({ position: "topright" }).addTo(instance);
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(instance);
+    baseLayer().addTo(instance);
 
     // A click anywhere but the marker puts a pinned card away.
     instance.on("click", () => {

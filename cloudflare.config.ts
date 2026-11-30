@@ -149,6 +149,8 @@ export default defineConfig(() => ({
       // so it is worked out here instead — see updateRepo above.
       UPDATE_REPO: bindings.text(updateRepo()),
       TELEMETRY_ENDPOINT: bindings.text(""),
+      MAP_TILE_URL: bindings.text(""),
+      MAP_TILE_ATTRIBUTION: bindings.text(""),
       DEMO: bindings.text(""),
 
       // Secrets (APP_PASSWORD, ENCRYPTION_KEY, optional UPDATE_GITHUB_TOKEN)

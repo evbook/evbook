@@ -1,6 +1,7 @@
 /** DTOs shared between the Worker API and the SPA. */
 
 import type { CurrencyCode } from "./currency";
+import type { MapTiles } from "./mapTiles";
 import type { NumberRange, TimeSpan } from "./uncertainty";
 import type { SurveyConfig, TelemetryLevel } from "./telemetry";
 import type { ReleaseChannel } from "./version";
@@ -23,6 +24,11 @@ export interface SessionInfo {
   notices?: AccountNotice[];
   /** Fixture data, no real car behind it — the shell shows a Demo badge. */
   demo?: boolean;
+  /**
+   * The owner's own map tiles (`MAP_TILE_URL`); absent means OpenStreetMap's.
+   * Only for a signed-in session, since the URL may carry the provider's key.
+   */
+  mapTiles?: MapTiles;
   /** What the first-run screen needs to say; present only while `setupRequired`. */
   setup?: SetupInfo;
 }

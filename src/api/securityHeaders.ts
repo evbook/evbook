@@ -24,7 +24,11 @@ export const THEME_SCRIPT_HASH = "'sha256-8ylCZ7WTQOulbf1lOLwYPZudXZlkI9aF1Lk18P
  *   sees the instance's origin and never a page's path.
  * - The full Content-Security-Policy is report-only for now: the browser
  *   console names what it would block, and the map tile hosts and inline
- *   styles it needs can be confirmed before it is enforced.
+ *   styles it needs can be confirmed before it is enforced. The tile host is
+ *   in `connect-src` as well as `img-src` because the service worker fetches
+ *   tiles itself (app/sw.js). An owner's own `MAP_TILE_URL` host is not in
+ *   either: `_headers` is a static file, so enforcing this policy needs the
+ *   SPA's headers to come from the Worker, or that host to be added by hand.
  * - Hono's other defaults are off on purpose: HSTS belongs to whoever
  *   terminates TLS, and the cross-origin isolation headers change behaviour
  *   that nothing here has been tested against.
@@ -38,10 +42,9 @@ const common = secureHeaders({
     defaultSrc: ["'self'"],
     scriptSrc: ["'self'", THEME_SCRIPT_HASH],
     styleSrc: ["'self'", "'unsafe-inline'"],
-    // The bare host too: it is the one OSM's tile policy asks for, and the
-    // a/b/c subdomains the maps use today may be withdrawn.
-    imgSrc: ["'self'", "data:", "blob:", "https://tile.openstreetmap.org", "https://*.tile.openstreetmap.org"],
-    connectSrc: ["'self'"],
+    // The bare host OSM's tile policy asks for (shared/mapTiles.ts).
+    imgSrc: ["'self'", "data:", "blob:", "https://tile.openstreetmap.org"],
+    connectSrc: ["'self'", "https://tile.openstreetmap.org"],
     fontSrc: ["'self'"],
     manifestSrc: ["'self'"],
     workerSrc: ["'self'"],

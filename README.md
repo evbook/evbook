@@ -351,7 +351,9 @@ integration surface.
 **Where does my data go?**
 Into your own database, and nowhere else to be kept. To do its job the instance
 talks to Tesla, to OpenStreetMap and Open-Meteo (to turn coordinates into
-addresses and elevation) and to GitHub (the update check). Telemetry to the
+addresses and elevation) and to GitHub (the update check). Your browser loads
+the map tiles from OpenStreetMap, or from the provider you set in
+`MAP_TILE_URL`. Telemetry to the
 project is opt-in and off by default, and
 [docs/telemetry.md](./docs/telemetry.md) lists exactly what each level would
 send — never the VIN, a location or a credential.

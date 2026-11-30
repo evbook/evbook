@@ -23,3 +23,18 @@ export function registerServiceWorker() {
     void navigator.serviceWorker.register("/sw.js").catch(() => {});
   });
 }
+
+/**
+ * Empties the service worker's map-tile cache (`sw.js`), on sign-out: which
+ * parts of the map were looked at is something read while signed in. By prefix,
+ * so a later `evbook-tiles-v2` is covered too. Best effort — `caches` is
+ * missing on plain http and a failure leaves only map pictures behind.
+ */
+export async function clearTileCache() {
+  try {
+    if (!("caches" in self)) return;
+    for (const key of await caches.keys()) if (key.startsWith("evbook-tiles")) await caches.delete(key);
+  } catch {
+    // Nothing to do about it.
+  }
+}
