@@ -222,5 +222,16 @@ export const MIGRATIONS: readonly BundledMigration[] = [
       "CREATE INDEX IF NOT EXISTS charging_processes_address_id ON charging_processes (address_id) WHERE address_id IS NOT NULL",
       "CREATE INDEX IF NOT EXISTS addresses_latitude_longitude ON addresses (latitude, longitude)"
     ]
+  },
+  {
+    "name": "0019_address_tried_at.sql",
+    "statements": [
+      "ALTER TABLE drives ADD COLUMN address_tried_at INTEGER",
+      "ALTER TABLE charging_processes ADD COLUMN address_tried_at INTEGER",
+      "DROP INDEX IF EXISTS drives_missing_address",
+      "CREATE INDEX drives_missing_address ON drives (address_tried_at, start_date_at DESC)\n  WHERE end_date_at IS NOT NULL AND (start_address_id IS NULL OR end_address_id IS NULL)",
+      "DROP INDEX IF EXISTS charging_processes_missing_address",
+      "CREATE INDEX charging_processes_missing_address ON charging_processes (address_tried_at, start_date_at DESC)\n  WHERE address_id IS NULL"
+    ]
   }
 ];
