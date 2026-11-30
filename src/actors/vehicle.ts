@@ -1,11 +1,8 @@
 import {
   BLOCKER_MESSAGES,
   INTERVALS,
-  PENDING_ID,
   canFallAsleep,
   handle,
-  quietReadings,
-  resolvePendingId,
   stateLabel,
   type CarSettingsLike,
   type Decision,
@@ -13,13 +10,8 @@ import {
   type FsmEvent,
   type FsmState,
 } from "../core/fsm";
-import {
-  createPosition,
-  createTyreReading,
-  snapshotDate,
-  type PositionAttrs,
-  type VehicleData,
-} from "../core/tesla/payload";
+import { createPosition, createTyreReading, type VehicleData } from "../core/tesla/payload";
+import { applyDecision, type BufferedPosition, type WritePolicy } from "../core/effects";
 import { Repo } from "../db/repo";
 import { buildSummary } from "./carSummary";
 import { pollerFor } from "./pollers";
@@ -98,11 +90,6 @@ interface CarRow {
 interface Pace {
   delayMs?: number;
   minDelayMs?: number;
-}
-
-interface BufferedPosition {
-  driveId: number | null;
-  attrs: PositionAttrs;
 }
 
 /**
@@ -506,28 +493,13 @@ export class VehicleActor {
     opts: Pace & { defer?: boolean } = {},
   ): Promise<FsmData> {
     const repo = this.repo(carId);
-    const now = Date.now();
-    const openedId = await this.executeEffects(repo, decision, data);
-
-    let nextState = decision.next;
-    if (openedId !== null) nextState = resolvePendingId(nextState, openedId);
-
-    // A stale payload the reducer discarded is not a reading: nothing learnt from it.
-    const seen = decision.discarded ? null : event;
-    const isVehicleData = seen?.type === "vehicle_data";
-    const next: FsmData = {
-      state: nextState,
-      lastUsedAt: decision.resetLastUsed ? now : data.lastUsedAt,
-      lastStateChangeAt: decision.stateChanged ? now : data.lastStateChangeAt,
-      lastResponse: isVehicleData ? seen.data : data.lastResponse,
-      onlineProbeStreak: this.nextProbeStreak(data, seen),
-      ...quietReadings(data, seen, now),
-    };
+    const { next } = await applyDecision(repo, this.writePolicy(repo), data, decision, event, Date.now());
     await this.storage.put("fsm", next);
 
-    if (isVehicleData) {
-      await this.maybeStorePositionHeartbeat(repo, next, seen.data);
-      await this.maybeStoreTyreReading(repo, seen.data);
+    // A stale payload the reducer discarded is not a reading: nothing learnt from it.
+    if (!decision.discarded && event?.type === "vehicle_data") {
+      await this.maybeStorePositionHeartbeat(repo, next, event.data);
+      await this.maybeStoreTyreReading(repo, event.data);
     }
 
     if (!opts.defer) {
@@ -540,85 +512,17 @@ export class VehicleActor {
     return next;
   }
 
-  private nextProbeStreak(data: FsmData, event: FsmEvent | null): number {
-    if (!event) return data.onlineProbeStreak;
-    if (event.type === "vehicle_data") return 0;
-    if (event.type === "probe") {
-      return event.state === "online" ? data.onlineProbeStreak + 1 : 0;
-    }
-    return data.onlineProbeStreak;
-  }
-
   /**
-   * Executes effects in order. Position inserts are buffered so a 2.5 s drive
-   * loop does not hit D1 on every tick; any other effect flushes first so it
-   * observes a consistent set of rows.
+   * How live logging writes (core/effects.ts): with the spans polling leaves,
+   * positions buffered in this actor's storage, the reducer's log on the console.
    */
-  private async executeEffects(repo: Repo, decision: Decision, data: FsmData): Promise<number | null> {
-    let openedId: number | null = null;
-    const effects = decision.effects;
-
-    for (let i = 0; i < effects.length; i++) {
-      const effect = effects[i]!;
-      if (effect.type === "insert_position") {
-        const driveId = effect.driveId === PENDING_ID ? openedId : effect.driveId;
-        await this.pushBuffer({ driveId, attrs: effect.attrs });
-        continue;
-      }
-
-      // Any non-position effect must observe a consistent set of rows.
-      await this.flushBuffer(repo, true);
-
-      switch (effect.type) {
-        case "start_state":
-          await repo.startState(effect.state, effect.at);
-          break;
-        case "update_car":
-          await repo.updateCar(effect.attrs);
-          break;
-        case "open_drive":
-          openedId = await repo.openDrive(effect.at, effect.attrs, effect.quietAt);
-          break;
-        case "close_drive":
-          await repo.closeDrive(effect.driveId, effect.seenAt);
-          break;
-        case "open_charging_process": {
-          // The session's first sample goes in with it (Repo.openChargingProcess).
-          const next = effects[i + 1];
-          const first = next?.type === "insert_charge" && next.cprocId === PENDING_ID ? next.attrs : undefined;
-          openedId = await repo.openChargingProcess(effect.at, effect.position, effect.quietAt, first);
-          if (first) i++;
-          break;
-        }
-        case "insert_charge": {
-          const cprocId = effect.cprocId === PENDING_ID ? openedId : effect.cprocId;
-          if (cprocId !== null) await repo.insertCharges(cprocId, [effect.attrs]);
-          break;
-        }
-        case "complete_charging_process":
-          await repo.completeChargingProcess(effect.cprocId, effect.seenAt);
-          break;
-        case "open_update":
-          openedId = await repo.openUpdate(effect.at);
-          break;
-        case "finish_update":
-          await repo.finishUpdate(effect.updateId, effect.version, effect.at);
-          break;
-        case "cancel_update":
-          await repo.cancelUpdate(effect.updateId);
-          break;
-        case "synthesize_charging_process": {
-          const at = data.lastResponse ? snapshotDate(data.lastResponse) : Date.now();
-          await repo.synthesizeChargingProcess(effect.position, effect.charges, at);
-          break;
-        }
-        case "log":
-          console.log(`[car] ${effect.message}`);
-          break;
-      }
-    }
-
-    return openedId;
+  private writePolicy(repo: Repo): WritePolicy {
+    return {
+      spans: true,
+      position: (row) => this.pushBuffer(row),
+      flush: () => this.flushBuffer(repo, true),
+      log: (message) => console.log(`[car] ${message}`),
+    };
   }
 
   // ---- position write buffer ----

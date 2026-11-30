@@ -40,9 +40,12 @@ one process behind per-actor mutexes, the database is `node:sqlite` and blobs
 are plain files. Adding a host means implementing those ports, not touching
 the app.
 
-The same reducer is what replays an imported history, so a drive logged live and
-a drive imported from another service are cut and aggregated by identical
-rules — [import.md](./import.md) has that pipeline.
+The same reducer is what replays an imported history, and its effects are
+written by the same executor ([`src/core/effects.ts`](../src/core/effects.ts)),
+so a drive logged live and a drive imported from another service are cut and
+aggregated by identical rules. What live logging and replay do differently
+(time spans, where positions are buffered) is a field of each one's write
+policy there. [import.md](./import.md) has that pipeline.
 
 ---
 
@@ -928,6 +931,7 @@ evbook/
       node/                   # node:sqlite, actor runtime, blobs, cron, server
     core/
       fsm.ts                  # pure transition function
+      effects.ts              # writes the FSM's effects, for live logging and replay alike
       tesla/                  # Owner API client, payload schemas, JWT issuer
       provider/               # what every polled provider shares: charge session, fingerprint
       volvo/                  # Volvo API client, Volvo ID OAuth, normalizer, pacing
