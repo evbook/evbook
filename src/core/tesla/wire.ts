@@ -3,7 +3,7 @@ import { z } from "zod";
 /**
  * Shape of Tesla's `vehicle_data` payload. Field names are kept exactly as the
  * API sends them so recorded API responses can be used verbatim as test
- * fixtures, and so the mapping code below reads like TeslaMate's.
+ * fixtures.
  * Unknown keys are stripped; every known field is optional and nullable.
  */
 

@@ -1,8 +1,4 @@
-/**
- * Charge-session energy derivations — ports of TeslaMate's log.ex
- * `calculate_energy_used/1` and `determine_phases/1`. Computed in TS rather
- * than SQL because the phase-correction logic is branch-heavy.
- */
+/** Charge-session energy derivations. */
 
 export interface ChargeSample {
   date_at: number;
@@ -17,7 +13,7 @@ export interface ChargeSample {
 /**
  * Determine the effective phase count. Requires more than 15 samples; compares
  * the power implied by current x voltage against the reported phase count and
- * applies TeslaMate's sqrt(3) voltage correction or integer phase correction.
+ * applies a voltage or phase correction.
  * Returns null when inconclusive, which makes energy fall back to charger_power.
  */
 export function determinePhases(samples: ChargeSample[]): number | null {
@@ -58,7 +54,7 @@ export function determinePhases(samples: ChargeSample[]): number | null {
  * session, or a phase count that does not fit the power), or the sample has no
  * phase count, current or voltage, the sample's charger_power is used — the
  * reported phase count alone doubles a US split-phase session that says 2.
- * Negative contributions are dropped, as in TeslaMate. A sample with no power
+ * Negative contributions are dropped. A sample with no power
  * to go by adds nothing, and a session with none is null: unmeasured, which is
  * not the same as having drawn 0 kWh.
  */

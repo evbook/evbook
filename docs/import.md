@@ -89,8 +89,8 @@ would have returned, and those payloads then go through the **same state machine
 and the same write layer the live logger uses**:
 
 ```
-export.zip ─► adapter ─► vehicle_data snapshots ─► core/fsm.ts ─► Repo ─► D1
-              (vendor)     (Tesla's own shape)     (unchanged)  (unchanged)
+export.zip ─► adapter ─► vehicle_data snapshots ─► state machine ─► Repo ─► D1
+              (vendor)     (Tesla's own shape)       (unchanged)    (unchanged)
 ```
 
 So an imported drive is closed by the same rule as a logged one, energy and cost
@@ -99,18 +99,18 @@ and nothing in the UI or the API needs to know where a row came from.
 
 Two things stand in for what an export cannot carry:
 
-- **Time is data time.** The reducer's `now` is the sample's own timestamp, so
+- **Time is data time.** The state machine's clock is the sample's own timestamp, so
   the sleep and drive-timeout rules measure the car's clock.
 - **Gaps mean sleep.** A vendor only writes rows while it can reach the car, so a
   gap of 15 minutes or more is replayed as the probe result the logger would have
   seen — which is what ends an open drive or charging session and fills in the
   `asleep` stretches of the timeline.
 
-The reducer's polling schedule is honoured too: while suspended it asks to be
-called back in 21 minutes, so a sample every ten seconds does not turn into a
-position row every ten seconds. Samples that change something the reducer
-switches on — shift state, charging state, a software update — are always
-dispatched, so no transition is thinned away.
+The state machine's polling schedule is honoured too: a car left to fall
+asleep is not read again for 21 minutes, so a sample every ten seconds does not
+turn into a position row every ten seconds. Samples that change something the
+state machine depends on — shift state, charging state, a software update — are
+always replayed, so no transition is thinned away.
 
 ### Why the app version runs in slices
 
@@ -121,7 +121,7 @@ Cloudflare, the same class over SQLite-backed storage on Node) and the replay
 advances on alarms: each tick spends a fixed budget of calls, records where it
 got to, and re-arms.
 
-That works because the replay's state is plain data — the same `FsmData` the live
+That works because the replay's state is plain data — like the state the live
 logger already persists between polls — so stopping and resuming is safe. The
 adapter cooperates by tracking a charging session's energy from wherever the
 session started, not from wherever reading resumed, and

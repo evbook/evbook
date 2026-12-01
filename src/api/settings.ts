@@ -33,7 +33,7 @@ const GlobalPatch = z.object({
 
 const CarPatch = z.object({
   enabled: z.boolean().optional(),
-  // Bounds mirror TeslaMate's selects; suspend_min below ~12 keeps cars awake.
+  // Bounds match the settings page's selects; suspend_min below ~12 keeps cars awake.
   suspendMin: z.number().int().min(12).max(90).optional(),
   suspendAfterIdleMin: z.number().int().min(3).max(60).optional(),
   reqNotUnlocked: z.boolean().optional(),

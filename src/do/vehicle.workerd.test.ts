@@ -426,7 +426,7 @@ describe("VehicleDO polling loop", () => {
     const calls = mockTesla([{ status: 408, body: '{"error":"vehicle unavailable:"}' }, { probe: "asleep" }]);
     await alarmNow();
     expect(calls).toHaveLength(2);
-    // online -> asleep routes through `start` so the next poll opens a state row.
+    // The first tick leaves an intermediate state; the next poll opens the state row.
     expect(await fsmState()).toBe("start");
 
     await alarmNow();

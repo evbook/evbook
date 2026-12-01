@@ -4,8 +4,7 @@
  * The logger records online/asleep/offline in `states`, and records driving,
  * charging and updating separately as drives, charging processes and updates.
  * A reader wants one band, so the overlays are punched into the base states
- * here: this is the replacement for TeslaMate's state-timeline panel, which does
- * the same union in SQL.
+ * here.
  *
  * Kept pure and free of SQL so the precedence rules are testable directly.
  */

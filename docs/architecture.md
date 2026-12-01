@@ -24,9 +24,7 @@ Browser (React SPA) ──► Hono app ──► SQL database (D1 / node:sqlite)
 
 One actor per car runs the state machine, buffers position writes and flushes
 them in batches, so a 2.5-second drive loop costs about two database writes a
-minute. The reducer in [`src/core/fsm.ts`](../src/core/fsm.ts) is pure —
-`(state, event) → {next, effects}` — which is what makes its scenarios
-portable as unit tests.
+minute.
 
 The hosting provider is a layer, not the architecture. The actors in
 [`src/actors/`](../src/actors/) are plain classes over small ports declared in
@@ -40,12 +38,9 @@ one process behind per-actor mutexes, the database is `node:sqlite` and blobs
 are plain files. Adding a host means implementing those ports, not touching
 the app.
 
-The same reducer is what replays an imported history, and its effects are
-written by the same executor ([`src/core/effects.ts`](../src/core/effects.ts)),
-so a drive logged live and a drive imported from another service are cut and
-aggregated by identical rules. What live logging and replay do differently
-(time spans, where positions are buffered) is a field of each one's write
-policy there. [import.md](./import.md) has that pipeline.
+The same state machine and the same writes replay an imported history, so a
+drive logged live and a drive imported from another service are cut and
+aggregated by identical rules. [import.md](./import.md) has that pipeline.
 
 ---
 
@@ -88,7 +83,7 @@ to keep a car or two inside its allowances.
                      │   · alarm while driving/charging/waking        │
                      │   · runs the car's poller (Owner API, …)       │
                      │   · buffers positions, flushes batched         │
-                     │   · own storage: FSM state, token cache, buffer│
+                     │   · own storage: state, token cache, buffer    │
                      │  AuthDO (singleton)   ImportDO (singleton)     │
                      │                                                │
                      │  Cron (every minute): poll clock for idle cars │
@@ -104,19 +99,18 @@ to keep a car or two inside its allowances.
 - **App (stateless)**: serves the SPA, authenticates (session cookie vs
   `APP_PASSWORD`), answers all read queries straight from the database, and
   proxies live-state requests and commands to the car's actor.
-- **VehicleActor (stateful)**: the port of TeslaMate's per-car `GenStateMachine`.
-  Holds its working state (FSM state, last response, write buffer, breaker
-  counters, a cached access token) in its own storage so eviction is harmless,
-  and writes rows to the database. It polls on one of two clocks — its own
+- **VehicleActor (stateful)**: one per car, running its state machine.
+  Holds its working state (the state machine's, the write buffer, a cached
+  access token) in its own storage so eviction is harmless, and writes rows to
+  the database. It polls on one of two clocks — its own
   alarm while a short cadence is needed, the cron otherwise (§3.9).
 - **AuthActor (one per account)**: the original Tesla account is the
   instance named `default`; each further Tesla account added in Settings is
   another instance under its own name, and the Volvo ID connection is the
   instance named `volvo`, whose body is `VolvoAuthActor` (§5.1). The account a
   car is read through is `cars.account`. The original account owns the Tesla token pair and the refresh schedule
-  (one refresh timer for the whole account, like TeslaMate's `Api` GenServer +
-  ETS). Vehicle actors fetch a token from it and cache it in their own storage
-  for up to 15 minutes, encrypted, so a poll does not wake a second object.
+  (one refresh timer for the whole account). Vehicle actors fetch a token from
+  it and cache it in their own storage for up to 15 minutes, encrypted, so a poll does not wake a second object.
 - **ImportActor (singleton)**: runs one history import at a time, advancing on
   its alarm a slice per tick so the work survives any single request's limits
   (§8.1).
@@ -158,32 +152,28 @@ Considered: keep all data in each vehicle actor's own SQLite storage.
 - Tooling: `wrangler d1` console, exports and Time Travel on Cloudflare; a
   single file to copy on Node.
 - D1's lack of interactive transactions is acceptable: every multi-statement
-  write in TeslaMate (drive close, charge complete, geofence re-apply) maps to a
-  `batch()` (atomic on both hosts) or a single statement with subqueries.
-- The actor still uses its **own** storage for hot, transient state (FSM state,
-  position write buffer), so the database sees batched, low-rate writes.
+  write (drive close, charge complete, geofence re-apply) maps to a `batch()`
+  (atomic on both hosts) or a single statement with subqueries.
+- The actor still uses its **own** storage for hot, transient state (the state
+  machine's, the position write buffer), so the database sees batched, low-rate
+  writes.
 
 ### 3.2 Polling, not streaming
 
-EVBook ports TeslaMate's `use_streaming_api: false` mode, which is a complete,
-proven configuration. The streaming WebSocket (1 Hz, and the MCU2
-`pre_online_check` fake-wake filter) is not used: an outbound WebSocket keeps a
-Durable Object awake continuously (client sockets don't hibernate), which costs
-duration around the clock and complicates the FSM. Consequences:
+EVBook polls the Owner API and does not use Tesla's streaming WebSocket: an
+outbound WebSocket keeps a Durable Object awake continuously (client sockets
+don't hibernate), which costs duration around the clock. Consequences:
 
-- Drive fidelity is 2.5 s samples instead of 1 Hz (identical to TeslaMate
-  non-streaming).
+- Drive fidelity is 2.5 s samples instead of 1 Hz.
 - A parked or sleeping car is probed once a minute, and a wake needs a second
   probe 15 s later before data is fetched (below), so the first stretch of a
   drive is not sampled. The drive's origin is reconstructed afterwards from the
   last parked position when the odometer confirms the gap
   ([`src/core/driveOrigin.ts`](../src/core/driveOrigin.ts)).
 - MCU2 hourly fake-online blips: `vehicle_data` is **not** called on the first
-  "online" probe after asleep/offline; two consecutive online probes
-  (`INTERVALS.wakeConfirm`, 15 s apart) are required. A suspended car, already
-  known to be awake, is probed and then fetched. This deviates from TeslaMate
-  deliberately — cheaper than the stream-based probe, and it errs on the side of
-  never waking the car.
+  "online" probe after asleep/offline; two consecutive online probes, 15 s
+  apart, are required. A car that is falling asleep, already known to be awake,
+  is probed and then fetched. This errs on the side of never waking the car.
 
 ### 3.3 Time, numbers, units
 
@@ -206,20 +196,15 @@ duration around the clock and complicates the FSM. Consequences:
   is a display label — switching it relabels history, it never converts.
   `money()`/`rate()` in `app/lib/format.ts` are the only places a figure
   acquires a symbol.
-- **Units**: store SI (km, °C, bar, kW, kWh) at write time exactly like
-  TeslaMate (`src/core/convert.ts` ports its `Convert` module — mph→km/h,
-  miles→km with `0.62137119223733`, °F↔°C, psi↔bar). All display conversion
-  happens in the front-end from user settings.
+- **Units**: store SI (km, °C, bar, kW, kWh) at write time. All display
+  conversion happens in the front-end from user settings.
 
-### 3.4 Geofence matching without `earthdistance`
+### 3.4 Geofence matching in TypeScript
 
-[`shared/geofence.ts`](../shared/geofence.ts) ports
-`within_geofence?` as a bounding-box prefilter (box derived from the radius in
-metres-per-degree at the geofence's latitude) plus an exact haversine test in
-TS; the nearest match wins. Geofence counts are tiny, so even a full scan per
-lookup is fine — correctness over cleverness. Editing a geofence re-applies
-matches to drives and charges in batches (TeslaMate's known alias bug in
-`apply_geofence` is not replicated).
+[`shared/geofence.ts`](../shared/geofence.ts) matches a point to the nearest
+geofence whose radius contains it, in TS rather than SQL. Geofence counts are
+tiny, so even a full scan per lookup is fine — correctness over cleverness.
+Editing a geofence re-applies matches to drives and charges in batches.
 
 ### 3.5 Secrets & token storage
 
@@ -268,19 +253,19 @@ matches to drives and charges in batches (TeslaMate's known alias bug in
 
 ### 3.6 Write-volume budget
 
-From TeslaMate's measured write patterns (polling mode):
+Expected write volume while polling:
 
 | Situation | Rows/min | Notes |
 |---|---|---|
 | Driving | ~24 positions | 2.5 s poll |
-| Charging | 3–12 charges + ~0.2 positions | poll = clamp(round(250/kW), 5..20) s |
-| Online idle | ~0.2 positions | 5-min position heartbeat |
-| Asleep/suspended | ~0 | state probes only, no rows |
+| Charging | 3–12 charges + ~0.2 positions | poll every 5–20 s |
+| Online idle | ~0.2 positions | a position every 5 min |
+| Asleep / falling asleep | ~0 | state probes only, no rows |
 
 Worst realistic day (4 h driving + 2 h DC charging): ≈ 7,500 rows — well inside
 D1's free allowance. The vehicle actor buffers position rows in its own storage
-and flushes them in batches of ≤ 25 rows / ≤ 30 s (any non-position effect, such
-as a drive close, forces a flush first), so the database sees ~2 writes/min while
+and flushes them in batches of ≤ 25 rows / ≤ 30 s (any other write, such as a
+drive close, flushes the buffer first), so the database sees ~2 writes/min while
 driving. **The buffer means a crashed actor loses ≤ 30 s of positions —
 acceptable.**
 
@@ -372,7 +357,7 @@ clock per poll:
   and write `cars.next_due_at` one minute past it as a watchdog. That write is
   skipped while the stored value is within 30 s, so a 2.5 s loop does not write
   to the database every tick.
-- **60 s or more** (asleep, offline, suspended, backed off): write any buffered
+- **60 s or more** (asleep, offline, falling asleep, backed off): write any buffered
   positions, delete the alarm and write the exact deadline to
   `cars.next_due_at`. The object is evicted and costs nothing until the cron
   calls `pollDue`.
@@ -383,9 +368,8 @@ a run does not wait a whole extra minute. `pollDue` declines when a live alarm i
 due within the minute, so a healthy fast loop is never polled twice, and when
 the deadline it stored has moved past the cron's reach since the cron read it
 (a tick queued ahead of it went asleep or backed off); a lost alarm is picked
-up by the watchdog deadline. This is why the asleep cadence is
-60 s rather than TeslaMate's 30 s: it is what lets a parked car live entirely on
-the cron.
+up by the watchdog deadline. This is why a sleeping car is probed every 60 s:
+it is what lets a parked car live entirely on the cron.
 
 The same concern drives `withDeadline` ([`src/core/deadline.ts`](../src/core/deadline.ts)):
 `AbortSignal.timeout()` leaves its timer pending after the response arrives,
@@ -424,8 +408,7 @@ migration 0006):
   next. `start_date_at`/`end_date_at` stay the best point estimate (sorting,
   timelines). A span exists only where something went unseen: a drive whose
   odometer had already moved at its first sample (its start lies between the
-  last reading that showed the car not driving — kept by the state machine as
-  `notDrivingAt` — and that sample), a session already under way at its first
+  last reading that showed the car not driving and that sample), a session already under way at its first
   sample, an end found by a probe rather than a sample. The UI collapses spans
   of two minutes or less into one time and shows the rest as "06:55–07:01",
   durations as "38–45 min".
@@ -459,8 +442,8 @@ downstream knows the difference. In the vehicle actor, `cars.provider` picks
 the fetch: the Owner API, or a Volvo pass (`src/actors/volvoPoll.ts`) that reads
 whichever Volvo endpoints are due, keeps every answer raw in `provider_snapshots`,
 folds them into a running view where unknown is never zero, and returns a
-snapshot plus its next due time. The reducer's cadence is overridden by Volvo's
-quota-paced one, never below the cron's minute, so a Volvo car keeps no alarm.
+snapshot plus its next due time. The state machine's cadence is overridden by
+Volvo's quota-paced one, never below the cron's minute, so a Volvo car keeps no alarm.
 Charge energy is integrated from the reported power. Everything Volvo does not
 report stays null. Volvo judges which markets it serves by the caller's
 address, and a Worker's geolocates to the US, so on Cloudflare the API calls
@@ -514,9 +497,8 @@ Helpers more than one provider's normalizer or client needs also live there:
 
 ## 4. Data model
 
-Kept deliberately close to TeslaMate's names and semantics (its schema is a
-de-facto public API, and it eases importing). Foreign keys are enforced on both
-hosts. The authoritative schema is `migrations/`; this is the shape:
+Foreign keys are enforced on both hosts. The authoritative schema is
+`migrations/`; this is the shape:
 
 ```sql
 cars(id, eid UNIQUE, vid UNIQUE, vin UNIQUE NOT NULL, name, model, trim_badging,
@@ -621,100 +603,48 @@ login_failures(client PK, failures, last_at, locked_until)  -- sign-in attempts 
                                                             -- (IPv6 by /64), or '*'
 ```
 
-Deviations from TeslaMate (intentional): epoch-ms timestamps; cost in integer
-cents; no `display_priority`, no dead `addresses.geofence_id`, no import tables
-(an import's working state lives in its actor), no `private` schema, no
-`ascent`/`descent` columns.
+Choices worth knowing: epoch-ms timestamps; cost in integer cents; no import
+working tables (an import's working state lives in its actor).
 
 ## 5. Vehicle state machine
 
-The FSM is a port of TeslaMate's `vehicles/vehicle.ex` in polling mode. The
-reducer returns a `Decision` — effects, next state, seconds until the next fetch,
-and whether to re-handle the same payload in the new state (TeslaMate's
-`:next_event`). The actor executes the effects, persists the result and
-schedules the next poll (§3.9). Persisted after every transition:
-`{state, lastUsedAt, lastStateChangeAt, lastResponse, onlineProbeStreak}`; the
-write buffer, breaker counters, token cache, last error and poll deadline are
-separate keys in the same storage.
+Each car's actor runs a state machine over what its poller reads. It tells
+apart a car that is asleep, offline, online, driving, charging or installing a
+software update; opens and closes drives, charging sessions and update
+records; keeps the `states` rows (online / asleep / offline, at most one open
+row per car); and decides when to read the car next — every few seconds while
+it drives or charges, less often while it is awake and idle, once a minute
+while it sleeps (§3.9). A location is also kept every 5 minutes while the car
+is online or charging.
 
-States: `start`, `asleep`, `offline`, `online`, `driving` (sub-states
-available / unavailable / offline), `charging`, `updating`, `suspended`
-(reported to the UI as `falling_asleep`).
+It never wakes a sleeping car to find out what it is doing (§3.2), and it lets
+an idle car fall asleep: once the car has been idle for
+`suspend_after_idle_min` minutes (default 15) and nothing keeps it awake, it
+stops reading data for `suspend_min` minutes (default 21) and only probes.
+Whatever keeps the car awake (someone in it, climate, sentry mode, an open
+door, …) is shown on the car card as `sleepBlocker`. The owner can also
+suspend and resume logging by hand.
 
-### Polling intervals
+API errors back off, and repeated failures pause polling for a while. A
+refused token asks the auth actor for a fresh one; after repeated refusals the
+tokens are dropped and the UI asks for a new sign-in. Disabling a car in
+settings takes it off both clocks.
 
-| State | Next poll | Fetch |
-|---|---|---|
-| `asleep` / `offline` | 60 s steady (after a resume: 1 s doubling to 60 s) | cheap probe `GET /vehicles/{id}`; on "online" apply the §3.2 double-probe rule (second probe after 15 s), then `vehicle_data` |
-| `online` (idle) | 15 s | `vehicle_data` |
-| `online`, sentry / preconditioning / dog mode | 30 s | `vehicle_data` |
-| `online`, any other sleep blocker | 15 s | `vehicle_data` |
-| `driving` | 2.5 s | `vehicle_data` |
-| `charging` | clamp(round(250 / kW), 5..20) s; 5 s if power ≤ 0/unknown | `vehicle_data` |
-| `updating` | 15 s | `vehicle_data` |
-| `suspended` | `suspend_min` minutes (default 21) | probe, then `vehicle_data` if online |
-| driving, unreachable (fewer than 15 probes) | 5 s | `vehicle_data`, falling back to the probe |
-| driving, offline | 60 s | `vehicle_data`, falling back to the probe |
-| after transient API error | driving 10 s / charging 15 s / online 20 s / else 60 s | — |
-| 429 | `retry-after` header, default 300 s | — |
-| `EXCEEDED_LIMIT` (403) | 900 s | — |
-
-A 5-minute "position heartbeat" while online or charging is tracked as a
-stored `nextHeartbeatAt` checked inside the poll, since each actor has a single
-alarm.
-
-### Transition rules (condensed, from TeslaMate)
-
-- On `vehicle_data` while online, evaluate in order:
-  1. `software_update.status == "installing"` → `updating`
-  2. `shift_state ∈ {D,N,R}` → open drive (insert first position) → `driving`
-  3. `charging_state ∈ {Starting,Charging}` → open charging process (resolve
-     address + geofence, snapshot position, insert first charge row) → `charging`
-  4. else → try to suspend
-- `driving` + shift `P`/`nil` → final position → close drive (§6.1) → re-evaluate.
-- `driving` + unreachable: 15 probes at 5 s → driving/offline; ≥ 15 min offline →
-  close the drive as timed out. Back online: ideal range gained by more than 5
-  (in the API's miles, as TeslaMate compares) after ≥ 5 min → close the drive and
-  synthesize a charge session from the two snapshots; ≥ 15 min without a gain →
-  close the drive; else resume it.
-- `charging` + charging_state leaves {Starting,Charging} → final charge row +
-  position → complete charging process (§6.2, §6.3) → re-evaluate same payload.
-- `charging`/`driving` + asleep → complete/close → `start`.
-- `updating`: `installing` → wait; `available` → cancel update → re-evaluate;
-  else → finish update (record version) → re-evaluate.
-- Suspend is allowed only when idle ≥ `suspend_after_idle_min` (15) **and** no
-  blocker: user present → preconditioning → dog mode → sentry → update
-  downloading (<100%) → any door/trunk open → unlocked (only if
-  `req_not_unlocked`) → power > 0. The blocker is surfaced to the UI as
-  `sleepBlocker`. "Unlocked" is the one blocker that does not reset the idle timer.
-- `suspended` + probe "asleep"/"offline" → transition and record a state row.
-- Stale payloads (`drive_state.timestamp` older than the last processed) are
-  discarded and refetched after 2 s.
-- States table: any online↔asleep↔offline transition goes through `start`, which
-  closes the open `states` row and opens a new one (the partial unique index
-  enforces the invariant).
-- Circuit breakers (a simplified `:fuse` port, counters in actor storage):
-  generic API errors ≥ 3 in 10 min → pause 5 min; `vehicle_not_found` ≥ 8 in
-  20 min → pause 10 min.
-- `unauthorized`: drop the cached token and ask the auth actor to force a
-  refresh (retry in 5 s if it worked, 5 min if not). The auth actor retries a
-  failed refresh every 5 min and, after 5 consecutive `unauthorized` refreshes,
-  deletes the tokens; the UI then asks for a new sign-in.
-- Disabling a car in settings takes it off both clocks.
+The rules themselves live in the state machine module and its tests.
 
 ### User commands
 
 Two Owner API commands work without the signed command protocol, and the car
 card offers both: **wake** (`POST /cars/:id/wake`, the one place EVBook
-deliberately wakes the car; it credits the fake-wake streak so the next poll
-fetches data) and **send destination** (`POST /cars/:id/navigation`, which
+deliberately wakes the car; the next poll then fetches data without waiting
+for a second probe) and **send destination** (`POST /cars/:id/navigation`, which
 refuses rather than wakes a sleeping car).
 
 ### 5.1 Volvo
 
-A Volvo car goes through the same reducer with a `vehicle_data` event on every
-pass and never a probe: Volvo reports no sleep, so the car is `online` (the
-reducer's "suspended" is shown as online too). Engine RUNNING is shift `D`,
+A Volvo car goes through the same state machine with a `vehicle_data` reading
+on every pass and never a probe: Volvo reports no sleep, so the car is `online`
+(falling asleep is shown as online too). Engine RUNNING is shift `D`,
 STOPPED is `P`; charging status CHARGING is `Charging`. The pass and its error
 reactions, the quota bucket and the Volvo ID token lifecycle are in
 [volvo.md](./volvo.md). `VolvoAuthActor` runs on the AuthDO class under the
@@ -744,9 +674,8 @@ other's. It sets no alarm. The key, the pace and the error reactions are in
 
 ### Tesla API client
 
-[`src/core/tesla/ownerapi.ts`](../src/core/tesla/ownerapi.ts), a port of
-TeslaMate's `lib/tesla_api`; payload schemas are in
-[`payload.ts`](../src/core/tesla/payload.ts).
+[`src/core/tesla/ownerapi.ts`](../src/core/tesla/ownerapi.ts); the payload
+schema is in [`wire.ts`](../src/core/tesla/wire.ts).
 
 - `GET /api/1/products` (vehicle discovery), `GET /api/1/vehicles/{id}` (cheap
   probe, never wakes, 10 s timeout), `GET /api/1/vehicles/{id}/vehicle_data?endpoints=charge_state;climate_state;closures_state;drive_state;gui_settings;location_data;vehicle_config;vehicle_state;vehicle_data_combo`
@@ -757,37 +686,29 @@ TeslaMate's `lib/tesla_api`; payload schemas are in
   `auth.tesla.com` and `auth.tesla.cn`; any other host falls back to the global
   issuer, at sign-in and again at every refresh. Both can be overridden:
   `TESLA_AUTH_ISSUER`, `TESLA_API_HOST`.
-- Error mapping as TeslaMate: 401→refresh, 404→not_found, 405→in_service,
-  408→asleep (fall back to the probe), 429→retry-after, 403 `EXCEEDED_LIMIT`→900 s,
-  504→timeout.
+- A 408 means the car is asleep, so the poller falls back to the probe; 429
+  carries `Retry-After`.
 - Token refresh: `POST {issuer}/token` with `grant_type=refresh_token`,
-  `client_id=ownerapi`, scope `openid email offline_access`; proactive refresh at
-  75% of `expires_in`, retry in 5 min on failure.
+  `client_id=ownerapi`, scope `openid email offline_access`, before the access
+  token expires.
 
 ## 6. Derived values
 
-1. **Drive close** (`Repo.closeDrive`): one SQL pass over the drive's positions
-   (window functions over an unbounded frame): distance = Δodometer, duration =
-   Δdate, start/end ranges, temperature averages, max speed/power. Guard: < 2
-   positions or distance < 0.01 km → delete the drive row. Then resolve start/end
-   geofence and address (Nominatim, best-effort; failures are retried by the
-   cron), and fill position elevations (below).
-2. **Charge complete**: aggregate the session's `charges` rows; energy added is
-   counter-reset safe; `fast_charger_type` is the modal value where power > 0.
-3. **`charge_energy_used`** ([`src/core/derive/energy.ts`](../src/core/derive/energy.ts)):
-   per-sample integration of `phases ? current × voltage × phases / 1000 : power`
-   over time. Phase determination needs > 15 samples and applies TeslaMate's √3
-   and rounding corrections; inconclusive → falls back to charger power. Done in
-   TS — clearer than SQL.
-4. **Car efficiency** (kWh/km): after each completed charge, bucket completed
-   charges by `round(energy_added / Δrange, precision)` for precision/threshold
-   pairs `[5,8], [4,5], [3,3], [2,2]`, filtered to sessions longer than 10 min that
-   ended at ≤ 95%; the most frequent bucket wins if seen ≥ threshold times.
-   Recomputed for all cars when `preferred_range` changes.
+1. **Drive close** (`Repo.closeDrive`): the drive's totals (distance, duration,
+   ranges, temperatures, peaks) come from its positions, and a drive too short
+   to be one is discarded. Then start/end geofence and address are resolved
+   (Nominatim, best-effort; failures are retried by the cron), and position
+   elevations filled (below).
+2. **Charge complete**: the session's totals come from its `charges` rows.
+3. **Energy used** ([`src/core/derive/energy.ts`](../src/core/derive/energy.ts)):
+   the energy drawn from the grid, worked out from the session's samples;
+   unknown when they do not say.
+4. **Car efficiency** (kWh/km): estimated from completed charges, after each
+   one.
 5. **Cost at completion** ([`src/core/derive/cost.ts`](../src/core/derive/cost.ts)):
-   free supercharging + a `Tesla…` fast charger → 0; geofence per-kWh →
-   `session_fee + rate × max(energy_added, energy_used)`; per-minute → `session_fee + rate ×
-   duration_min`; else null. A manually set cost is never overwritten.
+   priced from the place's tariff (per kWh or per minute, with a session fee
+   and time-of-use rates), free with free Supercharging at a Supercharger, null
+   without a tariff. A manually set cost is never overwritten.
    `POST /geofences/:id/apply-costs` backfills sessions at a geofence whose cost
    is still null.
 6. **Consumption** ([`consumption.ts`](../src/core/derive/consumption.ts)): range
@@ -802,7 +723,7 @@ TeslaMate's `lib/tesla_api`; payload schemas are in
    origin, backdated, with `origin_reconstructed = 1` and its start a span
    (§3.11). "Last parked position" is the newest row strictly before the first
    sample: a car found already driving on wake first gets that same snapshot
-   filed as a parked row by the state machine's `start`. The origin is placed
+   filed as a parked row first. The origin is placed
    only if the odometer moved no further than the time since the car was last
    read as not driving can explain (150 km/h); otherwise the car was driven
    while unreachable, and the stretch becomes a reconstructed drive of its own.
@@ -812,8 +733,8 @@ TeslaMate's `lib/tesla_api`; payload schemas are in
 9. **Vampire drain** (read-time): range lost across idle gaps between
    consecutive drives that contain no charge.
 10. **Battery health** (read-time, `batteryHealth` in
-    [`src/db/queries/stats/battery.ts`](../src/db/queries/stats/battery.ts)): capacity =
-    energy added / share of the pack filled, measured between real
+    [`src/db/queries/stats/battery.ts`](../src/db/queries/stats/battery.ts)): capacity
+    estimated from charging sessions, measured between real
     battery-level ticks where samples exist, dropping the final percent and
     sessions spent heating the pack; headline figures from a window at each end
     of the record. Degradation "from new" uses the as-new capacity decoded from
@@ -848,7 +769,7 @@ rather than routed.
 ### 8.1 History import
 
 `POST /api/v1/imports` streams another service's export into the import actor's
-storage; the actor then replays it through the same FSM a slice per alarm tick,
+storage; the actor then replays it through the same state machine a slice per alarm tick,
 with a budget of database calls per tick, so a multi-year history survives
 request limits and redeploys and a closed tab does not stop it. Progress,
 cancel and resume are under `/imports/current`. Sources are adapters in
@@ -942,8 +863,7 @@ evbook/
       cloudflare/             # bindings → ports
       node/                   # node:sqlite, actor runtime, blobs, cron, server
     core/
-      fsm.ts                  # pure transition function
-      effects.ts              # writes the FSM's effects, for live logging and replay alike
+      fsm.ts                  # the car state machine
       tesla/                  # Owner API client, payload schemas, JWT issuer
       provider/               # what every polled provider shares: charge session, fingerprint
       volvo/                  # Volvo API client, Volvo ID OAuth, normalizer, pacing
@@ -973,10 +893,8 @@ evbook/
   docs/
 ```
 
-The **pure FSM core** (`core/fsm.ts`, no I/O) is the load-bearing design
-choice: it makes TeslaMate's scenario tests portable as fixture-driven unit
-tests, and it is what lets the importer replay another service's rows through
-the same function (the trick TeslaMate's own importer uses).
+Live logging and the importer share the state machine and its writes, which
+is what lets an import replay another service's rows by the same rules.
 
 ## 10. Testing
 
@@ -984,10 +902,10 @@ the same function (the trick TeslaMate's own importer uses).
 
 - **Specs live next to the module they cover** (`scripts/check-test-layout.mjs`
   enforces it); `test/` holds only shared support (fixtures, seeds, helpers).
-- **FSM scenario tests**: recorded/synthetic `vehicle_data` sequences →
-  asserted effects and states, ported from TeslaMate's vehicle suite.
-- **Derived-value tests** with known-answer data (phase correction, counter
-  reset, efficiency bucketing, cost rules, consumption, DST bucketing).
+- **State machine scenario tests**: recorded/synthetic `vehicle_data`
+  sequences → asserted rows and states.
+- **Derived-value tests** with known-answer data (energy, efficiency, cost
+  rules, consumption, DST bucketing).
 - **Pure and Node runtime specs** under `bun test`: the logic above, plus the
   server assembly, actor runtime, blob store and migrations.
 - **Worker integration tests** (`*.workerd.test.ts`) on

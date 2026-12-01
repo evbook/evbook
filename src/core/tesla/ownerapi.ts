@@ -3,7 +3,7 @@ import { isTimeout, withDeadline } from "../deadline";
 import { retryAfterMs } from "../provider/http";
 
 /**
- * Tesla Owner API client (port of TeslaMate's lib/tesla_api).
+ * Tesla Owner API client.
  * Only three REST calls exist in the whole ingestion path.
  */
 

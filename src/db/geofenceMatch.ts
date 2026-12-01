@@ -42,8 +42,8 @@ async function allGeofences(db: SqlDatabase): Promise<GeofenceLike[]> {
 
 /**
  * Re-match every drive endpoint and charging session against the current set of
- * geofences. TeslaMate does this with raw SQL per affected circle; recomputing
- * the affected rows in TypeScript is clearer and geofence counts are tiny. Only
+ * geofences. Recomputing the affected rows in TypeScript is clear, and
+ * geofence counts are tiny. Only
  * the rows whose match changed are written.
  *
  * A session that lands in a different place (or none) is queued for repricing:

@@ -55,7 +55,7 @@ function costExplanation(charge: ChargeDetailDto, currency: CurrencyCode): strin
 }
 
 /**
- * Cost editor — the equivalent of TeslaMate's /charge-cost/:id page. The total,
+ * Cost editor for one session. The total,
  * fees and all, plus the kWh the bill names and a note. A figure saved here is
  * the owner's: no tariff change touches it again. Clearing it hands the session
  * back to the place's tariff.

@@ -4,7 +4,7 @@ import type { PositionAttrs } from "./tesla/payload";
  * Reconstructs the start of a drive the poller could not see.
  *
  * A parked car is polled on the cron's minute clock, and a wake needs a second
- * probe INTERVALS.wakeConfirm later before vehicle_data is spent — so a driver
+ * probe 15 s later before vehicle_data is spent — so a driver
  * who wakes the car and pulls away immediately is well down the road by the
  * time the first sample arrives, and the drive appears to begin there. The car
  * cannot have teleported: it left from wherever its last recorded position is.
@@ -53,9 +53,9 @@ const MAX_PLAUSIBLE_KMH = 150;
 /**
  * How long before the first sample a car that woke into a drive was last read
  * as asleep or offline, when no reading of it survives: the parked probe
- * cadence (INTERVALS.asleep), the wake guard's second probe
- * (INTERVALS.wakeConfirm) and a cron minute of slack. Only for drives recorded
- * before the quiet reading was kept with the drive.
+ * cadence (60 s), the wake guard's second probe (15 s) and a cron minute of
+ * slack. Only for drives recorded before the last reading that showed the car
+ * not driving was kept with the drive.
  */
 export const WAKE_WINDOW_MS = 3 * 60_000;
 

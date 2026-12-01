@@ -36,7 +36,7 @@ export interface PositionAttrs {
   tpms_pressure_rr: number | null;
 }
 
-/** Port of TeslaMate's create_position/2. Telemetry is converted to SI here. */
+/** A position row from a payload. Telemetry is converted to SI here. */
 export function createPosition(v: VehicleData): PositionAttrs {
   const d = v.drive_state;
   const c = v.charge_state;
@@ -102,10 +102,9 @@ export interface ChargeAttrs {
 }
 
 /**
- * Port of TeslaMate's insert_charge attrs, plus the pack temperatures TeslaMate
- * has no source for. TeslaMate stores a missing energy counter, power or ideal
- * range as 0; here it stays null (migration 0016): a car that does not report
- * power did not charge at 0 kW.
+ * A charge sample row from a payload, pack temperatures included. A missing
+ * energy counter, power or ideal range stays null (migration 0016): a car that
+ * does not report power did not charge at 0 kW.
  */
 export function createCharge(v: VehicleData): ChargeAttrs {
   const c = v.charge_state;
@@ -146,7 +145,7 @@ export interface CarAttrs {
   name: string | null;
 }
 
-/** Port of TeslaMate's identify/1 (model letter from car_type). */
+/** Car attributes from a payload (model letter from car_type). */
 export function identify(v: VehicleData): CarAttrs {
   const cfg = v.vehicle_config;
   const carType = cfg?.car_type ?? null;

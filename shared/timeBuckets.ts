@@ -1,8 +1,7 @@
 /**
  * Period bucketing in the user's time zone. SQLite has no time-zone database,
  * so buckets are computed here as UTC millisecond ranges and the SQL only ever
- * compares against those bounds. This is what replaces Grafana's
- * `date_trunc(unit, ts, tz)`.
+ * compares against those bounds.
  *
  * Shared rather than worker-only because the date range picker snaps to these
  * same boundaries. If the two ever computed a week differently, a range the user

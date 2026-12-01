@@ -8,8 +8,8 @@ what the car did last week
 
 ## Why it matters
 
-The hard part of logging a Tesla is that polling it keeps it awake. EVBook ports
-TeslaMate's sleep-preservation state machine, and this page is the only place the
+The hard part of logging a Tesla is that polling it keeps it awake. EVBook's
+state machine is built to let the car sleep, and this page is the only place the
 result of that machine is visible: a band of asleep, awake, driving, charging and
 updating over a window you choose.
 

@@ -34,7 +34,7 @@ const TONES: Record<Tone, string> = {
 };
 
 /**
- * The condition strip from TeslaMate's car card: only states worth noticing are
+ * The car card's condition strip: only states worth noticing are
  * rendered. Each is a labelled chip rather than a bare icon — a padlock and a
  * shield in grey were a row of glyphs to decode, and a warning triangle on its own
  * said that something was wrong without saying what. The full sentence stays in

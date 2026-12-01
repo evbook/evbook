@@ -95,9 +95,8 @@ interface Pace {
 }
 
 /**
- * A fresh state machine treats "now" as the last activity, matching TeslaMate's
- * `last_used: DateTime.utc_now()` at init. Starting at 0 would make the car look
- * infinitely idle and suspend logging on the very first poll.
+ * A fresh state machine treats "now" as the last activity. Starting at 0 would
+ * make the car look infinitely idle and suspend logging on the very first poll.
  */
 function initialFsm(now: number): FsmData {
   return {
@@ -110,14 +109,13 @@ function initialFsm(now: number): FsmData {
 }
 
 /**
- * One instance per car — the runtime for EVBook's port of TeslaMate's
- * per-car GenStateMachine. The pure reducer lives in core/fsm.ts, and every
+ * One instance per car: the runtime around the car's state machine. Every
  * read of the car is its provider's poller's (actors/providerPoll.ts); this
- * class runs a pass, hands what it read to the reducer, executes the returned
- * effects against the database, and drives the polling loop on the alarm or
- * the cron. It names no provider.
+ * class runs a pass, hands what it read to the state machine, writes the
+ * outcome to the database, and drives the polling loop on the alarm or the
+ * cron. It names no provider.
  *
- * The FSM read-modify-write must not interleave. The Node runtime runs one
+ * The state machine's read-modify-write must not interleave. The Node runtime runs one
  * call at a time, but a Durable Object only holds its input gate across
  * storage: while a tick awaits a fetch, D1 or another object, workerd will
  * deliver the next call — the cron's `pollDue` finding no alarm (workerd
@@ -292,7 +290,7 @@ export class VehicleActor {
     return summary;
   }
 
-  /** Manual suspend — TeslaMate's PUT /api/car/:id/logging/suspend. */
+  /** Manual suspend (PUT /api/v1/cars/:id/logging/suspend). */
   suspendLogging(): Promise<{ ok: boolean; reason?: string }> {
     return this.serially(() => this.suspendLoggingNow());
   }
@@ -551,8 +549,8 @@ export class VehicleActor {
   }
 
   /**
-   * TeslaMate stores a position every 5 minutes while online or charging so
-   * long idle/charging stretches keep a location trail.
+   * A position every 5 minutes while online or charging, so long idle or
+   * charging stretches keep a location trail.
    */
   private async maybeStorePositionHeartbeat(repo: Repo, data: FsmData, v: VehicleData): Promise<void> {
     if (data.state.name !== "online" && data.state.name !== "charging") {

@@ -12,7 +12,7 @@
  *
  * 1. The grid energy. A car that reports what it drew (`charge_energy_used`,
  *    integrated from the charger's own power readings) is taken at its word,
- *    as TeslaMate always did: the greater of added and drawn. Otherwise it is
+ *    as the greater of added and drawn. Otherwise it is
  *    the battery energy divided by the charging efficiency — the place's, else
  *    88% AC / 95% DC — and marked an estimate.
  * 2. Where it went in time. Between two samples the energy is what their
@@ -32,7 +32,7 @@
  * A bounded start or end widens it: the cheapest bill is the shortest the
  * evidence allows, the dearest the longest.
  *
- * Free supercharging beats every tariff, as in TeslaMate's `put_cost/2`.
+ * Free supercharging beats every tariff.
  */
 
 import type { CostDetailDto, CostPartDto, NumberRange, TariffPriceDto } from "@shared/api-types";
@@ -311,7 +311,7 @@ function perMinute(charge: ChargeForPricing, place: PlacePricing, price: TariffP
   const minutes = (from: number, to: number): Placement => {
     const placement: Placement = new Map();
     const slices = rateSlices(price, place.timeZone, from, to);
-    // Whole minutes, as TeslaMate billed: the total is rounded, then shared
+    // Whole minutes: the total is rounded, then shared
     // out between the rates in proportion to their time.
     const total = billableMinutes(from, to);
     spread(slices, total, placement);

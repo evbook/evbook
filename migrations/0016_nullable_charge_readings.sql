@@ -1,6 +1,6 @@
 -- A charge sample's energy counter, power and ideal range may be unknown.
 --
--- They were NOT NULL, as in TeslaMate, so a reading a car does not report was
+-- They were NOT NULL, so a reading a car does not report was
 -- stored as 0. A Pleos car reports none of the three, a Škoda or Volvo often no
 -- power, and 0 kW integrates to 0 kWh: the session was priced as if it drew
 -- nothing, as a firm figure. Absent is not zero. SQLite cannot drop a NOT NULL,

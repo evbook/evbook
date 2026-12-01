@@ -15,12 +15,11 @@ one instance per key, and every car's poller asks it.
 ## The shape
 
 A provider is **read-only** and **polled**. Its readings are expressed as
-Tesla's `vehicle_data` payload and go through the one state machine
-(`src/core/fsm.ts`), so its drives and charges are cut by the same rules as a
+Tesla's `vehicle_data` payload and go through the one state machine, so its drives and charges are cut by the same rules as a
 Tesla's and nothing downstream knows the difference.
 
 ```
-maker's API ──▶ core/<id>/api.ts ──▶ normalize.ts ──▶ running view ──▶ vehicleData.ts ──▶ fsm.ts ──▶ drives, charges
+maker's API ──▶ core/<id>/api.ts ──▶ normalize.ts ──▶ running view ──▶ vehicleData.ts ──▶ state machine ──▶ drives, charges
                       │                                     ▲
                  errors.ts                             pace.ts (when to read next)
 ```
@@ -125,9 +124,9 @@ Implements `ProviderPoller` ([`providerPoll.ts`](../src/actors/providerPoll.ts))
   new table), folds it into the view kept in actor storage under the
   provider's own key, and returns either `event` (a `VehicleData` and when to
   read next) or `wait` (how long, and the words for the car card). A vendor
-  failure is a `wait`, never an exception. `fsm` and the `probe` result exist
-  for a car that sleeps and must not be woken by a read (Tesla); a new
-  provider ignores both.
+  failure is a `wait`, never an exception. `fsm` (the state machine's state)
+  and the `probe` result exist for a car that sleeps and must not be woken by
+  a read (Tesla); a new provider ignores both.
 - `restart()` — the owner just acted: forget every pause and refusal.
 - `summarize(summary)` — only what this provider adds to the car summary. A
   car whose capabilities have no `sleep` is already shown "online" with no

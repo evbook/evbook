@@ -10,11 +10,10 @@ import type { ImportProgress, ImportSnapshot } from "./types";
  * Replays reconstructed snapshots through the live state machine.
  *
  * This is the whole point of the import design: instead of guessing at drive and
- * charge boundaries, an imported history is fed to `core/fsm.ts` exactly as the
- * Durable Object feeds it live polls, and the effects are written by the same
- * executor (`core/effects.ts`) through the same `Repo`. Drive segmentation, the
- * close rule, energy and cost derivations and efficiency all behave identically
- * to data the logger recorded itself.
+ * charge boundaries, an imported history is fed to the state machine exactly as
+ * the Durable Object feeds it live polls, and written through the same `Repo`.
+ * Drive segmentation, the close rule, energy and cost derivations and efficiency
+ * all behave identically to data the logger recorded itself.
  *
  * Two things replace the parts of reality an export cannot carry:
  *
@@ -24,10 +23,10 @@ import type { ImportProgress, ImportSnapshot } from "./types";
  *   the car, so a gap longer than `sleepGapMin` is replayed as the probe result
  *   the logger would have seen: the car became unreachable.
  *
- * The reducer's own polling schedule is honoured as well, because it is what
- * paces the writes: while suspended it asks to be called back in 21 minutes, and
- * feeding it a sample every ten seconds instead would store a position for each
- * one. A sample that changes something the reducer switches on — shift state,
+ * The state machine's own polling schedule is honoured as well, because it is
+ * what paces the writes: a car left to fall asleep is not read for 21 minutes,
+ * and feeding it a sample every ten seconds instead would store a position for
+ * each one. A sample that changes something the state machine depends on — shift state,
  * charging state, a software update — is always dispatched, so no transition can
  * be thinned away.
  */
@@ -39,7 +38,7 @@ interface ReplayOptions {
   settings: CarSettingsLike;
   /**
    * A data gap at least this long is replayed as the car going unreachable.
-   * Below TeslaMate's 15 min drive timeout a gap cannot end a drive, so that is
+   * A gap shorter than the 15 min drive timeout cannot end a drive, so that is
    * the floor as well as the default.
    */
   sleepGapMin?: number;

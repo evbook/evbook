@@ -6,9 +6,8 @@ import { CHART_COLORS } from "@/components/SeriesChart";
 import { formatDate } from "@/lib/datetime";
 
 /**
- * What the car was doing, as one proportional band — the replacement for
- * TeslaMate's state-timeline panel. Plain divs rather than a chart library:
- * it is a proportion of a window, not a plot of values.
+ * What the car was doing, as one proportional band. Plain divs rather than a
+ * chart library: it is a proportion of a window, not a plot of values.
  *
  * "Online" gets the warning colour on purpose. An awake, idle car is the thing
  * you are looking for when you come here, because it means polling is holding

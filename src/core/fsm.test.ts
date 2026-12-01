@@ -373,7 +373,7 @@ describe("sleep preservation", () => {
     expect(canFallAsleep(parked({ updateStatus: "downloading", downloadPerc: 100 }), SETTINGS)).toBeNull();
   });
 
-  it("checks blockers in TeslaMate's order", () => {
+  it("checks blockers in a fixed order", () => {
     const both = parked({ isUserPresent: true, sentryMode: true });
     expect(canFallAsleep(both, SETTINGS)).toBe("user_present");
   });

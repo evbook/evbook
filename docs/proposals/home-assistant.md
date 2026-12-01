@@ -27,7 +27,7 @@ keep Home Assistant from waking a Durable Object.
 
 Rejected because they do not fit:
 
-- **Persistent MQTT (TeslaMate's model).** An open outbound socket keeps a DO
+- **Persistent MQTT.** An open outbound socket keeps a DO
   from hibernating: 0.128 GB × 86,400 s ≈ 11k GB-s/day per connection, which
   on top of current use exceeds 13k. (Same reason as streaming, [architecture.md
   §3.2](../architecture.md#32-polling-not-streaming).) MQTT stays a possible VPS-only feature later; the VPS has no such meter.
@@ -141,10 +141,9 @@ want events without waiting a poll interval.
 - Registered by the integration, not pasted by the user:
   `PUT /api/v1/ha/webhook { url, secret }` / `DELETE /api/v1/ha/webhook`
   (token-auth, scope `ha`).
-- Events, emitted from the VehicleDO where the effect is applied
-  (`open_drive`, `close_drive`, `open_charging_process`,
-  `complete_charging_process`, `open_update`, `finish_update`, state change,
-  and plug/unplug derived from `chargingState`/`connChargeCable` transitions):
+- Events, emitted from the VehicleDO when a drive, charging session or
+  update opens or closes, when the car's state changes, and on plug/unplug
+  derived from `chargingState`/`connChargeCable` transitions:
 
   | `type` | payload |
   |---|---|
@@ -293,5 +292,5 @@ Device: name, model/marketing name, VIN as identifier, firmware as `sw_version`,
   outbound only — but the card should show what to type into HA.)
 - Multi-car accounts: verify `/ha/state` and device naming with two cars in the
   demo seed.
-- A VPS-only MQTT publisher with TeslaMate-compatible topics, so existing
-  TeslaMate HA blueprints work unchanged — worth it later, not in this plan.
+- A VPS-only MQTT publisher with topics that existing community HA blueprints
+  already understand — worth it later, not in this plan.

@@ -173,9 +173,9 @@ Give them these steps and wait:
 1. Open the URL and log in with the `APP_PASSWORD` they chose.
 2. Get a Tesla access + refresh token pair. On a computer, the Connect screen
    links EVBook's own **Token Helper** browser extension, which signs in on Tesla's page and hands
-   back the pair. On a phone, point them at TeslaMate's list of token apps at
-   <https://docs.teslamate.org/docs/faq#how-to-generate-your-own-tokens>; do
-   not recommend a specific third-party app yourself.
+   back the pair. On a phone, they can use a token app of their choice that
+   signs in on Tesla's own page; do not recommend a specific third-party app
+   yourself.
 3. Paste the access and refresh tokens into EVBook's Connect screen. EVBook
    validates them immediately by performing a refresh, so a bad pair is
    rejected on the spot.

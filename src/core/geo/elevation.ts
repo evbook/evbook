@@ -3,8 +3,8 @@ import { APP_VERSION } from "@shared/version";
 import { withDeadline } from "../deadline";
 
 /**
- * Ground height for a coordinate, via Open-Meteo's elevation API — the public
- * service standing in for the SRTM tiles TeslaMate reads off disk. No key, and
+ * Ground height for a coordinate, via Open-Meteo's elevation API — a public
+ * service, so no elevation tiles are kept on disk. No key, and
  * up to `MAX_BATCH` coordinates per request, which is what makes enriching a
  * whole drive one call instead of hundreds.
  *

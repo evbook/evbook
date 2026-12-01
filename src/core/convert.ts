@@ -1,4 +1,4 @@
-/** Unit conversions — 1:1 port of TeslaMate's lib/teslamate/convert.ex. */
+/** Unit conversions. */
 
 const KM_FACTOR = 0.62137119223733;
 

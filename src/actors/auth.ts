@@ -20,8 +20,7 @@ const RETRY_DELAY_MS = 5 * 60 * 1000;
 const MAX_CONSECUTIVE_FAILURES = 5; // then require a fresh sign-in
 
 /**
- * Singleton actor owning the Tesla token pair — the port of TeslaMate's Api
- * GenServer + ETS cache. Tokens are AES-256-GCM encrypted with ENCRYPTION_KEY;
+ * Singleton actor owning the Tesla token pair. Tokens are AES-256-GCM encrypted with ENCRYPTION_KEY;
  * the alarm proactively refreshes at 75% of expires_in. The Node runtime runs
  * one call at a time, but a Durable Object takes the next call while this one
  * awaits Tesla: every car on the account asks for a token, so refreshes are

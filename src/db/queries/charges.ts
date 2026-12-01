@@ -54,7 +54,7 @@ const PHASES_SUBQUERY =
  * Whether a session was DC, which needs *positive* evidence: the car said a fast
  * charger was on the other end.
  *
- * This used to be "no phase count was reported", following TeslaMate, and it was
+ * This used to be "no phase count was reported", and it was
  * wrong twice over. A session where the car was plugged in and never drew power has
  * no powered sample at all, so the phase lookup returned NULL and a 0 kWh evening on
  * a home AC charger was labelled DC. And absence of phases is not evidence anyway:

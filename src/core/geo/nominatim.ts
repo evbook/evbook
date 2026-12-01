@@ -4,7 +4,7 @@ import { withDeadline } from "../deadline";
 import { haversineMeters } from "@shared/geofence";
 
 /**
- * Reverse geocoding via OSM Nominatim — the same provider TeslaMate uses.
+ * Reverse geocoding via OSM Nominatim.
  * Addresses are deduplicated on (osm_id, osm_type), so repeat visits to a
  * place reuse one row.
  */

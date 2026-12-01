@@ -1,7 +1,7 @@
 -- Which rows an import brought, so it can be replaced and deleted as a whole.
 --
--- A TeslaMate import writes its rows directly (src/core/import/teslamate.ts)
--- rather than replaying samples, and a re-import of the same backup has to
+-- A database-backup import writes its rows directly rather than replaying
+-- samples, and a re-import of the same backup has to
 -- supersede the previous one exactly — not by period, because the live logger
 -- keeps writing beside it. So each history row an import writes carries the id
 -- of its `imports` row, and deleting an import is "delete where import_id = ?".

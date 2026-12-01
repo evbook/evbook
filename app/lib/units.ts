@@ -108,7 +108,7 @@ export function energy(kwh: number | null | undefined): string {
   return kwh == null ? "–" : `${fmt(kwh, 1)} kWh`;
 }
 
-/** "3 h 5 min" style, two coarsest non-zero units — matches TeslaMate. */
+/** "3 h 5 min" style: the two coarsest non-zero units. */
 export function duration(seconds: number | null | undefined): string {
   if (seconds == null || seconds < 0) return "–";
   const divisors: [number, string][] = [

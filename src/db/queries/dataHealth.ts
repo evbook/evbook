@@ -9,9 +9,7 @@ import type { SqlDatabase } from "../../platform/ports";
  * something feels wrong rather than as part of using the app: is everything in
  * here that should be, and is anything half-written?
  *
- * TeslaMate answers the first with a PostgreSQL dashboard full of shared buffers
- * and `pg_stat_statements`, none of which exists on D1. The part worth keeping is
- * the row counts, so they are here, beside the sessions that never got an end —
+ * The first is answered by row counts, so they are here, beside the sessions that never got an end —
  * which is a fault a stopped import, a mid-import upgrade or an evicted Worker can
  * all leave behind, and which nothing else in the app would tell you about.
  */

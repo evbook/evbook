@@ -276,7 +276,7 @@ export class Repo {
 
   /**
    * Aggregate the drive's positions and either update the drive row or delete it
-   * (fewer than 2 positions, or under 10 m travelled) — TeslaMate's rule.
+   * (fewer than 2 positions, or under 10 m travelled).
    */
   async closeDrive(
     driveId: number,
@@ -618,7 +618,7 @@ export class Repo {
   }
 
   /**
-   * Port of recalculate_efficiency/3: bucket completed sessions by
+   * Bucket completed sessions by
    * kWh-per-range-unit at decreasing precision and take the most common bucket
    * once it has been seen enough times. Only sessions that gained range count:
    * one that gained none has no ratio (a NULL bucket that could win the count
@@ -695,7 +695,7 @@ export class Repo {
   /**
    * Reverse-geocode a point and return the address row id, reusing an existing
    * row when OSM reports the same place. Returns null if geocoding fails — the
-   * cron repair pass retries those later, as TeslaMate's Repair worker does.
+   * cron repair pass retries those later.
    */
   async resolveAddress(latitude: number | null, longitude: number | null): Promise<number | null> {
     return geocodeAddress(this.db, latitude, longitude, {

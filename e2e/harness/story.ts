@@ -130,12 +130,11 @@ export const test = base.extend<{ story: Story }>({
         /*
           Switching the mock only changes what the car *would* answer. Nothing
           reaches the page until the live worker polls again, and for a parked
-          car that is INTERVALS.default away — 15 s, or 30 s while a suspend
-          blocker holds it off — on top of the overview's own 5 s refresh. The
-          stories that wait 30 s for a state to change were racing that, which
-          is why they failed intermittently and only in whichever project ran
-          second. `resume` re-arms the poll at INTERVALS.fallback, so the wait
-          is bounded at ten seconds instead of being anyone's guess.
+          car that can be 15 to 30 s away, on top of the overview's own 5 s
+          refresh. The stories that wait 30 s for a state to change were racing
+          that, which is why they failed intermittently and only in whichever
+          project ran second. `resume` re-arms the poll within ten seconds, so
+          the wait is bounded instead of being anyone's guess.
         */
         const poll = await page.request.put(`${runtime.liveUrl}/api/v1/cars/1/logging/resume`);
         expect(poll.ok(), `re-arming the live worker's poll after "${name}"`).toBeTruthy();

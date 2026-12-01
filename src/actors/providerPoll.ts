@@ -44,7 +44,7 @@ export type PassResult =
   /**
    * The car was read in full: as known now, in Tesla's shape. `nextAt` is when
    * to read next; without it the state machine's own cadence decides, which is
-   * the Owner API's (core/fsm.ts `INTERVALS`).
+   * the Owner API's.
    */
   | { kind: "event"; data: VehicleData; nextAt?: number }
   /**

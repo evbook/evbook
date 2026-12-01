@@ -3,22 +3,18 @@ import type { VehicleData } from "./tesla/wire";
 import { createCharge, createPosition, identify, snapshotDate } from "./tesla/payload";
 
 /**
- * Pure port of TeslaMate's vehicle state machine (lib/teslamate/vehicles/vehicle.ex)
- * in polling mode (`use_streaming_api: false`).
+ * The car's state machine, for polling.
  *
  * `handle()` is a pure function: (data, event, settings, now) -> Decision.
  * It never performs I/O — the vehicle actor executes the returned effects and
- * persists the returned state. That keeps TeslaMate's scenario tests portable
- * as fixture-driven unit tests.
+ * persists the returned state.
  */
 
-// Polling intervals in seconds, matching TeslaMate's defaults for i = 1
-// (i is 2 only in streaming mode, which EVBook does not implement).
+// Polling intervals in seconds.
 export const INTERVALS = {
   /**
-   * TeslaMate polls a sleeping car every 30 s; this is 60 s so the idle cadence
-   * reaches the cron's period and can be scheduled without an armed alarm. That
-   * is the whole difference between a parked car costing a resident Durable
+   * 60 s, so the idle cadence reaches the cron's period and can be scheduled
+   * without an armed alarm. That is the whole difference between a parked car costing a resident Durable
    * Object around the clock and costing nothing between polls.
    */
   asleep: 60,
@@ -26,7 +22,7 @@ export const INTERVALS = {
   default: 15,
   online: 60,
   charging: 5,
-  /** TeslaMate's bare `schedule_fetch(data)` with no explicit interval. */
+  /** The cadence when no state names one. */
   fallback: 10,
   /**
    * Gap between the two probes of the fake-wake guard. Deliberately not
@@ -112,7 +108,7 @@ export interface Decision {
   next: FsmState;
   /** Seconds until the next fetch. Ignored when `redispatch` is set. */
   scheduleS: number;
-  /** Re-handle the same payload in the new state (TeslaMate's :next_event). */
+  /** Re-handle the same payload in the new state. */
   redispatch?: boolean;
   /** Reset `lastUsedAt` — the car showed activity. */
   resetLastUsed?: boolean;
@@ -120,7 +116,7 @@ export interface Decision {
   /**
    * The payload was older than the last one processed and was ignored: the
    * executor keeps everything it knew (last response, quiet readings, probe
-   * streak) and writes nothing from it, as TeslaMate's :keep_state_and_data.
+   * streak) and writes nothing from it.
    */
   discarded?: boolean;
 }
@@ -154,7 +150,7 @@ export const BLOCKER_MESSAGES: Record<Blocker, string> = {
   power_usage: "Power is being used",
 };
 
-/** Port of can_fall_asleep/2 — checks are ordered exactly as in TeslaMate. */
+/** What keeps the car from falling asleep, first match wins. */
 export function canFallAsleep(v: VehicleData, settings: CarSettingsLike): Blocker | null {
   const vs = v.vehicle_state;
   const cl = v.climate_state;
@@ -180,7 +176,7 @@ export function canFallAsleep(v: VehicleData, settings: CarSettingsLike): Blocke
   return null;
 }
 
-/** Port of determince_interval/1 — charging poll rate scales with charger power. */
+/** Charging poll rate scales with charger power. */
 export function chargingInterval(power: number | null | undefined): number {
   if (power == null || power <= 0) return INTERVALS.charging;
   return Math.max(INTERVALS.charging, Math.min(20, Math.round(250 / power)));
@@ -207,10 +203,10 @@ export function fetchPlan(data: FsmData): FetchPlan {
       return "probe_then_data";
     case "asleep":
     case "offline":
-      // Deliberate deviation from TeslaMate: MCU2 cars report "online" for a
+      // MCU2 cars report "online" for a
       // brief hourly subsystem check, and calling vehicle_data then forces a
       // ~15 min wake. Require two consecutive online probes (INTERVALS.wakeConfirm
-      // apart) before spending a wake. TeslaMate solves this with the streaming API.
+      // apart) before spending a wake.
       return data.onlineProbeStreak >= 1 ? "probe_then_data" : "probe_only";
     case "start":
       return "probe_then_data";
@@ -460,7 +456,7 @@ function handleOnlineOrSuspended(
   settings: CarSettingsLike,
   now: number,
 ): Decision {
-  // Evaluated in TeslaMate's order: update, then drive, then charge, then sleep.
+  // Evaluated in order: update, then drive, then charge, then sleep.
   if (isInstallingUpdate(v)) {
     return {
       effects: [
@@ -510,7 +506,7 @@ function handleOnlineOrSuspended(
   return tryToSuspend(data, state, v, settings, now);
 }
 
-/** Port of try_to_suspend/3 with i = 1 (polling mode). */
+/** Decides whether an idle car may be left to fall asleep. */
 function tryToSuspend(
   data: FsmData,
   state: Extract<FsmState, { name: "online" | "suspended" }>,
@@ -671,8 +667,8 @@ function handleDrivingOnline(
 }
 
 /**
- * Came back online after a long offline stretch mid-drive. TeslaMate infers a
- * charge session from the range gained while unreachable.
+ * Came back online after a long offline stretch mid-drive. A charge session is
+ * inferred from the range gained while unreachable.
  */
 function handleDriveBackOnline(
   data: FsmData,
@@ -687,7 +683,7 @@ function handleDriveBackOnline(
 
   const lastRange = last?.charge_state?.ideal_battery_range;
   const nowRange = v.charge_state?.ideal_battery_range;
-  // Ranges are compared in the API's own unit (miles), as TeslaMate does.
+  // Ranges are compared in the API's own unit (miles).
   const gainedRange = typeof lastRange === "number" && typeof nowRange === "number" && nowRange - lastRange > 5;
 
   const effects: Effect[] = [

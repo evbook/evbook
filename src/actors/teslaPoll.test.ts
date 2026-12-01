@@ -93,7 +93,7 @@ describe("TeslaPoller.pass", () => {
     stubTesla(() => 500);
     const { poller: p } = poller();
     const error = "Tesla API error (unknown)";
-    // An online car retries after 20 s, TeslaMate's interval for the state.
+    // An online car retries after 20 s.
     expect(await p.pass(CAR, ONLINE)).toEqual({ kind: "wait", untilMs: 20_000, error });
     expect(await p.pass(CAR, ONLINE)).toEqual({ kind: "wait", untilMs: 20_000, error });
     // The third inside ten minutes trips it.

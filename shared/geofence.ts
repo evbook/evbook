@@ -1,7 +1,6 @@
 /**
- * Geofence matching without PostGIS. TeslaMate uses Postgres `earthdistance`
- * (`earth_box` prefilter + `earth_distance` exact test); we use a bounding-box
- * prefilter plus an exact haversine distance, and the nearest match wins.
+ * Geofence matching in plain TypeScript: a point belongs to the nearest
+ * geofence whose radius contains it.
  */
 
 const EARTH_RADIUS_M = 6_371_008.8;

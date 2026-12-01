@@ -142,9 +142,8 @@ sets a few rules:
   `.dev.vars` can never switch the suite to auto-login, and points
   `NOMINATIM_HOST` and `GITHUB_API_HOST` at non-URLs, so nothing can reach the
   network by accident.
-- **Test at the lowest level that proves the behaviour.** The reducer in
-  `src/core/fsm.ts` is pure, so state-machine scenarios are plain function calls.
-  Derivations are known-answer tests. Anything with routing, validation or SQL in
+- **Test at the lowest level that proves the behaviour.** Pure logic is
+  tested with plain function calls. Derivations are known-answer tests. Anything with routing, validation or SQL in
   it goes through `SELF.fetch` on the real Hono app. The logging runtime is
   exercised through `runInDurableObject` with `fetch` stubbed to impersonate the
   Owner API.

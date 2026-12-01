@@ -13,12 +13,11 @@ import type { CarCommand, CommandResult, PassResult, PolledCar, ProviderPoller }
  * reading it in full keeps it awake, so what a pass asks for depends on the
  * state machine (`fetchPlan`): a sleeping car gets only the probe that never
  * wakes it, and a car seen online once is probed again (the fake-wake guard,
- * `INTERVALS.wakeConfirm`) before it is asked for data. Between those reads
+ * 15 s later) before it is asked for data. Between those reads
  * the state machine's own cadence paces the passes, down to 2.5 s while
  * driving, which is why this is the one poller that may arm an alarm.
  *
- * Errors back off as TeslaMate's do, per state, behind two circuit breakers
- * (its `:fuse` configuration). The access token is cached here, encrypted,
+ * Errors back off per state, behind two circuit breakers. The access token is cached here, encrypted,
  * so a poll does not wake the account's AuthActor.
  *
  * Wake and send-destination are the two commands the Owner API accepts
@@ -44,7 +43,7 @@ interface AuthCache {
   fetchedAt: number;
 }
 
-/** Circuit-breaker thresholds, ported from TeslaMate's :fuse configuration. */
+/** Circuit-breaker thresholds. */
 const API_ERROR_LIMIT = 3;
 const API_ERROR_WINDOW_MS = 10 * 60_000;
 const API_ERROR_PAUSE_MS = 5 * 60_000;
@@ -276,7 +275,7 @@ export class TeslaPoller implements ProviderPoller {
   }
 }
 
-/** Post-error backoff, matching TeslaMate's per-state intervals. */
+/** Post-error backoff, per state. */
 function errorInterval(state: FsmState): number {
   switch (state.name) {
     case "driving":

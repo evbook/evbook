@@ -3,7 +3,7 @@ import type { SqlDatabase } from "../platform/ports";
 
 /**
  * Backfills addresses that reverse geocoding could not resolve when the drive
- * or charge was recorded — the equivalent of TeslaMate's Repair worker. Runs on
+ * or charge was recorded. Runs on
  * the cron trigger and is deliberately slow: Nominatim asks for at most one
  * request per second.
  */
