@@ -10,12 +10,13 @@ which runner owns a spec.
 | User stories in a browser | Playwright against the whole local stack, the Node runtime's server running on Bun | `e2e/stories/<category>/<story>/`, `*.spec.ts` | `bun run e2e` |
 
 ```bash
-bun run test           # layout, Worker-config and migration checks, bun test, then the workerd suite
+bun run test           # layout, names, Worker-config and migration checks, bun test, then the workerd suite
 bun test               # just the bun half — about a second
 bun run test:workerd   # just the workerd half
 bun run lint           # correctness rules (no style rules); see eslint.config.js
 bun run format         # bun fmt; `format:check` is what CI runs
 bun run test:layout    # just the layout rule below
+bun run test:names     # no file names a project EVBook must not name (scripts/check-names.mjs)
 bun run test:cf-config # cloudflare.config.ts and wrangler.jsonc agree (docs/cloudflare-cli.md)
 bun run test:npm-compat # package-lock.json agrees with bun.lock (docs/development.md#dependencies)
 bun run typecheck      # app, worker, node runtime, e2e and tooling sources
