@@ -4,7 +4,6 @@ import { ImportActor } from "./import";
 import { memoryBundle } from "../core/import/bundle";
 import { runImport } from "../core/import/index";
 import { TESSIE_VIN, tessieCsvFiles, tessieZip } from "../../test/tessie-export";
-import { NEW_DUMP } from "../../test/teslamate-dump";
 import type { AppEnv } from "../platform/env";
 import type { SqlDatabase, SqlStatement } from "../platform/ports";
 import { memoryStorage } from "../../test/memory-storage";
@@ -181,59 +180,43 @@ describe("a slice interrupted by the user", () => {
     expect(w.memory.data.size).toBe(0);
     expect(w.memory.alarm()).toBeNull();
   });
+});
 
-  it("leaves nothing behind when a direct import is discarded mid-slice", async () => {
+describe("a job stored by an earlier version", () => {
+  /**
+   * A stopped import whose source this build no longer reads, as an upgrade
+   * finds it: the upload and the cursor still held, and a key of its own.
+   */
+  async function storedForAGoneSource(phase: "cancelled" | "importing") {
     const w = world();
-    await upload(w.actor, "teslamate.bck", new TextEncoder().encode(NEW_DUMP));
+    await upload(w.actor, `${TESSIE_VIN}.zip`, await tessieZip(1));
+    await w.actor.cancel();
+    const job = w.memory.data.get("job") as Record<string, unknown>;
+    w.memory.data.set("job", { ...job, source: "retired", phase });
+    w.memory.data.set("direct", { cursor: "x" });
+    expect(w.memory.alarm()).not.toBeNull();
+    return w;
+  }
 
-    w.interfere(async (call) => {
-      if (call === 5) await w.actor.discard();
-    });
-    await w.actor.alarm();
-    w.interfere(null);
-
+  it("is dropped rather than offered for resuming", async () => {
+    const w = await storedForAGoneSource("cancelled");
     expect(await w.actor.status()).toBeNull();
     expect(w.memory.data.size).toBe(0);
     expect(w.memory.alarm()).toBeNull();
   });
-});
 
-describe("a direct import's record", () => {
-  /** What the import's rows say, once each: the dump carries more than one car, a row each. */
-  const statuses = async () => [
-    ...new Set(
-      (await env.DB.prepare("SELECT status FROM imports ORDER BY id").all<{ status: string }>()).results.map(
-        (row) => row.status,
-      ),
-    ),
-  ];
-
-  it("says it stopped when cancelled, and importing again once resumed", async () => {
-    const w = world();
-    await upload(w.actor, "teslamate.bck", new TextEncoder().encode(NEW_DUMP));
-    expect(await statuses()).toEqual(["importing"]);
-
-    await w.actor.cancel();
-    expect(await statuses()).toEqual(["stopped"]);
-
-    await w.actor.resume();
-    expect(await statuses()).toEqual(["importing"]);
-
-    await runToCompletion(w);
-    expect(await statuses()).toEqual(["done"]);
+  it("refuses to resume, and is dropped", async () => {
+    const w = await storedForAGoneSource("cancelled");
+    await expect(w.actor.resume()).rejects.toThrow(/earlier version/);
+    expect(w.memory.data.size).toBe(0);
+    expect(w.memory.alarm()).toBeNull();
   });
 
-  it("says it stopped when thrown away, or replaced by the next upload", async () => {
-    const w = world();
-    await upload(w.actor, "teslamate.bck", new TextEncoder().encode(NEW_DUMP));
-    await w.actor.discard();
-    expect(await statuses()).toEqual(["stopped"]);
-
-    const again = world();
-    await env.DB.prepare("DELETE FROM imports").run();
-    await upload(again.actor, "teslamate.bck", new TextEncoder().encode(NEW_DUMP));
-    await again.actor.begin("next.zip");
-    expect(await statuses()).toEqual(["stopped"]);
+  it("is dropped when its alarm fires mid-import, rather than retried until it fails", async () => {
+    const w = await storedForAGoneSource("importing");
+    await w.actor.alarm();
+    expect(w.memory.data.size).toBe(0);
+    expect(w.memory.alarm()).toBeNull();
   });
 });
 
@@ -258,33 +241,6 @@ describe("a slice that fails partway", () => {
     // The same export in one pass, never interrupted.
     for (const table of TABLES) await env.DB.prepare(`DELETE FROM ${table}`).run();
     await runImport({ db: env.DB, bundle: memoryBundle(`${TESSIE_VIN}.zip`, tessieCsvFiles(21)), carName: "Bro" });
-    expect(retried).toEqual(await totals());
-  });
-
-  it("is retried without writing its rows twice when a direct slice is killed before saving its state", async () => {
-    const w = world();
-    await upload(w.actor, "teslamate.bck", new TextEncoder().encode(NEW_DUMP));
-    const before = structuredClone(w.memory.data.get("direct"));
-
-    // The slice commits its drives, then dies: an eviction or a deploy, so its
-    // state is never saved — not even by the `finally` that a mere throw runs.
-    let killed = false;
-    w.interfere(async () => {
-      if (killed || (await count("drives")) === 0) return;
-      killed = true;
-      throw new Error("evicted");
-    });
-    await w.actor.alarm();
-    w.interfere(null);
-    expect(killed).toBe(true);
-    w.memory.data.set("direct", before);
-
-    await runToCompletion(w);
-    expect((await w.actor.status())!.phase).toBe("done");
-    const retried = await totals();
-
-    for (const table of TABLES) await env.DB.prepare(`DELETE FROM ${table}`).run();
-    await runImport({ db: env.DB, bundle: memoryBundle("teslamate.bck", { "teslamate.bck": NEW_DUMP }) });
     expect(retried).toEqual(await totals());
   });
 

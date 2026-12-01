@@ -21,7 +21,7 @@ function migrated(): DatabaseSync {
 
 describe("dumping an import as SQL", () => {
   it("dumps only the charges of the car it dumps", async () => {
-    // A TeslaMate backup can bring several cars into the throwaway database.
+    // The database being dumped can hold more than one car.
     const sqlite = migrated();
     for (const id of [1, 2]) {
       sqlite.exec(`INSERT INTO cars (id, vin, inserted_at, updated_at) VALUES (${id}, 'VIN${id}', 0, 0)`);

@@ -1,8 +1,7 @@
-import { SELF, env, runDurableObjectAlarm } from "cloudflare:test";
+import { SELF, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { authed, getJson, login } from "../../test/http";
 import { tessieZip } from "../../test/tessie-export";
-import { NEW_DUMP, gzip } from "../../test/teslamate-dump";
 import type { ImportJobDto, ImportRecordDto, ImportSourceDto } from "@shared/api-types";
 
 /** HTTP surface of an import: what this build reads, upload, progress, cancel. */
@@ -156,16 +155,16 @@ describe("import routes", () => {
     expect(res.status).toBe(204);
   });
 
-  it("says so when a file of another kind is not one it knows", async () => {
+  it("says a file of another kind is not an export, whatever its name", async () => {
     const res = await authed(cookie, "/api/v1/imports?filename=notes.txt", { method: "POST", body: "just text" });
     expect(res.status).toBe(422);
-    expect(((await res.json()) as ImportJobDto).error).toMatch(/could not tell which service/);
+    expect(((await res.json()) as ImportJobDto).error).toMatch(/not a zip file/);
   });
 
   it("takes a big file in parts, and checks each part follows the last", async () => {
-    const bytes = await gzip(NEW_DUMP);
+    const bytes = await tessieZip();
     const half = Math.floor(bytes.length / 2);
-    const first = await authed(cookie, "/api/v1/imports?filename=teslamate.bck.gz&more=true", {
+    const first = await authed(cookie, "/api/v1/imports?filename=LRW3F7EB9MC123456.zip&more=true", {
       method: "POST",
       body: bytes.subarray(0, half) as unknown as BodyInit,
     });
@@ -184,62 +183,88 @@ describe("import routes", () => {
       body: bytes.subarray(half) as unknown as BodyInit,
     });
     expect(last.status).toBe(202);
-    expect((await last.json()) as ImportJobDto).toMatchObject({ source: "teslamate", phase: "importing" });
+    expect((await last.json()) as ImportJobDto).toMatchObject({ source: "tessie", phase: "importing" });
   });
 });
 
-describe("TeslaMate imports on record", () => {
-  async function importBackup(): Promise<ImportJobDto> {
-    const res = await authed(cookie, "/api/v1/imports?filename=teslamate.bck.gz", {
-      method: "POST",
-      body: (await gzip(NEW_DUMP)) as unknown as BodyInit,
-    });
-    expect(res.status).toBe(202);
-    const stub = env.IMPORT_DO.getByName("default");
-    for (let i = 0; i < 20 && (await runDurableObjectAlarm(stub)); i++) {
-      if ((await stub.status())?.phase !== "importing") break;
+describe("earlier imports on record", () => {
+  /** An import kept as a whole, as an earlier version wrote it: a row, and history rows carrying its id. */
+  async function earlierImport(carId: number, status: string): Promise<number> {
+    await env.DB.prepare(
+      "INSERT INTO cars (id, eid, vid, vin, name, inserted_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0)",
+    )
+      .bind(carId, carId, carId, `VIN${carId}`, `Car ${carId}`)
+      .run();
+    const row = await env.DB.prepare(
+      "INSERT INTO imports (car_id, source, label, status, counts, created_at) " +
+        "VALUES (?, 'backup', 'old.bck', ?, '{\"drives\":2,\"positions\":3}', 0) RETURNING id",
+    )
+      .bind(carId, status)
+      .first<{ id: number }>();
+    const importId = row!.id;
+    for (const at of [1_000, 2_000]) {
+      const drive = await env.DB.prepare(
+        "INSERT INTO drives (car_id, start_date_at, import_id) VALUES (?, ?, ?) RETURNING id",
+      )
+        .bind(carId, at, importId)
+        .first<{ id: number }>();
+      await env.DB.prepare(
+        "INSERT INTO positions (car_id, drive_id, date_at, latitude, longitude, import_id) VALUES (?, ?, ?, 52.5, 13.4, ?)",
+      )
+        .bind(carId, drive!.id, at, importId)
+        .run();
     }
-    return (await stub.status())!;
+    return importId;
   }
 
-  it("runs a backup to the end and reports what it left out", async () => {
-    const job = await importBackup();
-    expect(job).toMatchObject({
-      phase: "done",
-      progress: 1,
-      skipped: { overlapping: 0, unfinished: 2 },
-      counts: { drives: 3, chargingProcesses: 2, positions: 10 },
-    });
-  });
+  async function countFor(table: string, carId: number): Promise<number> {
+    const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE car_id = ?`)
+      .bind(carId)
+      .first<{ n: number }>();
+    return row!.n;
+  }
 
-  it("lists each car's import, and deletes one with everything it brought", async () => {
-    await importBackup();
+  it("lists each one, and deletes one with everything it brought, leaving what EVBook logged", async () => {
+    await earlierImport(1, "done");
+    const second = await earlierImport(2, "done");
+    // A drive EVBook logged itself for the same car.
+    await env.DB.prepare("INSERT INTO drives (car_id, start_date_at) VALUES (2, 9000)").run();
+
     const history = await getJson<ImportRecordDto[]>(cookie, "/api/v1/imports/history");
-    expect(history).toHaveLength(2);
-    const bolt = history.find((record) => record.carName === "Bolt")!;
-    expect(bolt).toMatchObject({ status: "done", source: "teslamate", drives: 2, skippedUnfinished: 2 });
+    expect(history.map((record) => record.id)).toEqual([second, second - 1]);
+    expect(history[0]).toMatchObject({
+      carName: "Car 2",
+      source: "backup",
+      label: "old.bck",
+      status: "done",
+      drives: 2,
+    });
 
-    const deleted = await authed(cookie, `/api/v1/imports/history/${bolt.id}`, { method: "DELETE" });
+    const deleted = await authed(cookie, `/api/v1/imports/history/${second}`, { method: "DELETE" });
     expect(deleted.status).toBe(200);
     expect(((await deleted.json()) as { done: boolean }).done).toBe(true);
-    const drives = await env.DB.prepare("SELECT COUNT(*) AS n FROM drives WHERE car_id = ?")
-      .bind(bolt.carId)
-      .first<{ n: number }>();
-    expect(drives!.n).toBe(0);
+    expect(await countFor("drives", 2)).toBe(1);
+    expect(await countFor("positions", 2)).toBe(0);
+    expect(await countFor("drives", 1)).toBe(2);
     expect(await getJson<ImportRecordDto[]>(cookie, "/api/v1/imports/history")).toHaveLength(1);
 
-    const missing = await authed(cookie, `/api/v1/imports/history/${bolt.id}`, { method: "DELETE" });
+    const missing = await authed(cookie, `/api/v1/imports/history/${second}`, { method: "DELETE" });
     expect(missing.status).toBe(404);
   });
 
-  it("calls an import stopped before its record was kept up to date stopped, with nothing running", async () => {
-    await env.DB.prepare(
-      "INSERT INTO cars (id, eid, vid, vin, name, inserted_at, updated_at) VALUES (7, 7, 7, 'VIN7', 'Old', 0, 0)",
-    ).run();
-    await env.DB.prepare(
-      "INSERT INTO imports (car_id, source, label, status, created_at) VALUES (7, 'teslamate', 'old.bck', 'importing', 0)",
-    ).run();
+  it("calls one left importing stopped: nothing writes them any more", async () => {
+    await earlierImport(7, "importing");
+    // Not even while an import of another kind runs.
+    expect((await upload()).status).toBe(202);
     const history = await getJson<ImportRecordDto[]>(cookie, "/api/v1/imports/history");
     expect(history.map((record) => record.status)).toEqual(["stopped"]);
+  });
+
+  it("can be deleted while an import runs: that import never writes these", async () => {
+    const id = await earlierImport(3, "importing");
+    expect((await upload()).status).toBe(202);
+    const deleted = await authed(cookie, `/api/v1/imports/history/${id}`, { method: "DELETE" });
+    expect(deleted.status).toBe(200);
+    expect(await countFor("drives", 3)).toBe(0);
   });
 });

@@ -1,9 +1,7 @@
 import { fileBundle } from "../core/import/bundle";
-import { directImporter, type DirectProgress } from "../core/import/direct";
 import { countingDatabase } from "../core/import/budget";
 import {
   captureBaseline,
-  clearDirectAttempt,
   clearOverlap,
   clearSliceAttempt,
   resolveCar,
@@ -17,7 +15,7 @@ import type { ByteReader } from "../core/import/zip";
 import type { ImportJobDto } from "@shared/api-types";
 import type { AppEnv } from "../platform/env";
 import type { ActorStorage, StartImportOptions } from "../platform/ports";
-import type { ImportBundle, SourceDetection } from "../core/import/types";
+import type { SourceDetection } from "../core/import/types";
 
 /**
  * Runs one history import to completion, a slice at a time.
@@ -78,13 +76,6 @@ interface JobRecord {
   attempts: number;
   /** When the kept upload will be discarded, for a stopped import. */
   uploadExpiresAt: number | null;
-  /**
-   * A direct import's own measure of how far it is, and what it left out. Absent
-   * on jobs stored before direct imports existed, hence optional.
-   */
-  fraction?: number | null;
-  stage?: string | null;
-  skipped?: { overlapping: number; unfinished: number } | null;
 }
 
 export class ImportActor {
@@ -99,7 +90,6 @@ export class ImportActor {
   async begin(label: string): Promise<string> {
     await this.storage.deleteAlarm();
     // The job it replaces can no longer be resumed: its rows are what it left.
-    await this.markImports("stopped");
     await this.storage.deleteAll();
     const job: JobRecord = {
       id: crypto.randomUUID(),
@@ -199,7 +189,6 @@ export class ImportActor {
         source = best.source;
         detection = best.detection;
       }
-      if (source.mode === "direct") return await this.startDirect(job, source.id, bundle, options, detection.notes);
       const vin = options.vin ?? detection.vin;
 
       const car = await resolveCar(this.env.DB, { carId: options.carId, vin, name: options.carName });
@@ -244,7 +233,7 @@ export class ImportActor {
 
   /**
    * Whether `job` is still the upload waiting to start. Starting awaits the
-   * database (the car, the baseline, a TeslaMate backup's bookkeeping), and on
+   * database (the car, the baseline), and on
    * Cloudflare a cancel, a discard or a new upload can run in between.
    */
   private async stillStarting(job: JobRecord): Promise<boolean> {
@@ -258,53 +247,9 @@ export class ImportActor {
     return now;
   }
 
-  /**
-   * A source written directly (TeslaMate): the importer matches the cars and
-   * opens its bookkeeping now, so a backup with no usable car fails here rather
-   * than on the first alarm.
-   */
-  private async startDirect(
-    job: JobRecord,
-    sourceId: string,
-    bundle: ImportBundle,
-    options: StartImportOptions,
-    detectionNotes: string[],
-  ): Promise<ImportJobDto> {
-    const notes = [...detectionNotes];
-    const importer = directImporter(sourceId);
-    const state = await importer.prepare(this.env.DB, bundle, {
-      label: job.label,
-      vin: options.vin,
-      carId: options.carId,
-      carName: options.carName,
-      since: options.since,
-      until: options.until,
-      warn: (message) => notes.push(message),
-    });
-    const progress = importer.progress(state, null, null);
-    if (!(await this.stillStarting(job))) return this.superseded();
-    await this.storage.put("direct", state);
-    const started: JobRecord = {
-      ...job,
-      source: sourceId,
-      vin: progress.vins.length === 1 ? progress.vins[0]! : null,
-      carId: progress.carIds[0] ?? null,
-      phase: "importing",
-      since: options.since ?? null,
-      until: options.until ?? null,
-      fraction: 0,
-      stage: null,
-      skipped: progress.skipped,
-    };
-    await this.storage.put("job", started);
-    await this.storage.put("warnings", notes);
-    await this.storage.setAlarm(Date.now() + this.tickDelayMs());
-    return this.toDto(started, notes, false);
-  }
-
   async status(): Promise<ImportJobDto | null> {
     const job = await this.job();
-    if (!job) return null;
+    if (!job || (await this.droppedUnreadable(job))) return null;
     const stopped = job.phase === "cancelled" || job.phase === "failed";
     const held = (await this.storage.get<number>("size")) ?? 0;
     return this.toDto(
@@ -324,7 +269,6 @@ export class ImportActor {
     await this.storage.deleteAlarm();
     if (!job) return;
     if (job.phase === "done") return;
-    await this.markImports("stopped");
     const expiresAt = Date.now() + UPLOAD_TTL_MS;
     await this.storage.put("job", {
       ...job,
@@ -341,6 +285,9 @@ export class ImportActor {
   async resume(): Promise<ImportJobDto> {
     const job = await this.job();
     if (!job) throw new Error("there is no import to resume");
+    if (await this.droppedUnreadable(job)) {
+      throw new Error("this import was made by an earlier version and cannot be resumed — upload the export again");
+    }
     if (job.phase === "importing") return (await this.status())!;
     if (job.phase !== "cancelled" && job.phase !== "failed") {
       throw new Error(`a ${job.phase} import cannot be resumed`);
@@ -359,7 +306,6 @@ export class ImportActor {
       uploadExpiresAt: null,
     };
     await this.storage.put("job", resumed);
-    await this.markImports("importing");
     await this.storage.setAlarm(Date.now() + this.tickDelayMs());
     return this.toDto(resumed, (await this.storage.get<string[]>("warnings")) ?? [], false);
   }
@@ -367,15 +313,26 @@ export class ImportActor {
   /** Throws the whole job away, upload included. */
   async discard(): Promise<void> {
     await this.storage.deleteAlarm();
-    await this.markImports("stopped");
     await this.storage.deleteAll();
+  }
+
+  /**
+   * Throws away a job stored by an earlier version for a source this build no
+   * longer reads. It can neither run nor resume, so offering either would only
+   * fail; its rows stay in the database, like those of any stopped import.
+   */
+  private async droppedUnreadable(job: JobRecord): Promise<boolean> {
+    if (!job.source || getSource(job.source)) return false;
+    await this.storage.deleteAlarm();
+    await this.storage.deleteAll();
+    return true;
   }
 
   // ---- the work ----
 
   async alarm(): Promise<void> {
     const job = await this.job();
-    if (!job) return;
+    if (!job || (await this.droppedUnreadable(job))) return;
     // An object has one alarm. While the import runs it is the next slice; once it
     // has stopped, the only thing left to wake up for is dropping the upload.
     if (job.phase !== "importing") {
@@ -407,7 +364,6 @@ export class ImportActor {
     const size = (await this.storage.get<number>("size")) ?? 0;
     const source = getSource(job.source);
     if (!source) throw new Error(`import source "${job.source}" is not available`);
-    if (source.mode === "direct") return this.directTick(job, size);
 
     const state = (await this.storage.get<ReplayState>("state")) ?? undefined;
     const baseline = (await this.storage.get<ImportBaseline>("baseline")) ?? EMPTY_BASELINE;
@@ -520,76 +476,6 @@ export class ImportActor {
   }
 
   /**
-   * One slice of a direct import. The importer reads the upload from the start
-   * every slice and skips what is done; its state is written back whatever
-   * happens, because it only ever records what has been committed.
-   */
-  private async directTick(job: JobRecord, size: number): Promise<void> {
-    const importer = directImporter(job.source);
-    const state = await this.storage.get<unknown>("direct");
-    if (state === undefined) throw new Error("the import's progress was lost — upload the backup again");
-    const warnings = new Set((await this.storage.get<string[]>("warnings")) ?? []);
-
-    // As with a replay slice (tick): an attempt killed after committing some
-    // batches never saved its state, so its retry starts from the same cursor
-    // and would write those rows again. The mark names them.
-    const { cursor, importIds } = importer.checkpoint(state);
-    const mark = await this.storage.get<DirectSliceMark>("directSlice");
-    if (mark && mark.cursor === cursor) {
-      await clearDirectAttempt(this.env.DB, importIds, mark.baseline);
-    } else {
-      await this.storage.put("directSlice", {
-        cursor,
-        baseline: await captureBaseline(this.env.DB),
-      } satisfies DirectSliceMark);
-    }
-
-    // How far into the upload this slice has read, for the progress bar.
-    let reached = 0;
-    const reader = this.byteReader(size);
-    const tracked: ByteReader = {
-      size,
-      read: (offset, length) => {
-        reached = Math.max(reached, offset + length);
-        return reader.read(offset, length);
-      },
-    };
-
-    const counting = countingDatabase(this.env.DB);
-    const startedAt = Date.now();
-    let result: { done: boolean };
-    try {
-      result = await importer.slice(counting.db, await fileBundle(job.label, tracked), state, {
-        stopAfter: () => counting.calls() >= CALL_BUDGET || Date.now() - startedAt >= TICK_MS,
-        warn: (message) => warnings.add(message),
-        position: () => Math.min(reached, size),
-      });
-    } finally {
-      // Unless the job was discarded meanwhile: then the storage is no longer its own.
-      if (await this.sameJob(job)) {
-        await this.storage.put("direct", state);
-        await this.storage.put("warnings", [...warnings]);
-      }
-    }
-
-    const progress = importer.progress(state, Math.min(reached, size), size);
-    const current = await this.sameJob(job);
-    if (!current) return;
-    const wanted = current.phase === "importing";
-    const next: JobRecord = {
-      ...current,
-      ...directFields(progress),
-      attempts: 0,
-      phase: wanted ? (result.done ? "done" : "importing") : current.phase,
-      finishedAt: wanted ? (result.done ? Date.now() : null) : current.finishedAt,
-    };
-    await this.storage.put("job", next);
-    if (!wanted) return;
-    if (result.done) await this.discardUpload();
-    else await this.storage.setAlarm(Date.now() + this.tickDelayMs());
-  }
-
-  /**
    * Pause before the next slice. Env-tunable for one consumer: the test suite
    * pushes it out to an hour, so an import only advances when a spec fires the
    * alarm itself (`runDurableObjectAlarm`) — otherwise "cancel a running import"
@@ -650,9 +536,7 @@ export class ImportActor {
     await this.storage.delete("state");
     await this.storage.delete("geocache");
     await this.storage.delete("geoclock");
-    await this.storage.delete("direct");
     await this.storage.delete("slice");
-    await this.storage.delete("directSlice");
   }
 
   /** Drops the upload a stopped import was holding in case it was resumed. */
@@ -666,8 +550,6 @@ export class ImportActor {
   private async fail(job: JobRecord, error: unknown, options: { keepUpload: boolean }): Promise<ImportJobDto> {
     const message = error instanceof Error ? error.message : String(error);
     await this.storage.deleteAlarm();
-    // Before the upload goes: the direct state it drops is what names the rows.
-    await this.markImports("stopped");
     if (!options.keepUpload) await this.discardUpload();
     const expiresAt = options.keepUpload ? Date.now() + UPLOAD_TTL_MS : null;
     const failed: JobRecord = {
@@ -682,27 +564,6 @@ export class ImportActor {
     return this.toDto(failed, (await this.storage.get<string[]>("warnings")) ?? [], options.keepUpload);
   }
 
-  /**
-   * Keeps a direct import's `imports` rows (one per car) saying what the job is
-   * doing: "importing" while it runs, "stopped" once it is cancelled, fails or
-   * is thrown away, and "importing" again if it is resumed. They used to stay "importing" for good, so the history list
-   * could not tell a stopped import from one still under way. A replayed import
-   * keeps no such rows; it has no direct state, and nothing to mark.
-   */
-  private async markImports(status: "importing" | "stopped"): Promise<void> {
-    const state = await this.storage.get<unknown>("direct");
-    const job = await this.job();
-    if (state === undefined || !job?.source) return;
-    const { importIds } = directImporter(job.source).checkpoint(state);
-    if (importIds.length === 0) return;
-    await this.env.DB.prepare(
-      `UPDATE imports SET status = ? WHERE id IN (${importIds.map(() => "?").join(", ")}) ` +
-        "AND status IN ('importing', 'stopped')",
-    )
-      .bind(status, ...importIds)
-      .run();
-  }
-
   private toDto(job: JobRecord, warnings: string[], resumable: boolean): ImportJobDto {
     const counters = job.counters;
     return {
@@ -714,7 +575,7 @@ export class ImportActor {
       phase: job.phase,
       startedAt: job.startedAt,
       finishedAt: job.finishedAt,
-      progress: job.phase === "done" ? 1 : (job.fraction ?? progressOf(job)),
+      progress: progressOf(job),
       at: job.at,
       firstAt: job.firstAt,
       lastAt: job.lastAt,
@@ -730,8 +591,6 @@ export class ImportActor {
       distanceKm: round(counters?.distanceKm ?? 0),
       energyAddedKwh: round(counters?.energyAddedKwh ?? 0),
       replacedRows: job.replacedRows,
-      skipped: job.skipped ?? null,
-      stage: job.stage ?? null,
       resumable,
       uploadExpiresAt: resumable ? job.uploadExpiresAt : null,
       warnings,
@@ -746,12 +605,6 @@ interface SliceMark {
   baseline: ImportBaseline;
 }
 
-/** The same for a direct import, whose state has no single cursor: the importer names it. */
-interface DirectSliceMark {
-  cursor: string;
-  baseline: ImportBaseline;
-}
-
 const EMPTY_BASELINE: ImportBaseline = {
   drives: 0,
   positions: 0,
@@ -760,32 +613,6 @@ const EMPTY_BASELINE: ImportBaseline = {
   states: 0,
   updates: 0,
 };
-
-/** What a direct import's progress means for the job record. */
-function directFields(progress: DirectProgress): Partial<JobRecord> {
-  return {
-    at: progress.lastAt,
-    firstAt: progress.firstAt,
-    lastAt: progress.lastAt,
-    fraction: progress.fraction,
-    stage: progress.stage,
-    skipped: progress.skipped,
-    replacedRows: progress.replacedRows,
-    counters: {
-      snapshots: progress.rows,
-      positions: progress.positions,
-      drives: progress.drives,
-      drivesDiscarded: 0,
-      chargingProcesses: progress.chargingProcesses,
-      charges: progress.charges,
-      states: progress.states,
-      distanceKm: progress.distanceKm,
-      energyAddedKwh: progress.energyAddedKwh,
-      firstAt: progress.firstAt,
-      lastAt: progress.lastAt,
-    },
-  };
-}
 
 function progressOf(job: JobRecord): number | null {
   if (job.phase === "done") return 1;

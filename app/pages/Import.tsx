@@ -32,16 +32,13 @@ interface Preflight {
   file: File;
   source: string | null;
   label: string | null;
-  /** Direct sources (TeslaMate) match every car by VIN themselves. */
-  direct: boolean;
   detection: SourceDetection | null;
   error: string | null;
 }
 
 /**
- * One request's worth of upload. A Worker accepts 100 MB per request, and a
- * TeslaMate backup of several years is more than that, so bigger files go in
- * parts the server stitches back together.
+ * One request's worth of upload. A Worker accepts 100 MB per request, so bigger
+ * files go in parts the server stitches back together.
  */
 const UPLOAD_PART_BYTES = 64 * 1024 * 1024;
 
@@ -119,7 +116,6 @@ export function ImportPage() {
         file,
         source: known ? best.source.id : null,
         label: known ? best.source.label : null,
-        direct: known ? best.source.mode === "direct" : false,
         detection,
         error: null,
       });
@@ -128,7 +124,6 @@ export function ImportPage() {
         file,
         source: null,
         label: null,
-        direct: false,
         detection: null,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -140,8 +135,8 @@ export function ImportPage() {
     setFailure(null);
     const params = new URLSearchParams({ filename: preflight.file.name });
     if (preflight.source) params.set("source", preflight.source);
-    if (!preflight.direct && !preflight.detection?.vin && carId) params.set("carId", carId);
-    if (geocode && !preflight.direct) params.set("geocode", "true");
+    if (!preflight.detection?.vin && carId) params.set("carId", carId);
+    if (geocode) params.set("geocode", "true");
 
     try {
       const started = await uploadInParts(params, preflight.file, setUploadPercent);
@@ -196,7 +191,7 @@ export function ImportPage() {
     await queryClient.invalidateQueries({ queryKey: ["overview-health"] });
   }
 
-  const needsCar = preflight !== null && preflight.source !== null && !preflight.direct && !preflight.detection?.vin;
+  const needsCar = preflight !== null && preflight.source !== null && !preflight.detection?.vin;
   const accept = [...new Set((sources.data ?? []).flatMap((source) => (source.accept ?? "").split(",")))]
     .filter(Boolean)
     .join(",");
@@ -209,8 +204,7 @@ export function ImportPage() {
         info={
           <InfoTip label="How an import works">
             A Tessie export is replayed through the same logic that records a live drive, so an imported history behaves
-            like one EVBook recorded itself. A TeslaMate backup already holds finished drives and charges, so they are
-            taken as TeslaMate recorded them — only from before EVBook's own history of the car begins.
+            like one EVBook recorded itself.
           </InfoTip>
         }
       />
@@ -266,8 +260,7 @@ export function ImportPage() {
               </div>
             )}
 
-            {/* A TeslaMate backup brings its own addresses. */}
-            {preflight?.source && !preflight.direct && (
+            {preflight?.source && (
               <div className="flex items-center justify-between rounded-md border border-border p-3">
                 <div className="space-y-0.5">
                   <Label htmlFor="geocode">Look up place names while importing</Label>
@@ -410,11 +403,7 @@ function JobCard({
           <>
             <ProgressBar value={job.progress} />
             <p className="text-sm text-muted-foreground">
-              {job.stage
-                ? `Writing ${job.stage}…`
-                : job.at
-                  ? `Reached ${formatDate(job.at, "dateTime", timezone)}`
-                  : "Starting…"}
+              {job.at ? `Reached ${formatDate(job.at, "dateTime", timezone)}` : "Starting…"}
             </p>
           </>
         )}
@@ -445,7 +434,7 @@ function JobCard({
         )}
 
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Figure label={job.skipped ? "Rows" : "Samples"} value={number(job.counts.samples, 0)} />
+          <Figure label="Samples" value={number(job.counts.samples, 0)} />
           <Figure label="Drives" value={number(job.counts.drives, 0)} />
           <Figure label="Charges" value={number(job.counts.chargingProcesses, 0)} />
           <Figure label="Positions" value={number(job.counts.positions, 0)} />
@@ -460,12 +449,6 @@ function JobCard({
                 ? ` ${number(job.replacedRows, 0)} row(s) the car already had for this period were replaced.`
                 : ""}
             </p>
-            {job.skipped && job.skipped.overlapping + job.skipped.unfinished > 0 && (
-              <p className="text-muted-foreground">
-                Left out: {number(job.skipped.overlapping, 0)} drive(s) and charge(s) from after EVBook started logging
-                the car, and {number(job.skipped.unfinished, 0)} the backup never finished.
-              </p>
-            )}
             <div className="flex gap-2">
               <Link
                 to="/drives"
@@ -506,7 +489,7 @@ function JobCard({
   );
 }
 
-/** Direct imports on record, each removable with everything it brought. */
+/** Imports kept as a whole by an earlier version, each removable with everything it brought. */
 function HistoryCard({
   records,
   timezone,
@@ -534,10 +517,9 @@ function HistoryCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Imported backups</CardTitle>
+        <CardTitle>Earlier imports</CardTitle>
         <CardDescription>
-          Importing the same backup again replaces what it brought. Deleting one removes its drives, charges and
-          positions, and leaves everything EVBook logged itself.
+          Deleting one removes its drives, charges and positions, and leaves everything EVBook logged itself.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -546,7 +528,7 @@ function HistoryCard({
             <li key={record.id} data-testid="import-record" className="flex flex-wrap items-center gap-3 py-3 text-sm">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="font-medium">
-                  {record.carName ?? record.vin} · {record.label ?? record.source}
+                  {record.carName ?? record.vin} · {record.label ?? "Earlier import"}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {record.firstAt && record.lastAt
@@ -557,7 +539,6 @@ function HistoryCard({
                   {record.skippedOverlapping + record.skippedUnfinished > 0
                     ? ` · ${number(record.skippedOverlapping + record.skippedUnfinished, 0)} left out`
                     : ""}
-                  {record.status === "importing" ? " · still importing" : ""}
                   {record.status === "stopped" ? " · stopped part way" : ""}
                   {record.status === "deleting" ? " · being deleted" : ""}
                 </p>
