@@ -116,11 +116,8 @@ export async function* readRange(reader: ByteReader, start: number, length: numb
   }
 }
 
-/** Raw deflate (or, for a `.gz` file, gzip) through the platform's own decompressor. */
-export async function* inflate(
-  chunks: AsyncIterable<Uint8Array>,
-  format: "deflate-raw" | "gzip" = "deflate-raw",
-): AsyncIterable<Uint8Array> {
+/** Raw deflate through the platform's own decompressor. */
+export async function* inflate(chunks: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> {
   const iterator = chunks[Symbol.asyncIterator]();
   // Typed as BufferSource because that is what both the Workers and the DOM
   // definitions of DecompressionStream accept — this runs in a Worker, in Node
@@ -140,7 +137,7 @@ export async function* inflate(
   // Workers and DOM libs but not in Node's globals, and this file compiles in all
   // three.
   const stream = source.pipeThrough(
-    new DecompressionStream(format) as unknown as {
+    new DecompressionStream("deflate-raw") as unknown as {
       readable: ReadableStream<Uint8Array>;
       writable: WritableStream<Uint8Array<ArrayBuffer>>;
     },

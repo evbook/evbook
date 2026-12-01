@@ -3,8 +3,6 @@ import type { DetectedSource } from "./registry";
 import { ImportRepo, type GeocodeOptions } from "./repo";
 import { replay } from "./replay";
 import { resolveCar } from "./car";
-import { directImporter } from "./direct";
-import { readTeslaMateCars } from "./adapters/teslamate";
 import type { ImportBundle, ImportProgress, ImportReport, ImportSourceAdapter, ReplaySource } from "./types";
 import type { SqlDatabase } from "../../platform/ports";
 
@@ -60,7 +58,6 @@ export async function runImport(options: RunImportOptions): Promise<ImportReport
   };
 
   const { source, vin } = await pickSource(options);
-  if (source.mode === "direct") return runDirectImport(source.id, vin, options, warnings, warn, startedAt);
   const snapshotOptions = {
     since: options.since,
     until: options.until,
@@ -151,107 +148,6 @@ export async function runImport(options: RunImportOptions): Promise<ImportReport
     addressesReused: repo.cached + repo.reused,
     addressesResolved: repo.resolved,
     warnings,
-    durationMs: Date.now() - startedAt,
-  };
-}
-
-/**
- * A source written directly (TeslaMate): the same prepare/slice steps the
- * import actor runs on alarms, here simply run until done.
- */
-async function runDirectImport(
-  sourceId: string,
-  vin: string | null,
-  options: RunImportOptions,
-  warnings: string[],
-  warn: (message: string) => void,
-  startedAt: number,
-): Promise<ImportReport> {
-  const base = {
-    source: sourceId,
-    vin,
-    drivesDiscarded: 0,
-    addressesLookedUp: 0,
-    addressesReused: 0,
-    addressesResolved: 0,
-    warnings,
-  };
-  if (options.dryRun) {
-    const cars = await readTeslaMateCars(options.bundle);
-    warn(`dry run: ${cars.length} car(s) in the backup (${cars.map((car) => car.vin ?? "no VIN").join(", ")})`);
-    return {
-      ...base,
-      carId: options.carId ?? 0,
-      dryRun: true,
-      snapshots: 0,
-      firstAt: null,
-      lastAt: null,
-      positions: 0,
-      drives: 0,
-      chargingProcesses: 0,
-      charges: 0,
-      states: 0,
-      distanceKm: 0,
-      energyAddedKwh: 0,
-      replacedRows: 0,
-      durationMs: Date.now() - startedAt,
-    };
-  }
-  const db = options.db;
-  if (!db) throw new Error("runImport needs a database unless dryRun is set");
-
-  const importer = directImporter(sourceId);
-  let state = await importer.prepare(db, options.bundle, {
-    label: options.bundle.label,
-    vin: options.vin,
-    carId: options.carId,
-    carName: options.carName,
-    since: options.since,
-    until: options.until,
-    warn,
-  });
-  // One slice that runs to the end: the state is updated in place as batches
-  // commit, so progress can be read from it between them.
-  let lastReport = 0;
-  const result = await importer.slice(db, options.bundle, state, {
-    stopAfter: () => {
-      if (options.onProgress && Date.now() - lastReport > 250) {
-        lastReport = Date.now();
-        const progress = importer.progress(state, null, null);
-        options.onProgress({
-          snapshots: progress.rows,
-          positions: progress.positions,
-          drives: progress.drives,
-          chargingProcesses: progress.chargingProcesses,
-          charges: progress.charges,
-          at: progress.lastAt ?? 0,
-        });
-      }
-      options.signal?.throwIfAborted();
-      return false;
-    },
-    warn,
-  });
-  state = result.state;
-
-  const report = importer.progress(state, null, null);
-  return {
-    ...base,
-    carId: report.carIds[0] ?? 0,
-    vin: report.vins.length === 1 ? report.vins[0]! : vin,
-    dryRun: false,
-    snapshots: report.rows,
-    firstAt: report.firstAt,
-    lastAt: report.lastAt,
-    positions: report.positions,
-    drives: report.drives,
-    chargingProcesses: report.chargingProcesses,
-    charges: report.charges,
-    states: report.states,
-    distanceKm: report.distanceKm,
-    energyAddedKwh: report.energyAddedKwh,
-    replacedRows: report.replacedRows,
-    skipped: report.skipped,
     durationMs: Date.now() - startedAt,
   };
 }
@@ -419,31 +315,6 @@ export async function clearSliceAttempt(
       .bind(mark.updates, carId, before),
   ];
   const results = await db.batch(statements);
-  return results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0);
-}
-
-/**
- * Undoes what a killed attempt at a direct (TeslaMate) slice committed: the rows
- * of these imports above `mark`. A direct import writes nothing else that a
- * retry would duplicate — addresses are upserted, and geofences are matched to
- * the ones already there.
- */
-export async function clearDirectAttempt(db: SqlDatabase, importIds: number[], mark: ImportBaseline): Promise<number> {
-  if (importIds.length === 0) return 0;
-  const ids = importIds.map(() => "?").join(", ");
-  const tables: [string, number][] = [
-    ["charges", mark.charges],
-    ["positions", mark.positions],
-    ["charging_processes", mark.chargingProcesses],
-    ["drives", mark.drives],
-    ["states", mark.states],
-    ["updates", mark.updates],
-  ];
-  const results = await db.batch(
-    tables.map(([table, above]) =>
-      db.prepare(`DELETE FROM ${table} WHERE id > ? AND import_id IN (${ids})`).bind(above, ...importIds),
-    ),
-  );
   return results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0);
 }
 

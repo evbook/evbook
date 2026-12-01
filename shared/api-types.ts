@@ -356,8 +356,8 @@ export interface TyrePressureDto {
 }
 
 /**
- * Live state of one car. Mirrors the projection TeslaMate publishes over MQTT
- * so ecosystem tools have a familiar shape. Distances are km, temps °C.
+ * Live state of one car, flat, so ecosystem tools (MQTT among them) can read it
+ * as it is. Distances are km, temps °C.
  */
 export interface CarSummaryDto {
   carId: number;
@@ -1515,14 +1515,6 @@ export interface ImportJobDto {
   /** Pre-existing rows dropped because the import covered the same period. */
   replacedRows: number;
   /**
-   * Events a direct import (TeslaMate) left out: overlapping what EVBook had
-   * already logged for the car, or never finished at the source. Null for a
-   * replayed import.
-   */
-  skipped: { overlapping: number; unfinished: number } | null;
-  /** What a direct import is working on, in words; null otherwise. */
-  stage: string | null;
-  /**
    * True when this import stopped part-way and can carry on from where it got to
    * — the upload and the cursor are both still held.
    */
@@ -1546,19 +1538,25 @@ export interface ImportSourceDto {
   accept: string | null;
 }
 
-/** One finished or partial direct import of one car, as the history list shows it. */
+/**
+ * One earlier import of one car, as the Import page lists it: an import kept
+ * as a whole, whose rows carry its id, so it can be deleted with everything it
+ * brought. This build no longer writes these; the list stays so they can still
+ * be removed.
+ */
 export interface ImportRecordDto {
   id: number;
   carId: number;
   carName: string | null;
   vin: string;
-  source: string;
+  /** Every earlier import has the same neutral source (migration 0020). */
+  source: "backup";
   label: string | null;
   /**
-   * "importing" while it runs; "stopped" once it was cancelled, failed or thrown
-   * away, keeping what it had written (a resumed import is "importing" again).
+   * "done", or "stopped" for one that never finished, keeping what it had
+   * written; "deleting" while a delete works through it.
    */
-  status: "importing" | "stopped" | "done" | "deleting";
+  status: "stopped" | "done" | "deleting";
   /** EVBook's first reading of the car; history from before it was taken. */
   cutoffAt: number | null;
   firstAt: number | null;

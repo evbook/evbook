@@ -18,7 +18,7 @@ import { routeId } from "./query";
 /**
  * One request's worth. Generous for a vendor export (Tessie's two-year zip is
  * about 10 MB), and under the 100 MB a Worker accepts per request — a bigger
- * file (a TeslaMate backup of several years) comes in several parts.
+ * file comes in several parts.
  */
 const MAX_UPLOAD_BYTES = 96 * 1024 * 1024;
 
@@ -132,12 +132,11 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
     return startImport(c.env, c.req.query.bind(c.req));
   })
 
-  /** Every direct import on record, newest first, per car. */
+  /**
+   * Earlier imports kept as a whole, newest first, per car. Nothing writes them
+   * any more; they are listed so each can still be deleted with what it brought.
+   */
   .get("/imports/history", async (c) => {
-    // Imports stopped before the actor marked them say "importing" still. With
-    // nothing running, that cannot be true.
-    const live = await importer(c.env).status();
-    const running = live?.phase === "importing" || live?.phase === "uploading";
     const rows = await c.env.DB.prepare(
       `SELECT i.id, i.car_id, c.name AS car_name, c.vin, i.source, i.label, i.status, i.cutoff_at, i.counts,
               i.first_at, i.last_at, i.created_at
@@ -148,9 +147,9 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
       car_id: number;
       car_name: string | null;
       vin: string;
-      source: string;
+      source: ImportRecordDto["source"];
       label: string | null;
-      status: ImportRecordDto["status"];
+      status: ImportRecordDto["status"] | "importing";
       cutoff_at: number | null;
       counts: string | null;
       first_at: number | null;
@@ -167,7 +166,8 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
           vin: row.vin,
           source: row.source,
           label: row.label,
-          status: row.status === "importing" && !running ? "stopped" : row.status,
+          // One left "importing" can no longer be: nothing writes these now.
+          status: row.status === "importing" ? "stopped" : row.status,
           cutoffAt: row.cutoff_at,
           firstAt: row.first_at,
           lastAt: row.last_at,
@@ -190,14 +190,8 @@ export const importRoutes = new Hono<{ Bindings: AppEnv }>()
   .delete("/imports/history/:id", rejectInDemo(), async (c) => {
     const id = routeId(c.req.param("id"));
     if (id === null) return c.json({ error: "invalid_id" }, 400);
-    const row = await c.env.DB.prepare("SELECT id, status FROM imports WHERE id = ?")
-      .bind(id)
-      .first<{ id: number; status: string }>();
+    const row = await c.env.DB.prepare("SELECT id FROM imports WHERE id = ?").bind(id).first<{ id: number }>();
     if (!row) return c.json({ error: "not_found", message: "No such import." }, 404);
-    const current = await importer(c.env).status();
-    if (row.status === "importing" && current && (current.phase === "importing" || current.phase === "uploading")) {
-      return c.json({ error: "import_in_progress", message: "Stop the running import before deleting it." }, 409);
-    }
     await c.env.DB.prepare("UPDATE imports SET status = 'deleting' WHERE id = ?").bind(id).run();
     const startedAt = Date.now();
     const result = await purgeImport(c.env.DB, id, () => Date.now() - startedAt > DELETE_BUDGET_MS);

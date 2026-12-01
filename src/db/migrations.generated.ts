@@ -233,5 +233,11 @@ export const MIGRATIONS: readonly BundledMigration[] = [
       "DROP INDEX IF EXISTS charging_processes_missing_address",
       "CREATE INDEX charging_processes_missing_address ON charging_processes (address_tried_at, start_date_at DESC)\n  WHERE address_id IS NULL"
     ]
+  },
+  {
+    "name": "0020_earlier_imports.sql",
+    "statements": [
+      "UPDATE imports SET source = 'backup'"
+    ]
   }
 ];

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { baseName, fileBundle, memoryBundle, zipBundle } from "./bundle";
 import { buildZip, bytesReader } from "../../../test/zipfile";
-import { gzip } from "../../../test/teslamate-dump";
 
 async function collect(source: AsyncIterable<string>): Promise<string[]> {
   const out: string[] = [];
@@ -58,28 +57,18 @@ describe("zip bundle", () => {
 });
 
 describe("file bundle", () => {
-  const text = "-- PostgreSQL database dump\nCOPY public.a (id) FROM stdin;\n1\n\\.\n";
-
-  it("reads a plain file as a one-entry bundle", async () => {
-    const bundle = await fileBundle("teslamate.bck", bytesReader(new TextEncoder().encode(text)));
-    expect(await bundle.entries()).toEqual([{ path: "teslamate.bck", name: "teslamate.bck", size: text.length }]);
-    expect(await collect(bundle.lines("teslamate.bck"))).toEqual(text.trimEnd().split("\n"));
-  });
-
-  it("decompresses a gzipped file, named without the .gz", async () => {
-    const bundle = await fileBundle("teslamate.bck.gz", bytesReader(await gzip(text)));
-    expect((await bundle.entries()).map((entry) => entry.path)).toEqual(["teslamate.bck"]);
-    expect(await collect(bundle.lines("teslamate.bck"))).toEqual(text.trimEnd().split("\n"));
-  });
-
-  it("tells a gzipped file by its bytes, not its name", async () => {
-    const bundle = await fileBundle("backup.sql", bytesReader(await gzip(text)));
-    expect(await collect(bundle.lines("backup.sql"))).toContain("-- PostgreSQL database dump");
-  });
-
   it("hands a zip to the zip reader", async () => {
     const bytes = await buildZip([{ name: "a.csv", content: "1\n", deflate: true }]);
     const bundle = await fileBundle("export.zip", bytesReader(bytes));
     expect((await bundle.entries()).map((entry) => entry.path)).toEqual(["a.csv"]);
+  });
+
+  it("says a file that is not a zip is not one, whatever its name", async () => {
+    const bundle = await fileBundle("notes.txt", bytesReader(new TextEncoder().encode("just text")));
+    await expect(bundle.entries()).rejects.toThrow(/not a zip file/);
+  });
+
+  it("refuses an empty file", async () => {
+    await expect(fileBundle("export.zip", bytesReader(new Uint8Array()))).rejects.toThrow(/empty/);
   });
 });

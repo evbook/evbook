@@ -6,10 +6,7 @@ import { linesFromChunks } from "../../src/core/import/csv";
 import type { ByteReader } from "../../src/core/import/zip";
 import type { BundleEntry, ImportBundle } from "../../src/core/import/types";
 
-/**
- * Reads an export from disk — the vendor's zip, a single file such as a
- * TeslaMate backup (plain or gzipped), or an unpacked folder.
- */
+/** Reads an export from disk — the vendor's zip, or an unpacked folder. */
 
 export interface OpenedBundle {
   bundle: ImportBundle;
