@@ -1,7 +1,7 @@
 import { CsvHeader, bool, num, parseCsv, parseTimestamp, text, toBar, toCelsius, toMiles, toMph } from "../csv";
 import { mergeTracks, type MergeTrack, type TimedRow } from "../merge";
 import { carTypeFromVin, findVin } from "../../../../shared/vin";
-import type { VehicleData } from "../../tesla/payload";
+import type { VehicleData } from "../../tesla/wire";
 import type { ImportBundle, ImportSnapshot, ReplaySource, SnapshotOptions, SourceDetection } from "../types";
 
 /**

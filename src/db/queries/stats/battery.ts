@@ -1,10 +1,11 @@
-import type { BatteryHealthDto, ChargeLevelDto, PreferredRange, VampireDrainDto } from "@shared/api-types";
+import type { BatteryHealthDto, ChargeLevelDto, PreferredRange } from "@shared/api-types";
 import { decodeVin } from "@shared/vin";
 import { rangeColumns } from "../clauses";
 import { bucketWidthFor, DAY_MS } from "./buckets";
+import { capacityFromSpan, isPlausibleCapacity, measurableSessionsWhere, rangeAtFull } from "./capacityRules";
 import type { SqlDatabase } from "../../../platform/ports";
 
-/** The battery: its health over time, idle drain, and state of charge. */
+/** The battery: its health over time and state of charge (idle drain is `idleDrain.ts`). */
 
 /** How far a health window reaches: recent enough to be current, long enough to span a season's swing. */
 const HEALTH_WINDOW_MS = 90 * DAY_MS;
@@ -25,11 +26,6 @@ const HEALTH_FALLBACK_SESSIONS = 8;
 const MIN_TICK_SPAN = 10;
 /** Smallest span when only the whole-percent session endpoints exist. */
 const MIN_ENDPOINT_SPAN = 10;
-
-/** Sessions worth measuring at all — completed, real energy, and a span the method can work with. */
-const HEALTH_ELIGIBLE = `car_id = ?1 AND end_date_at IS NOT NULL AND charge_energy_added > 1
-   AND start_battery_level IS NOT NULL AND end_battery_level IS NOT NULL
-   AND end_battery_level - start_battery_level >= 5`;
 
 /** A session's capacity measurement: the SoC span it covered and the energy that span took. */
 type HealthPoint = {
@@ -114,6 +110,8 @@ export async function batteryHealth(
   opts: { carId: number; preferredRange: PreferredRange },
 ): Promise<BatteryHealthDto> {
   const range = rangeColumns(opts.preferredRange, "cp");
+  // Sessions worth measuring at all — completed, real energy, and a span the method can work with.
+  const eligible = measurableSessionsWhere();
 
   const rows = await db
     .prepare(
@@ -124,7 +122,7 @@ export async function batteryHealth(
                 WHERE p.car_id = cp.car_id AND p.date_at <= cp.start_date_at AND p.odometer IS NOT NULL
                 ORDER BY p.date_at DESC LIMIT 1) AS odometer
        FROM charging_processes cp
-       WHERE ${HEALTH_ELIGIBLE}
+       WHERE ${eligible}
        ORDER BY cp.start_date_at`,
     )
     .bind(opts.carId)
@@ -151,7 +149,7 @@ export async function batteryHealth(
          SELECT charging_process_id AS pid, battery_level AS level, MIN(date_at) AS at,
                 charge_energy_added AS energy, usable_battery_level AS usable
          FROM charges
-         WHERE charging_process_id IN (SELECT id FROM charging_processes WHERE ${HEALTH_ELIGIBLE})
+         WHERE charging_process_id IN (SELECT id FROM charging_processes WHERE ${eligible})
            AND battery_level IS NOT NULL
          GROUP BY charging_process_id, battery_level
        ),
@@ -159,7 +157,7 @@ export async function batteryHealth(
          SELECT charging_process_id AS pid,
                 MAX(MAX(COALESCE(battery_heater_on, 0), COALESCE(battery_heater, 0))) AS heated
          FROM charges
-         WHERE charging_process_id IN (SELECT id FROM charging_processes WHERE ${HEALTH_ELIGIBLE})
+         WHERE charging_process_id IN (SELECT id FROM charging_processes WHERE ${eligible})
          GROUP BY charging_process_id
        ),
        marked AS (
@@ -213,10 +211,10 @@ export async function batteryHealth(
       spanPct = socDelta;
       energyKwh = r.energy;
     }
-    const capacityKwh = (energyKwh / spanPct) * 100;
+    const capacityKwh = capacityFromSpan(energyKwh, spanPct);
     // Guard against implausible values from partial or interrupted sessions.
-    if (!(capacityKwh > 10 && capacityKwh < 250)) continue;
-    const rangeAt100 = r.end_range != null && r.end_soc > 0 ? (r.end_range / r.end_soc) * 100 : null;
+    if (!isPlausibleCapacity(capacityKwh)) continue;
+    const rangeAt100 = rangeAtFull(r.end_range, r.end_soc);
     points.push({ at: r.at, odometerKm: r.odometer, capacityKwh, rangeAt100Km: rangeAt100, spanPct, energyKwh });
   }
 
@@ -267,89 +265,6 @@ export async function batteryHealth(
         ? ((newCapacityKwh - currentCapacityKwh) / newCapacityKwh) * 100
         : null,
     currentRangeAt100Km: currentRange.length > 0 ? currentRange.reduce((a, b) => a + b, 0) / currentRange.length : null,
-  };
-}
-
-/**
- * Vampire drain: range lost while the car sat idle between a drive ending and
- * the next drive or charge starting.
- */
-export async function vampireDrain(
-  db: SqlDatabase,
-  opts: { carId: number; minHours: number; preferredRange: PreferredRange },
-): Promise<VampireDrainDto> {
-  const rangeCol = opts.preferredRange === "ideal" ? "ideal_battery_range_km" : "rated_battery_range_km";
-
-  // Idle stretches are the gaps between consecutive drives, ignoring any gap
-  // that contains a charge (which would mask the drain). The stretch's last
-  // range is the latest reading that has one up to the next drive's start: a
-  // drive whose origin was reconstructed starts at a synthetic position with
-  // no range, and the parked reading it was copied from stands in.
-  const rows = await db
-    .prepare(
-      `WITH ends AS (
-         SELECT d.id, d.end_date_at AS from_at, d.end_position_id,
-                LEAD(d.start_date_at) OVER (ORDER BY d.start_date_at, d.id) AS to_at
-         FROM drives d WHERE d.car_id = ?1 AND d.end_date_at IS NOT NULL
-       )
-       SELECT e.from_at, e.to_at, p1.date_at AS start_read_at, p2.date_at AS end_read_at,
-              p1.${rangeCol} AS start_range, p2.${rangeCol} AS end_range,
-              p1.battery_level AS start_soc, p2.battery_level AS end_soc,
-              p1.latitude, p1.longitude
-       FROM ends e
-       JOIN positions p1 ON p1.id = e.end_position_id
-       JOIN positions p2 ON p2.id = (
-         SELECT p.id FROM positions p
-         WHERE p.car_id = ?1 AND p.date_at > e.from_at AND p.date_at <= e.to_at AND p.${rangeCol} IS NOT NULL
-         ORDER BY p.date_at DESC LIMIT 1
-       )
-       WHERE e.to_at IS NOT NULL
-         AND (e.to_at - e.from_at) >= ?2
-         AND (p2.date_at - p1.date_at) >= ?2
-         AND p1.${rangeCol} IS NOT NULL AND p2.${rangeCol} IS NOT NULL
-         AND NOT EXISTS (
-           SELECT 1 FROM charging_processes cp
-           WHERE cp.car_id = ?1 AND cp.start_date_at BETWEEN e.from_at AND e.to_at
-         )
-       ORDER BY e.from_at DESC LIMIT 200`,
-    )
-    .bind(opts.carId, opts.minHours * 3_600_000)
-    .all<{
-      from_at: number;
-      to_at: number;
-      start_read_at: number;
-      end_read_at: number;
-      start_range: number;
-      end_range: number;
-      start_soc: number | null;
-      end_soc: number | null;
-      latitude: number | null;
-      longitude: number | null;
-    }>();
-
-  const periods = rows.results.map((r) => {
-    // Over the time between the two readings, not the whole stretch: the last
-    // reading can be minutes after parking (before a drive whose origin was
-    // reconstructed), and two days of "drain" from five minutes of readings
-    // came out as next to none.
-    const hours = (r.end_read_at - r.start_read_at) / 3_600_000;
-    const rangeLostKm = r.start_range - r.end_range;
-    return {
-      fromAt: r.from_at,
-      toAt: r.to_at,
-      hours,
-      rangeLostKm,
-      rangeLostPerHourKm: hours > 0 ? rangeLostKm / hours : null,
-      socLost: r.start_soc != null && r.end_soc != null ? r.start_soc - r.end_soc : null,
-      latitude: r.latitude,
-      longitude: r.longitude,
-    };
-  });
-
-  const losses = periods.filter((p) => p.rangeLostPerHourKm != null).map((p) => p.rangeLostPerHourKm!);
-  return {
-    periods,
-    averageLossPerHourKm: losses.length > 0 ? losses.reduce((a, b) => a + b, 0) / losses.length : null,
   };
 }
 

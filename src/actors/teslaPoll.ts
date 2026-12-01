@@ -2,7 +2,7 @@ import type { CarSummaryDto } from "@shared/api-types";
 import { decryptString, encryptString } from "../core/crypto";
 import { INTERVALS, fetchPlan, type FsmData, type FsmState } from "../core/fsm";
 import { OwnerApi, type TeslaError } from "../core/tesla/ownerapi";
-import { parseVehicleData } from "../core/tesla/payload";
+import { parseVehicleData } from "../core/tesla/wire";
 import type { AppEnv } from "../platform/env";
 import type { ActorStorage } from "../platform/ports";
 import type { CarCommand, CommandResult, PassResult, PolledCar, ProviderPoller } from "./providerPoll";

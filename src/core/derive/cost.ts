@@ -45,6 +45,7 @@ import {
   type RateSlice,
 } from "@shared/tariff";
 import { localDate } from "@shared/zone";
+import { billableMinutes, isFreeSession, meteredGridKwh } from "./billingRules";
 
 /**
  * Samples further apart than this no longer say when the energy between them
@@ -108,7 +109,7 @@ const FREE: PricedCost = {
 
 /** The session's cost under its place's tariff, or null when nothing prices it. */
 export function priceCharge(charge: ChargeForPricing, place: PlacePricing | null): PricedCost | null {
-  if (charge.freeSupercharging && charge.fastChargerType?.startsWith("Tesla")) return FREE;
+  if (isFreeSession(charge.freeSupercharging, charge.fastChargerType)) return FREE;
   if (!place || place.tariff.length === 0) return null;
   // The price in force on the day the session began, in the place's zone. A
   // session before the tariff's first day stays unpriced.
@@ -246,7 +247,7 @@ function perKwh(charge: ChargeForPricing, place: PlacePricing, price: TariffPric
     billed = { min: charge.energyRange.min / eff.hi, max: charge.energyRange.max / eff.lo };
     efficiency = eff.lo === eff.hi ? eff.lo : null;
   } else if (charge.energyUsed != null) {
-    const kwh = Math.max(charge.energyAdded ?? 0, charge.energyUsed);
+    const kwh = meteredGridKwh(charge.energyAdded, charge.energyUsed);
     billed = { min: kwh, max: kwh };
     estimated = false;
   } else if (charge.energyAdded != null) {
@@ -312,7 +313,7 @@ function perMinute(charge: ChargeForPricing, place: PlacePricing, price: TariffP
     const slices = rateSlices(price, place.timeZone, from, to);
     // Whole minutes, as TeslaMate billed: the total is rounded, then shared
     // out between the rates in proportion to their time.
-    const total = Math.round((to - from) / 60_000);
+    const total = billableMinutes(from, to);
     spread(slices, total, placement);
     return placement;
   };

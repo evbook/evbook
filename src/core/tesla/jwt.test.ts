@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { apiHostFromIssuer, issuerFromAccessToken, teslaIssuer } from "./jwt";
+import { apiHostFromIssuer, issuerFromAccessToken } from "./jwt";
 
 function fakeJwt(payload: object): string {
   const b64 = btoa(JSON.stringify(payload)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
@@ -33,16 +33,6 @@ describe("issuer derivation", () => {
     ]) {
       expect(issuerFromAccessToken(fakeJwt({ iss })), iss).toBe("https://auth.tesla.com/oauth2/v3");
     }
-  });
-
-  it("keeps Tesla's path but drops a query or fragment", () => {
-    expect(teslaIssuer("https://auth.tesla.com/oauth2/v3?x=1#y")).toBe("https://auth.tesla.com/oauth2/v3");
-    expect(teslaIssuer("https://AUTH.TESLA.CN/oauth2/v3")).toBe("https://auth.tesla.cn/oauth2/v3");
-  });
-
-  it("falls back when the claim is not a string", () => {
-    expect(teslaIssuer(42)).toBe("https://auth.tesla.com/oauth2/v3");
-    expect(teslaIssuer(undefined)).toBe("https://auth.tesla.com/oauth2/v3");
   });
 });
 

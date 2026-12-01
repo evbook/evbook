@@ -1,4 +1,5 @@
-import type { CarAttrs, ChargeAttrs, PositionAttrs, TyreAttrs } from "../core/tesla/payload";
+import type { CarAttrs, ChargeAttrs, PositionAttrs } from "../core/tesla/payload";
+import type { TyreAttrs } from "../core/tesla/tyres";
 import { estimateDriveOrigin, type ParkedPoint } from "../core/driveOrigin";
 import { calculateEnergyAdded, calculateEnergyUsed, type ChargeSample } from "../core/derive/energy";
 import { repriceCharge } from "./pricing";

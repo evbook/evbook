@@ -89,7 +89,7 @@ One module per concern, each with its spec beside it.
 | `errors.ts` | `classify(status, body, retryAfter)` → an error *kind*, and the words shown for each kind. | The maker's own message is for logs only: it can carry the VIN. What the owner reads is built from the kind. |
 | `normalize.ts` | Wire JSON → a patch of `Reading`s on the provider's view, and `VOLATILE_KEYS`. | **Absent is not zero**: a missing field, an unknown enum value or a wrong type is unknown, never `0`, `""` or `false`. **Coverage is explicit**: a section that answered clears the fields it omits; one that did not answer leaves the previous values standing. |
 | `pace.ts` | When to read next, by mode (parked, driving, charging), under the quota. | Keep an own cap below the maker's limit, with room for a connect check and a retry. The maker's rate-limit headers can only make it wait longer. |
-| `vehicleData.ts` | The view → `VehicleData` (`src/core/tesla/payload.ts`). | Tesla's units (miles, mph), unrounded so the round trip lands on the maker's figures. What the maker does not report stays `null`. |
+| `vehicleData.ts` | The view → `VehicleData` (`src/core/tesla/wire.ts`). | Tesla's units (miles, mph), unrounded so the round trip lands on the maker's figures. What the maker does not report stays `null`. |
 | `oauth.ts` | Only where there is a sign-in. | Tokens are stored encrypted (`core/crypto.ts`), refreshed by one actor, never logged. |
 
 Shared code lives in `src/core/provider/` and is **used, not copied**:
@@ -108,7 +108,7 @@ Shared code lives in `src/core/provider/` and is **used, not copied**:
 - [`jwt.ts`](../src/core/provider/jwt.ts) — a token's claims, read without
   trusting them (its expiry, its issuer).
 
-A provider's directory imports from `core/provider/`, `core/tesla/payload.ts`
+A provider's directory imports from `core/provider/`, `core/tesla/wire.ts`
 and the general helpers (`core/crypto.ts`, `core/convert.ts`,
 `core/deadline.ts`) — **never from another provider's directory**. If a second
 provider needs something a first one has, move it to `core/provider/` first.

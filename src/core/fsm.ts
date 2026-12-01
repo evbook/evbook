@@ -1,4 +1,5 @@
-import type { CarAttrs, ChargeAttrs, PositionAttrs, VehicleData } from "./tesla/payload";
+import type { CarAttrs, ChargeAttrs, PositionAttrs } from "./tesla/payload";
+import type { VehicleData } from "./tesla/wire";
 import { createCharge, createPosition, identify, snapshotDate } from "./tesla/payload";
 
 /**

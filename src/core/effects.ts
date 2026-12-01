@@ -7,8 +7,9 @@ import {
   type FsmData,
   type FsmEvent,
 } from "./fsm";
-import { snapshotDate, type PositionAttrs } from "./tesla/payload";
+import { snapshotDate } from "./tesla/payload";
 import type { Repo } from "../db/repo";
+import type { BufferedPosition } from "./bufferedPosition";
 
 /**
  * Applying the state machine's decisions: the one place its effects become rows.
@@ -37,11 +38,6 @@ export type EffectSink = Pick<
   | "cancelUpdate"
   | "synthesizeChargingProcess"
 >;
-
-export interface BufferedPosition {
-  driveId: number | null;
-  attrs: PositionAttrs;
-}
 
 /** What one executor does that the other does not. */
 export interface WritePolicy {

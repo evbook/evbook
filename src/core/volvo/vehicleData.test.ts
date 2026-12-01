@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { createCharge, createPosition, parseVehicleData } from "../tesla/payload";
+import { createCharge, createPosition } from "../tesla/payload";
+import { parseVehicleData } from "../tesla/wire";
 import type { VolvoView } from "./normalize";
 import { maintenanceOf, toVehicleData } from "./vehicleData";
 

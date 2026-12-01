@@ -1,6 +1,5 @@
 import {
   BLOCKER_MESSAGES,
-  INTERVALS,
   canFallAsleep,
   handle,
   stateLabel,
@@ -10,8 +9,11 @@ import {
   type FsmEvent,
   type FsmState,
 } from "../core/fsm";
-import { createPosition, createTyreReading, type VehicleData } from "../core/tesla/payload";
-import { applyDecision, type BufferedPosition, type WritePolicy } from "../core/effects";
+import { createPosition } from "../core/tesla/payload";
+import { createTyreReading } from "../core/tesla/tyres";
+import type { VehicleData } from "../core/tesla/wire";
+import type { BufferedPosition } from "../core/bufferedPosition";
+import { applyDecision, type WritePolicy } from "../core/effects";
 import { Repo } from "../db/repo";
 import { buildSummary } from "./carSummary";
 import { pollerFor } from "./pollers";
@@ -402,7 +404,8 @@ export class VehicleActor {
       const message = error instanceof Error ? error.message : String(error);
       await this.storage.put("lastError", `tick failed: ${message}`);
       const carId = await this.carId();
-      if (carId !== null) await this.schedule(carId, INTERVALS.asleep * 1000);
+      // Try again at the idle cadence, a minute.
+      if (carId !== null) await this.schedule(carId, 60_000);
     }
   }
 
@@ -481,7 +484,7 @@ export class VehicleActor {
     if (decision?.redispatch) {
       // Ran out of redispatch budget — flush and schedule a normal poll.
       await this.flushBuffer(this.repo(carId), true);
-      await this.schedule(carId, Math.max(pace.minDelayMs ?? 0, pace.delayMs ?? INTERVALS.default * 1000));
+      await this.schedule(carId, Math.max(pace.minDelayMs ?? 0, pace.delayMs ?? 15_000));
     }
   }
 

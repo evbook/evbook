@@ -1,4 +1,4 @@
-import type { VehicleData } from "../tesla/payload";
+import type { VehicleData } from "../tesla/wire";
 
 /**
  * Contracts for importing history from another logging service.

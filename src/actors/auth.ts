@@ -1,5 +1,6 @@
 import { decryptString, encryptString } from "../core/crypto";
-import { apiHostFromIssuer, issuerFromAccessToken, teslaIssuer } from "../core/tesla/jwt";
+import { teslaIssuer } from "../core/tesla/issuer";
+import { apiHostFromIssuer, issuerFromAccessToken } from "../core/tesla/jwt";
 import { refreshTokens } from "../core/tesla/ownerapi";
 import type { AppEnv } from "../platform/env";
 import type { ActorStorage } from "../platform/ports";

@@ -1,6 +1,8 @@
-import { applyDecision, type BufferedPosition, type EffectSink, type WritePolicy } from "../effects";
+import type { BufferedPosition } from "../bufferedPosition";
+import { applyDecision, type EffectSink, type WritePolicy } from "../effects";
 import { DRIVE_TIMEOUT_MIN, handle, type CarSettingsLike, type FsmData, type FsmEvent } from "../fsm";
-import { createPosition, type VehicleData } from "../tesla/payload";
+import { createPosition } from "../tesla/payload";
+import type { VehicleData } from "../tesla/wire";
 import type { Repo } from "../../db/repo";
 import type { ImportProgress, ImportSnapshot } from "./types";
 

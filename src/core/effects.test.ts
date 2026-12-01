@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { applyDecision, type BufferedPosition, type EffectSink, type WritePolicy } from "./effects";
+import type { BufferedPosition } from "./bufferedPosition";
+import { applyDecision, type EffectSink, type WritePolicy } from "./effects";
 import { PENDING_ID, type Decision, type FsmData } from "./fsm";
 import { replay } from "./import/replay";
 import { createCharge, createPosition, identify } from "./tesla/payload";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { driving, parked } from "../../../test/fixtures";
-import { parseVehicleData } from "./payload";
+import { parseVehicleData } from "./wire";
 
 /**
  * The schema mirrors Tesla's wire shape with every field optional, so the one

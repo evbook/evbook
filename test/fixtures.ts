@@ -1,4 +1,4 @@
-import type { VehicleData } from "../src/core/tesla/payload";
+import type { VehicleData } from "../src/core/tesla/wire";
 
 /**
  * Synthetic `vehicle_data` payloads in Tesla's own wire shape. Ranges/odometer

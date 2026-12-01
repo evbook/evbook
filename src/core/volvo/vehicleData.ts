@@ -1,5 +1,5 @@
 import { kmToMiles } from "../convert";
-import type { VehicleData } from "../tesla/payload";
+import type { VehicleData } from "../tesla/wire";
 import type { Opening, VolvoView } from "./normalize";
 import type { MaintenanceDto } from "@shared/api-types";
 

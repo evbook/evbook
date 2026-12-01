@@ -1,5 +1,5 @@
 import { kmToMiles } from "../convert";
-import type { VehicleData } from "../tesla/payload";
+import type { VehicleData } from "../tesla/wire";
 import { chargeLimit, fresh, isCharging, isDriving, MOTION_STALE_MS, type PleosView } from "./normalize";
 
 /**

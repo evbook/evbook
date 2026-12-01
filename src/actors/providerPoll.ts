@@ -1,7 +1,7 @@
 import type { CarSummaryDto, Provider, VehicleDetailsDto } from "@shared/api-types";
 import type { FsmData } from "../core/fsm";
 import { fingerprint } from "../core/provider/snapshot";
-import type { VehicleData } from "../core/tesla/payload";
+import type { VehicleData } from "../core/tesla/wire";
 import type { AppEnv } from "../platform/env";
 
 /**
