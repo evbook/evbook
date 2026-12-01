@@ -8,7 +8,7 @@ import type { MaintenanceDto } from "@shared/api-types";
  *
  * This is the same move the import adapters make: rather than a second
  * implementation of drive and charge detection, the vendor's readings are
- * expressed in the one shape `core/fsm.ts` already understands, so a Volvo
+ * expressed in the one shape the state machine already understands, so a Volvo
  * drive is opened, sampled and closed by exactly the rules a Tesla drive is.
  * Units follow Tesla's API (miles, mph) because `createPosition` and
  * `createCharge` convert from it.

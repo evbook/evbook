@@ -127,51 +127,7 @@ export function CarSettingsCard({ car }: { car: CarDto }) {
             onCheckedChange={(enabled) => save.mutate({ enabled })}
             className="sm:col-span-2"
           />
-          {sleeps && (
-            <>
-              <Field
-                label="Idle time before sleeping"
-                hint="How long the car must be idle before EVBook stops polling."
-                htmlFor={`idle-${car.id}`}
-              >
-                <Select
-                  id={`idle-${car.id}`}
-                  value={String(data.suspendAfterIdleMin)}
-                  onChange={(e) => save.mutate({ suspendAfterIdleMin: Number(e.target.value) })}
-                >
-                  {[3, 5, 10, 15, 20, 25, 30, 45, 60].map((n) => (
-                    <option key={n} value={n}>
-                      {n} min
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field
-                label="Time to try sleeping"
-                hint="How long to stay quiet, giving the car a chance to fall asleep."
-                htmlFor={`suspend-${car.id}`}
-              >
-                <Select
-                  id={`suspend-${car.id}`}
-                  value={String(data.suspendMin)}
-                  onChange={(e) => save.mutate({ suspendMin: Number(e.target.value) })}
-                >
-                  {[12, 15, 18, 21, 24, 27, 30, 40, 50, 60, 90].map((n) => (
-                    <option key={n} value={n}>
-                      {n} min
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <ToggleField
-                label="Must be locked to sleep"
-                hint="Treat an unlocked car as a reason not to stop polling."
-                id={`locked-${car.id}`}
-                checked={data.reqNotUnlocked}
-                onCheckedChange={(reqNotUnlocked) => save.mutate({ reqNotUnlocked })}
-              />
-            </>
-          )}
+          {/* clean-room: the sleep settings go here, for a car that `sleeps`. */}
           {freeSupercharging && (
             <ToggleField
               label="Free supercharging"

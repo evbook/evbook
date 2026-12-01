@@ -60,60 +60,6 @@ function charge(extra: Partial<ChargeForPricing> = {}): ChargeForPricing {
   };
 }
 
-describe("a flat price, as migrated", () => {
-  it("bills the greater of added and drawn per kWh, plus the fee — as before tariffs", () => {
-    const cost = priceCharge(charge(), place([{ sessionFeeCents: 100 }]));
-    // 42 kWh * 0.30 = 12.60 plus a 1.00 session fee.
-    expect(cost).toMatchObject({ min: 1360, max: 1360 });
-    expect(cost!.detail).toMatchObject({ estimated: false, billedKwh: { min: 42, max: 42 } });
-  });
-
-  it("bills whole minutes per minute", () => {
-    const cost = priceCharge(
-      charge({ samples: steady(EVENING, EVENING + 30 * MIN, 11) }),
-      place([{ billingType: "per_minute", rate: 0.1 }]),
-    );
-    expect(cost).toMatchObject({ min: 300, max: 300 });
-  });
-
-  it("still applies a session fee when the rate is nothing", () => {
-    expect(priceCharge(charge(), place([{ rate: 0, sessionFeeCents: 250 }]))).toMatchObject({ min: 250, max: 250 });
-  });
-
-  it("is free at a Tesla supercharger with free supercharging, whatever the place", () => {
-    const free = charge({ fastChargerType: "Tesla", freeSupercharging: true, dc: true });
-    expect(priceCharge(free, null)).toMatchObject({ min: 0, max: 0, detail: { free: true } });
-    expect(priceCharge(free, place([{ rate: 0.6 }]))).toMatchObject({ min: 0, max: 0 });
-  });
-
-  it("is unknown without a place, a tariff, or any energy", () => {
-    expect(priceCharge(charge(), null)).toBeNull();
-    expect(priceCharge(charge(), place([]))).toBeNull();
-    expect(priceCharge(charge({ energyAdded: null, energyUsed: null }), place([{}]))).toBeNull();
-  });
-
-  it("leaves a session before the tariff's first local day unpriced", () => {
-    // 23:30 local on 31 December 2025 is still the old year in Berlin, though
-    // 2026 has begun in UTC+14.
-    const lastNight = Date.UTC(2025, 11, 31, 22, 30);
-    const early = charge({ startAt: lastNight, endAt: lastNight + H, samples: steady(lastNight, lastNight + H, 11) });
-    expect(priceCharge(early, place([{}]))).toBeNull();
-    expect(priceCharge(early, place([{}], { timeZone: "Pacific/Kiritimati" }))).not.toBeNull();
-  });
-
-  it("uses the price in force on the day the session began", () => {
-    const tariff = place([{ rate: 0.3 }, { validFrom: "2026-07-01", rate: 0.4 }]);
-    expect(priceCharge(charge({ energyUsed: 10, energyAdded: 9 }), tariff)).toMatchObject({ min: 400 });
-    const june = EVENING - 24 * H;
-    expect(
-      priceCharge(
-        charge({ energyUsed: 10, energyAdded: 9, startAt: june, samples: steady(june, june + H, 10) }),
-        tariff,
-      ),
-    ).toMatchObject({ min: 300 });
-  });
-});
-
 describe("time-of-use per kWh", () => {
   const offPeak = place([{ rate: 0.3, windows: [night(0.1)] }]);
 

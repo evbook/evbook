@@ -45,10 +45,19 @@ async function rewind(ms: number) {
   });
 }
 
-async function fsmState(): Promise<string> {
-  return runInDurableObject(vehicle(), async (_i, state) => {
-    return (await state.storage.get<{ state: { name: string } }>("fsm"))?.state.name ?? "none";
-  });
+/** The car's state as its summary reports it; "none" before the actor knows its car. */
+async function carState(): Promise<string> {
+  return (await vehicle().getSummary())?.state ?? "none";
+}
+
+/** What a pass that read nothing must leave as it was: the summary's state and data, and every logged row. */
+async function unchangedByAPass() {
+  const summary = await vehicle().getSummary();
+  const rows: Record<string, number> = {};
+  for (const table of ["positions", "drives", "charging_processes", "charges", "states"]) {
+    rows[table] = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
+  }
+  return { state: summary?.state, since: summary?.since, dataAt: summary?.dataAt, rows };
 }
 
 async function dueIn(): Promise<number | null> {
@@ -107,7 +116,7 @@ afterEach(async () => {
 describe("a Volvo car's logger", () => {
   it("reads everything on its first pass, keeps it raw, and names the car", async () => {
     await poll();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     const endpoints = (
       await env.DB.prepare("SELECT endpoint FROM provider_snapshots ORDER BY id").all<{ endpoint: string }>()
     ).results.map((r) => r.endpoint);
@@ -170,7 +179,7 @@ describe("a Volvo car's logger", () => {
     fake.set({ engine: "RUNNING" });
     await rewind(10 * MIN);
     await poll();
-    expect(await fsmState()).toBe("driving");
+    expect(await carState()).toBe("driving");
     expect(await alarmArmed()).toBe(false);
     expect((await dueIn())!).toBeLessThanOrEqual(MIN);
 
@@ -181,7 +190,7 @@ describe("a Volvo car's logger", () => {
     await rewind(MIN);
     await poll();
 
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     const drive = await env.DB.prepare("SELECT distance, end_date_at, start_km, end_km FROM drives WHERE car_id = ?")
       .bind(CAR_ID)
       .first<{ distance: number; end_date_at: number | null; start_km: number; end_km: number }>();
@@ -201,7 +210,7 @@ describe("a Volvo car's logger", () => {
     fake.failures.push({ match: "/odometer", status: 429, body: "{}", headers: { "Retry-After": "120" } });
     await rewind(10 * MIN);
     await poll();
-    expect(await fsmState()).toBe("driving");
+    expect(await carState()).toBe("driving");
     // And the car still waits as long as Volvo said.
     expect((await dueIn())!).toBeGreaterThan(110_000);
   });
@@ -214,7 +223,7 @@ describe("a Volvo car's logger", () => {
     fake.set({ engine: "RUNNING" });
     await rewind(10 * MIN);
     await poll();
-    expect(await fsmState()).toBe("driving");
+    expect(await carState()).toBe("driving");
     expect(asked()).toBe(before);
   });
 
@@ -223,7 +232,7 @@ describe("a Volvo car's logger", () => {
     fake.set({ cable: "CONNECTED", charging: "CHARGING", chargeType: "AC", powerKw: 11 });
     await rewind(10 * MIN);
     await poll();
-    expect(await fsmState()).toBe("charging");
+    expect(await carState()).toBe("charging");
 
     fake.set({ soc: 66 });
     await rewind(10 * MIN);
@@ -294,7 +303,7 @@ describe("a Volvo car's logger", () => {
     expect(state.stopped).toBeNull();
     expect(state.missingUntil["energy-state"]).toBeGreaterThan(Date.now());
     expect(state.lastFetched.odometer).toBeDefined();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
   });
 
   it("stops when Volvo knows nothing of the car, and starts again when the owner asks", async () => {
@@ -362,14 +371,14 @@ describe("a Volvo car's logger", () => {
 
   it("hands the state machine nothing from a pass that read nothing, and says why", async () => {
     await poll();
-    const before = await runInDurableObject(vehicle(), async (_i, state) => state.storage.get("fsm"));
+    const before = await unchangedByAPass();
     for (const match of ["/state", "/engine-status"]) {
       for (let i = 0; i < 3; i++) fake.failures.push({ match, status: 503, body: "{}" });
     }
     await rewind(10 * MIN);
     await poll();
     expect(await lastError()).toContain("did not answer");
-    expect(await runInDurableObject(vehicle(), async (_i, state) => state.storage.get("fsm"))).toEqual(before);
+    expect(await unchangedByAPass()).toEqual(before);
   });
 
   it("adds no energy for the stretch a charge's power could not be read", async () => {
@@ -377,7 +386,7 @@ describe("a Volvo car's logger", () => {
     fake.set({ cable: "CONNECTED", charging: "CHARGING", chargeType: "AC", powerKw: 11 });
     await rewind(10 * MIN);
     await poll();
-    expect(await fsmState()).toBe("charging");
+    expect(await carState()).toBe("charging");
     // The Energy API's quota runs out mid-charge; the engine status still answers every ten minutes.
     fake.quota.energy = 0;
     for (let i = 0; i < 3; i++) {

@@ -214,7 +214,10 @@ describe("replaying the state timeline", () => {
     });
     expect(first.done).toBe(false);
     expect(first.state.counters.snapshots).toBe(2);
-    expect(first.state.fsm.state.name).toBe("driving");
+    // Mid-drive: the drive is open in the database when the slice stops.
+    expect(
+      await env.DB.prepare("SELECT COUNT(*) AS n FROM drives WHERE end_date_at IS NULL").first<{ n: number }>(),
+    ).toMatchObject({ n: 1 });
 
     // A round trip through storage: the state has to survive being serialised.
     const carried = JSON.parse(JSON.stringify(first.state));

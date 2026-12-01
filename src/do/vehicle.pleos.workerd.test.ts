@@ -62,10 +62,9 @@ async function rewind(ms: number, id = CAR_ID, uploads = true) {
   if (uploads) for (const car of fake.cars.values()) car.sentAt -= ms;
 }
 
-async function fsmState(id = CAR_ID): Promise<string> {
-  return runInDurableObject(vehicle(id), async (_i, state) => {
-    return (await state.storage.get<{ state: { name: string } }>("fsm"))?.state.name ?? "none";
-  });
+/** The car's state as its summary reports it; "none" before the actor knows its car. */
+async function carState(id = CAR_ID): Promise<string> {
+  return (await vehicle(id).getSummary())?.state ?? "none";
 }
 
 async function lastError(id = CAR_ID): Promise<string | null> {
@@ -132,7 +131,7 @@ afterEach(async () => {
 describe("a Pleos car's logger", () => {
   it("reads all four on the first pass, keeps each raw, and comes back in ten minutes", async () => {
     await poll();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     expect(fake.reads).toBe(4);
     expect(fake.tokensMinted).toBe(1);
     expect(fake.commands).toEqual([]);
@@ -172,7 +171,7 @@ describe("a Pleos car's logger", () => {
     fake.set(VIN, { parked: false, ignition: "on", ign3: "on", speedKph: 50, odometerKm: 23_420 });
     await rewind(10 * MIN);
     await poll();
-    expect(await fsmState()).toBe("driving");
+    expect(await carState()).toBe("driving");
     expect((await dueIn())!).toBeLessThanOrEqual(2 * MIN + 1_000);
 
     fake.set(VIN, { odometerKm: 23_430, lat: 52.4, lon: 4.9, speedKph: 80, soc: 61 });
@@ -182,7 +181,7 @@ describe("a Pleos car's logger", () => {
     await rewind(2 * MIN);
     await poll();
 
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     const drive = await env.DB.prepare("SELECT distance, end_date_at FROM drives WHERE car_id = ?")
       .bind(CAR_ID)
       .first<{ distance: number; end_date_at: number | null }>();
@@ -197,13 +196,13 @@ describe("a Pleos car's logger", () => {
     fake.set(VIN, { parked: true, ignition: "on", ign3: "on" });
     await rewind(10 * MIN);
     await poll();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     // A Kia's reported extra summer hour.
     fake.set(VIN, { parked: false, ign3: "on", speedKph: 40, sentAt: Date.now() + 60 * MIN });
     await rewind(10 * MIN);
     fake.cars.get(VIN)!.sentAt = Date.now() + 60 * MIN;
     await poll();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
   });
 
   it("logs a charge with its levels and no energy, rather than a guessed one", async () => {
@@ -211,7 +210,7 @@ describe("a Pleos car's logger", () => {
     fake.set(VIN, { plugin: "connected", status: "charging", charging: true, remainTime: 90 });
     await rewind(10 * MIN);
     await poll();
-    expect(await fsmState()).toBe("charging");
+    expect(await carState()).toBe("charging");
     fake.set(VIN, { soc: 68 });
     await rewind(5 * MIN);
     await poll();
@@ -221,7 +220,7 @@ describe("a Pleos car's logger", () => {
     fake.set(VIN, { status: "notCharging", charging: false, soc: 72, remainTime: 0 });
     await rewind(5 * MIN);
     await poll();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
 
     const session = await env.DB.prepare(
       "SELECT id, end_date_at, charge_energy_added, charge_energy_used, start_battery_level, end_battery_level " +
@@ -254,11 +253,11 @@ describe("a Pleos car's logger", () => {
   it("does not take a scheduled charge or vehicle-to-load for a charge", async () => {
     fake.set(VIN, { plugin: "connected", status: "reservedCharging", charging: true });
     await poll();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     fake.set(VIN, { status: "v2lOperating", charging: false });
     await rewind(10 * MIN);
     await poll();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
   });
 
   it("gives every car on a key the one token, rather than one each that cancel each other", async () => {
@@ -314,7 +313,7 @@ describe("a Pleos car's logger", () => {
     await vehicle().restartPolling(CAR_ID);
     await poll();
     expect(await lastError()).toBeNull();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
   });
 
   it("stops a car that is no longer shared, without touching the key", async () => {
@@ -369,7 +368,7 @@ describe("a Pleos car's logger", () => {
       fake.set(VIN, {});
       await poll();
     }
-    expect(await fsmState()).toBe("driving");
+    expect(await carState()).toBe("driving");
     expect(asked()).toBe(1);
     // Once the half hour is over it is asked again.
     await rewind(16 * MIN);
@@ -384,7 +383,7 @@ describe("a Pleos car's logger", () => {
     await rewind(10 * MIN);
     fake.cars.get(VIN)!.sentAt = Date.now() + 60 * MIN;
     await poll();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     expect((await pollState()).failure?.kind).toBe("clock_ahead");
     fake.set(VIN, { parked: true, ign3: "off" });
     await rewind(10 * MIN);

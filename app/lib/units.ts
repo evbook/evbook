@@ -108,24 +108,9 @@ export function energy(kwh: number | null | undefined): string {
   return kwh == null ? "–" : `${fmt(kwh, 1)} kWh`;
 }
 
-/** "3 h 5 min" style: the two coarsest non-zero units. */
-export function duration(seconds: number | null | undefined): string {
-  if (seconds == null || seconds < 0) return "–";
-  const divisors: [number, string][] = [
-    [604800, "wk"],
-    [86400, "d"],
-    [3600, "h"],
-    [60, "min"],
-    [1, "s"],
-  ];
-  let rest = Math.trunc(seconds);
-  const parts: string[] = [];
-  for (const [divisor, unit] of divisors) {
-    const n = Math.trunc(rest / divisor);
-    rest %= divisor;
-    if (n !== 0) parts.push(`${n} ${unit}`);
-  }
-  return parts.slice(0, 2).join(" ") || "0 s";
+/** A length of time in seconds, as short text. */
+export function duration(_seconds: number | null | undefined): string {
+  throw new Error("clean-room: not implemented");
 }
 
 /** Humanized time since a timestamp, e.g. "for 12 min". */

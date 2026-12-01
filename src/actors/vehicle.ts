@@ -1,19 +1,6 @@
-import {
-  BLOCKER_MESSAGES,
-  canFallAsleep,
-  handle,
-  stateLabel,
-  type CarSettingsLike,
-  type Decision,
-  type FsmData,
-  type FsmEvent,
-  type FsmState,
-} from "../core/fsm";
-import { createPosition } from "../core/tesla/payload";
 import { createTyreReading } from "../core/tesla/tyres";
 import type { VehicleData } from "../core/tesla/wire";
 import type { BufferedPosition } from "../core/bufferedPosition";
-import { applyDecision, type WritePolicy } from "../core/effects";
 import { Repo } from "../db/repo";
 import { buildSummary } from "./carSummary";
 import { pollerFor } from "./pollers";
@@ -22,6 +9,8 @@ import {
   CRON_SLACK_MS,
   type CarCommand,
   type CommandResult,
+  type MachineState,
+  type PassResult,
   type PolledCar,
   type ProviderPoller,
 } from "./providerPoll";
@@ -32,7 +21,6 @@ import { canDo, capabilitiesOf } from "@shared/capabilities";
 
 const BUFFER_MAX_ROWS = 25;
 const BUFFER_MAX_AGE_MS = 30_000;
-const POSITION_HEARTBEAT_MS = 5 * 60_000;
 /**
  * The longest a run of unchanged tyre readings goes without a row. A pressure
  * moves with the weather and the miles, not by the minute, so a quarter hour
@@ -46,7 +34,6 @@ interface TyreMark {
   /** The warnings and recommended pressures last written, as one comparable key. */
   flags: string;
 }
-const MAX_REDISPATCH = 5;
 
 /**
  * Why a command the provider does not declare (`shared/capabilities.ts`) is
@@ -95,20 +82,6 @@ interface Pace {
 }
 
 /**
- * A fresh state machine treats "now" as the last activity. Starting at 0 would
- * make the car look infinitely idle and suspend logging on the very first poll.
- */
-function initialFsm(now: number): FsmData {
-  return {
-    state: { name: "start" },
-    lastUsedAt: now,
-    lastStateChangeAt: now,
-    lastResponse: null,
-    onlineProbeStreak: 0,
-  };
-}
-
-/**
  * One instance per car: the runtime around the car's state machine. Every
  * read of the car is its provider's poller's (actors/providerPoll.ts); this
  * class runs a pass, hands what it read to the state machine, writes the
@@ -141,8 +114,9 @@ export class VehicleActor {
     return (await this.storage.get<number>("carId")) ?? null;
   }
 
-  private async fsm(): Promise<FsmData> {
-    return (await this.storage.get<FsmData>("fsm")) ?? initialFsm(Date.now());
+  /** The car's state-machine state, as this actor stores it. */
+  private machineState(): Promise<MachineState> {
+    throw new Error("clean-room: not implemented");
   }
 
   private repo(carId: number): Repo {
@@ -268,9 +242,9 @@ export class VehicleActor {
   async getSummary(): Promise<CarSummaryDto | null> {
     const carId = await this.carId();
     if (carId === null) return null;
-    const data = await this.fsm();
+    const state = await this.machineState();
     const settings = await this.repo(carId).getCarSettings();
-    const summary = buildSummary(carId, data, settings);
+    const summary = buildSummary(carId, state, settings);
     summary.lastFetchAt = (await this.storage.get<number>("lastFetchAt")) ?? null;
     summary.lastError = (await this.storage.get<string>("lastError")) ?? null;
     const car = await this.carRow(carId);
@@ -292,53 +266,12 @@ export class VehicleActor {
 
   /** Manual suspend (PUT /api/v1/cars/:id/logging/suspend). */
   suspendLogging(): Promise<{ ok: boolean; reason?: string }> {
-    return this.serially(() => this.suspendLoggingNow());
+    throw new Error("clean-room: not implemented");
   }
 
-  private async suspendLoggingNow(): Promise<{ ok: boolean; reason?: string }> {
-    const carId = await this.carId();
-    if (carId === null) return { ok: false, reason: "Car is not being logged" };
-    const provider = (await this.carRow(carId))?.provider;
-    if (!canDo(provider, "sleep")) return { ok: false, reason: refusal(provider) };
-    const data = await this.fsm();
-
-    if (data.state.name === "suspended") return { ok: true };
-    if (data.state.name === "asleep" || data.state.name === "offline") return { ok: true };
-    if (data.state.name !== "online") {
-      return { ok: false, reason: `Car is ${stateLabel(data.state)}` };
-    }
-    if (!data.lastResponse) return { ok: false, reason: "No vehicle data yet" };
-
-    const settings = await this.repo(carId).getCarSettings();
-    const blocker = canFallAsleep(data.lastResponse, settings);
-    if (blocker) return { ok: false, reason: BLOCKER_MESSAGES[blocker] };
-
-    const repo = this.repo(carId);
-    // Buffered rows first, so the suspend position is the last one written.
-    await this.flushBuffer(repo, true);
-    await repo.insertPositions([{ driveId: null, attrs: createPosition(data.lastResponse) }]);
-    const next: FsmState = { name: "suspended", prev: data.state };
-    await this.storage.put("fsm", {
-      ...data,
-      state: next,
-      lastStateChangeAt: Date.now(),
-    } satisfies FsmData);
-    await this.schedule(carId, settings.suspend_min * 60_000);
-    return { ok: true };
-  }
-
+  /** Undo a manual suspend (PUT /api/v1/cars/:id/logging/resume). */
   resumeLogging(): Promise<{ ok: boolean }> {
-    return this.serially(() => this.resumeLoggingNow());
-  }
-
-  private async resumeLoggingNow(): Promise<{ ok: boolean }> {
-    const carId = await this.carId();
-    if (carId === null) return { ok: false };
-    const data = await this.fsm();
-    const settings = await this.repo(carId).getCarSettings();
-    const decision = handle(data, { type: "resume" }, settings, Date.now());
-    await this.applyDecision(carId, data, decision, null);
-    return { ok: true };
+    throw new Error("clean-room: not implemented");
   }
 
   /**
@@ -354,23 +287,24 @@ export class VehicleActor {
     if (carId === null) return { ok: false, reason: "Car is not being logged" };
     const car = await this.carRow(carId);
     if (!canDo(car?.provider, "wake")) return { ok: false, reason: refusal(car?.provider) };
-    const data = await this.fsm();
-    // Anything but asleep/offline means the car is already awake.
-    if (data.state.name !== "asleep" && data.state.name !== "offline" && data.state.name !== "start") {
-      return { ok: true };
-    }
+    if (await this.isAwake()) return { ok: true };
 
     const result = await this.send(carId, car, { kind: "wake" });
     if (!result.ok) return result;
 
-    // The fake-wake guard exists to avoid *spending* a wake on an hourly MCU
-    // blip; this wake is already spent, and on the user's say-so. Credit the
-    // streak so the next tick fetches data instead of probing twice more.
-    if (data.state.name !== "start") {
-      await this.storage.put("fsm", { ...data, onlineProbeStreak: 1 } satisfies FsmData);
-    }
+    await this.noteWakeSent();
     await this.schedule(carId, 1_000);
     return { ok: true };
+  }
+
+  /** Whether the state machine already holds the car as awake, so a wake would be wasted. */
+  private isAwake(): Promise<boolean> {
+    throw new Error("clean-room: not implemented");
+  }
+
+  /** Tell the state machine a wake was sent on the owner's say-so. */
+  private noteWakeSent(): Promise<void> {
+    throw new Error("clean-room: not implemented");
   }
 
   /** Share a destination to the car's navigation. */
@@ -432,8 +366,8 @@ export class VehicleActor {
       return;
     }
 
-    const data = await this.fsm();
-    const result = await poller.pass(this.polledCar(carId, car), data);
+    const state = await this.machineState();
+    const result = await poller.pass(this.polledCar(carId, car), state);
     const minDelayMs = poller.minDelayMs;
     if (result.kind === "wait") {
       if (result.error !== undefined) await this.storage.put("lastError", result.error);
@@ -443,87 +377,25 @@ export class VehicleActor {
 
     await this.storage.delete("lastError");
     await this.storage.put("lastFetchAt", Date.now());
-    if (result.kind === "probe") {
-      await this.dispatch(carId, data, { type: "probe", state: result.state }, settings, { minDelayMs });
-    } else {
-      // The pass's own clock started before its calls did.
-      const delayMs = result.nextAt === undefined ? undefined : result.nextAt - Date.now();
-      await this.dispatch(carId, data, { type: "vehicle_data", data: result.data }, settings, { delayMs, minDelayMs });
-    }
+    // The pass's own clock started before its calls did.
+    const delayMs = result.kind === "event" && result.nextAt !== undefined ? result.nextAt - Date.now() : undefined;
+    await this.dispatch(carId, state, result, settings, { delayMs, minDelayMs });
   }
 
   /**
-   * Run the reducer (following redispatch chains) and apply the result.
-   * `delayMs` overrides the reducer's cadence: most providers' reads are paced
-   * by their quota (core/<provider>/pace.ts), not by the Owner API intervals the
-   * reducer was written for, while their transitions stay exactly the reducer's.
-   * `minDelayMs` is the poller's floor, applied to either.
+   * Hand what a pass read to the state machine, write the outcome, and arm the
+   * next poll. `pace.delayMs` overrides the state machine's cadence (most
+   * providers' reads are paced by their quota, core/<provider>/pace.ts), and
+   * `pace.minDelayMs` is the poller's floor, applied to either.
    */
-  private async dispatch(
-    carId: number,
-    initial: FsmData,
-    event: FsmEvent,
-    settings: CarSettingsLike,
-    pace: Pace = {},
+  private dispatch(
+    _carId: number,
+    _state: MachineState,
+    _read: Exclude<PassResult, { kind: "wait" }>,
+    _settings: unknown,
+    _pace: Pace,
   ): Promise<void> {
-    let data = initial;
-    let decision: Decision | null = null;
-
-    for (let i = 0; i < MAX_REDISPATCH; i++) {
-      decision = handle(data, event, settings, Date.now());
-      const applied = await this.applyDecision(carId, data, decision, event, {
-        ...pace,
-        defer: decision.redispatch === true,
-      });
-      data = applied;
-      if (!decision.redispatch) break;
-    }
-
-    if (decision?.redispatch) {
-      // Ran out of redispatch budget — flush and schedule a normal poll.
-      await this.flushBuffer(this.repo(carId), true);
-      await this.schedule(carId, Math.max(pace.minDelayMs ?? 0, pace.delayMs ?? 15_000));
-    }
-  }
-
-  private async applyDecision(
-    carId: number,
-    data: FsmData,
-    decision: Decision,
-    event: FsmEvent | null,
-    opts: Pace & { defer?: boolean } = {},
-  ): Promise<FsmData> {
-    const repo = this.repo(carId);
-    const { next } = await applyDecision(repo, this.writePolicy(repo), data, decision, event, Date.now());
-    await this.storage.put("fsm", next);
-
-    // A stale payload the reducer discarded is not a reading: nothing learnt from it.
-    if (!decision.discarded && event?.type === "vehicle_data") {
-      await this.maybeStorePositionHeartbeat(repo, next, event.data);
-      await this.maybeStoreTyreReading(repo, event.data);
-    }
-
-    if (!opts.defer) {
-      // Only flush when the batch is full or stale — the point of the buffer is
-      // that a 2.5 s drive loop does not write to D1 on every tick.
-      await this.flushBuffer(repo, false);
-      const delayMs = opts.delayMs ?? decision.scheduleS * 1000;
-      await this.schedule(carId, Math.max(opts.minDelayMs ?? 0, delayMs));
-    }
-    return next;
-  }
-
-  /**
-   * How live logging writes (core/effects.ts): with the spans polling leaves,
-   * positions buffered in this actor's storage, the reducer's log on the console.
-   */
-  private writePolicy(repo: Repo): WritePolicy {
-    return {
-      spans: true,
-      position: (row) => this.pushBuffer(row),
-      flush: () => this.flushBuffer(repo, true),
-      log: (message) => console.log(`[car] ${message}`),
-    };
+    throw new Error("clean-room: not implemented");
   }
 
   // ---- position write buffer ----
@@ -546,26 +418,6 @@ export class VehicleActor {
     await repo.insertPositions(buffer);
     await this.storage.delete("buffer");
     await this.storage.delete("bufferStartedAt");
-  }
-
-  /**
-   * A position every 5 minutes while online or charging, so long idle or
-   * charging stretches keep a location trail.
-   */
-  private async maybeStorePositionHeartbeat(repo: Repo, data: FsmData, v: VehicleData): Promise<void> {
-    if (data.state.name !== "online" && data.state.name !== "charging") {
-      await this.storage.delete("nextHeartbeatAt");
-      return;
-    }
-    const due = (await this.storage.get<number>("nextHeartbeatAt")) ?? 0;
-    const now = Date.now();
-    if (due === 0) {
-      await this.storage.put("nextHeartbeatAt", now + POSITION_HEARTBEAT_MS);
-      return;
-    }
-    if (now < due) return;
-    await repo.insertPositions([{ driveId: null, attrs: createPosition(v) }]);
-    await this.storage.put("nextHeartbeatAt", now + POSITION_HEARTBEAT_MS);
   }
 
   /**

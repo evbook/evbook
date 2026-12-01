@@ -863,7 +863,6 @@ evbook/
       cloudflare/             # bindings → ports
       node/                   # node:sqlite, actor runtime, blobs, cron, server
     core/
-      fsm.ts                  # the car state machine
       tesla/                  # Owner API client, payload schemas, JWT issuer
       provider/               # what every polled provider shares: charge session, fingerprint
       volvo/                  # Volvo API client, Volvo ID OAuth, normalizer, pacing

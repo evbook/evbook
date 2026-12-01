@@ -64,9 +64,8 @@ function poi(alias: string): string {
  * who already knows which town they are in, and half the streets in the country
  * are called Bahnhofstraße.
  *
- * Nominatim leaves `city` empty out in the countryside — see CITY_KEYS in
- * [`core/geo/nominatim`](../../core/geo/nominatim.ts), which already folds town,
- * village and hamlet into that column — so the county, then the state, stands in.
+ * Out in the countryside an address often has no `city`, so the county, then
+ * the state, stands in.
  *
  * NULL when there is no town, and equally when the town *is* the spot: a row
  * geocoded no finer than the town would otherwise read "Berlin, Berlin".

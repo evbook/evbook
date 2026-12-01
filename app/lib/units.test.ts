@@ -44,7 +44,7 @@ describe("consumptionValue", () => {
 
   it("round-trips the scale the drives filter sends back to the API", () => {
     // The slider reads in Wh and the API takes kWh/100 km, so `rangeParams` scales
-    // by a tenth — by KM_FACTOR/10 in miles. Whatever the handle shows must divide
+    // by a tenth — by MILES_PER_KM/10 in miles. Whatever the handle shows must divide
     // back to the figure it was drawn from, or a filter excludes what it displays.
     for (const [units, scale] of [
       [KM, 1 / 10],

@@ -78,11 +78,9 @@ async function alarmNow() {
   });
 }
 
-async function fsmState(): Promise<string> {
-  return runInDurableObject(stub(), async (_instance, state) => {
-    const fsm = await state.storage.get<{ state: { name: string } }>("fsm");
-    return fsm?.state.name ?? "none";
-  });
+/** The car's state as its summary reports it; "none" before the actor knows its car. */
+async function carState(): Promise<string> {
+  return (await stub().getSummary())?.state ?? "none";
 }
 
 async function bufferLength(): Promise<number> {
@@ -139,7 +137,7 @@ describe("VehicleDO polling loop", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).not.toContain("vehicle_data");
-    expect(await fsmState()).toBe("asleep");
+    expect(await carState()).toBe("asleep");
     const state = await env.DB.prepare("SELECT state FROM states WHERE car_id = ?")
       .bind(CAR_ID)
       .first<{ state: string }>();
@@ -155,14 +153,14 @@ describe("VehicleDO polling loop", () => {
     const first = mockTesla([{ probe: "online" }]);
     await alarmNow();
     expect(first.some((u) => u.includes("vehicle_data"))).toBe(false);
-    expect(await fsmState()).toBe("asleep");
+    expect(await carState()).toBe("asleep");
     vi.restoreAllMocks();
 
     // Second consecutive online probe: now it is worth spending a wake.
     const second = mockTesla([{ probe: "online" }, { data: parked() }]);
     await alarmNow();
     expect(second.some((u) => u.includes("vehicle_data"))).toBe(true);
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
   });
 
   it("resets the online streak when the car reports asleep again", async () => {
@@ -177,7 +175,7 @@ describe("VehicleDO polling loop", () => {
     await alarmNow();
     await alarmNow();
     expect(calls.some((u) => u.includes("vehicle_data"))).toBe(false);
-    expect(await fsmState()).toBe("asleep");
+    expect(await carState()).toBe("asleep");
   });
 
   it("logs a drive end to end and aggregates it", async () => {
@@ -188,7 +186,7 @@ describe("VehicleDO polling loop", () => {
 
     mockTesla([{ data: driving({ at: t + 1000, odometer: 1000 }) }]);
     await alarmNow(); // online -> driving
-    expect(await fsmState()).toBe("driving");
+    expect(await carState()).toBe("driving");
     vi.restoreAllMocks();
 
     mockTesla([{ data: driving({ at: t + 60_000, odometer: 1010 }) }]);
@@ -197,7 +195,7 @@ describe("VehicleDO polling loop", () => {
 
     mockTesla([{ data: parked({ at: t + 120_000, odometer: 1020 }) }]);
     await alarmNow(); // parked -> close the drive
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
 
     const drive = await env.DB.prepare("SELECT distance, duration_min, end_date_at FROM drives").first<{
       distance: number;
@@ -240,7 +238,7 @@ describe("VehicleDO polling loop", () => {
 
     mockTesla([{ data: charging({ at: t + 1000, chargeEnergyAdded: 0, batteryLevel: 50 }) }]);
     await alarmNow();
-    expect(await fsmState()).toBe("charging");
+    expect(await carState()).toBe("charging");
     vi.restoreAllMocks();
 
     mockTesla([{ data: charging({ at: t + 600_000, chargeEnergyAdded: 10, batteryLevel: 70 }) }]);
@@ -249,7 +247,7 @@ describe("VehicleDO polling loop", () => {
 
     mockTesla([{ data: parked({ at: t + 660_000, chargingState: "Complete", batteryLevel: 70 }) }]);
     await alarmNow();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
 
     const session = await env.DB.prepare(
       "SELECT charge_energy_added, start_battery_level, end_battery_level, duration_min FROM charging_processes",
@@ -311,7 +309,7 @@ describe("VehicleDO polling loop", () => {
     mockTesla([{ probe: "asleep" }]);
     await alarmNow();
     await alarmNow();
-    expect(await fsmState()).toBe("asleep");
+    expect(await carState()).toBe("asleep");
 
     expect(await alarmIn()).toBeNull();
     const due = await dueIn();
@@ -391,11 +389,9 @@ describe("VehicleDO polling loop", () => {
 
     mockTesla([{ data: parked({ at: t - 60_000, batteryLevel: 10 }) }]);
     await alarmNow();
-    const kept = await runInDurableObject(stub(), async (_i, state) => {
-      const fsm = await state.storage.get<{ lastResponse: { drive_state: { timestamp: number } } }>("fsm");
-      return fsm?.lastResponse.drive_state.timestamp;
-    });
-    expect(kept).toBe(t);
+    const summary = await stub().getSummary();
+    expect(summary!.dataAt).toBe(t);
+    expect(summary!.batteryLevel).not.toBe(10);
   });
 
   it("writes the buffered drive positions when the car is switched off", async () => {
@@ -420,19 +416,18 @@ describe("VehicleDO polling loop", () => {
   it("falls back to the cheap probe when vehicle_data reports the car unavailable", async () => {
     mockTesla([{ data: parked() }]);
     await alarmNow();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     vi.restoreAllMocks();
 
     const calls = mockTesla([{ status: 408, body: '{"error":"vehicle unavailable:"}' }, { probe: "asleep" }]);
     await alarmNow();
     expect(calls).toHaveLength(2);
-    // The first tick leaves an intermediate state; the next poll opens the state row.
-    expect(await fsmState()).toBe("start");
-
-    await alarmNow();
-    expect(await fsmState()).toBe("asleep");
-    const state = await env.DB.prepare("SELECT state FROM states WHERE end_date_at IS NULL").first<{ state: string }>();
-    expect(state?.state).toBe("asleep");
+    // Asleep after at most one more poll: the open state row says so.
+    const openState = () =>
+      env.DB.prepare("SELECT state FROM states WHERE end_date_at IS NULL").first<{ state: string }>();
+    if ((await openState())?.state !== "asleep") await alarmNow();
+    expect((await openState())?.state).toBe("asleep");
+    expect(await carState()).toBe("asleep");
   });
 
   it("stops polling when the car is disabled", async () => {
@@ -449,14 +444,15 @@ describe("VehicleDO polling loop", () => {
     mockTesla([{ data: parked({ sentryMode: true }) }]);
     await alarmNow();
     const refused = await stub().suspendLogging();
-    expect(refused).toEqual({ ok: false, reason: "Sentry mode is enabled" });
+    expect(refused.ok).toBe(false);
+    expect(refused.reason).toMatch(/sentry/i);
     vi.restoreAllMocks();
 
     mockTesla([{ data: parked() }]);
     await alarmNow();
     const accepted = await stub().suspendLogging();
     expect(accepted.ok).toBe(true);
-    expect(await fsmState()).toBe("suspended");
+    expect(await carState()).toBe("falling_asleep");
     // Suspended, the next poll is 21 minutes off: nothing waits in the buffer.
     expect(await bufferLength()).toBe(0);
   });
@@ -558,18 +554,13 @@ describe("VehicleDO polling loop", () => {
   it("wake short-circuits the fake-wake guard", async () => {
     mockTesla([{ probe: "asleep" }]);
     await alarmNow();
-    expect(await fsmState()).toBe("asleep");
+    expect(await carState()).toBe("asleep");
     vi.restoreAllMocks();
 
     const calls = mockTesla([{ probe: "online" }]); // the wake_up reply
     expect(await stub().wake()).toEqual({ ok: true });
     expect(calls.some((url) => url.endsWith("/wake_up"))).toBe(true);
 
-    const streak = await runInDurableObject(stub(), async (_i, state) => {
-      const fsm = await state.storage.get<{ onlineProbeStreak: number }>("fsm");
-      return fsm?.onlineProbeStreak;
-    });
-    expect(streak).toBe(1);
     const alarm = await runInDurableObject(stub(), (_i, state) => state.storage.getAlarm());
     expect(alarm! - Date.now()).toBeLessThanOrEqual(1_000);
     vi.restoreAllMocks();
@@ -578,7 +569,7 @@ describe("VehicleDO polling loop", () => {
     // spent this tick on a second probe (see the two-probe test above).
     mockTesla([{ probe: "online" }, { data: parked() }]);
     await alarmNow();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
   });
 
   it("wake is a no-op when the car is already awake", async () => {

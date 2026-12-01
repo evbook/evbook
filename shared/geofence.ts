@@ -1,9 +1,4 @@
-/**
- * Geofence matching in plain TypeScript: a point belongs to the nearest
- * geofence whose radius contains it.
- */
-
-const EARTH_RADIUS_M = 6_371_008.8;
+/** Distance and place matching for points with a latitude and longitude. */
 
 export interface GeofenceLike {
   id: number;
@@ -18,47 +13,21 @@ export interface Point {
   longitude: number | null;
 }
 
-/** Great-circle distance in metres. */
-export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const toRad = Math.PI / 180;
-  const dLat = (lat2 - lat1) * toRad;
-  const dLon = (lon2 - lon1) * toRad;
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
-  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(a)));
+/** Distance in metres between two points on the Earth's surface. */
+export function haversineMeters(_latA: number, _lonA: number, _latB: number, _lonB: number): number {
+  throw new Error("clean-room: not implemented");
 }
 
-/** Degrees of latitude/longitude covering `radius` metres at a given latitude. */
-export function boundingBox(latitude: number, longitude: number, radiusM: number) {
-  const latDelta = (radiusM / EARTH_RADIUS_M) * (180 / Math.PI);
-  const cos = Math.cos((latitude * Math.PI) / 180);
-  // Near the poles longitude degrees collapse; fall back to the whole range.
-  const lonDelta = Math.abs(cos) < 1e-6 ? 180 : latDelta / Math.abs(cos);
-  return {
-    minLat: latitude - latDelta,
-    maxLat: latitude + latDelta,
-    minLon: longitude - lonDelta,
-    maxLon: longitude + lonDelta,
-  };
+/** A latitude/longitude window that contains every point within `radiusM` metres. */
+export function boundingBox(
+  _latitude: number,
+  _longitude: number,
+  _radiusM: number,
+): { minLat: number; maxLat: number; minLon: number; maxLon: number } {
+  throw new Error("clean-room: not implemented");
 }
 
-/** Nearest geofence containing the point, or null. */
-export function findGeofence(point: Point, geofences: GeofenceLike[]): GeofenceLike | null {
-  const { latitude, longitude } = point;
-  if (latitude == null || longitude == null) return null;
-
-  let best: GeofenceLike | null = null;
-  let bestDistance = Infinity;
-  for (const g of geofences) {
-    // Latitude only: a box in longitude does not wrap at ±180°, and a place on
-    // the antimeridian lost the points on its other side. The list is short
-    // and the haversine handles the wrap.
-    const box = boundingBox(g.latitude, g.longitude, g.radius);
-    if (latitude < box.minLat || latitude > box.maxLat) continue;
-    const distance = haversineMeters(g.latitude, g.longitude, latitude, longitude);
-    if (distance < g.radius && distance < bestDistance) {
-      best = g;
-      bestDistance = distance;
-    }
-  }
-  return best;
+/** The place the point lies in, or null. */
+export function findGeofence(_point: Point, _places: GeofenceLike[]): GeofenceLike | null {
+  throw new Error("clean-room: not implemented");
 }

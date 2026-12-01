@@ -23,9 +23,8 @@ import type { SourceDetection } from "../core/import/types";
  * A two-year export is tens of thousands of D1 calls and far more work than one
  * request may do, so the upload is parked in this object's storage and the
  * replay advances on alarms: each tick reads a slice, writes it, remembers where
- * it got to, and re-arms. The replay's own state is plain data (the same
- * `FsmData` the live logger persists between polls), which is what makes
- * stopping and resuming safe.
+ * it got to, and re-arms. The replay's own state is plain data, which is what
+ * makes stopping and resuming safe.
  *
  * The browser only uploads and polls; closing the tab does not stop the import.
  */

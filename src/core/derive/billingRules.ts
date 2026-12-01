@@ -1,20 +1,16 @@
-/**
- * The billing rules `cost.ts` applies before any tariff: when a session is
- * free, how much grid energy a metered session is billed for, and how a
- * per-minute session's time is counted.
- */
+/** Rules applied to a charging session before any tariff. */
 
-/** Whether the session costs nothing whatever the tariff says. */
-export function isFreeSession(freeSupercharging: boolean, fastChargerType: string | null): boolean {
-  return freeSupercharging && fastChargerType?.startsWith("Tesla") === true;
+/** Whether the session costs nothing, whatever the tariff says. */
+export function isFreeSession(_freeSupercharging: boolean, _fastChargerType: string | null): boolean {
+  throw new Error("clean-room: not implemented");
 }
 
-/** The grid energy billed for a session whose car reported what it drew, kWh. */
-export function meteredGridKwh(energyAdded: number | null, energyUsed: number): number {
-  return Math.max(energyAdded ?? 0, energyUsed);
+/** The grid energy, kWh, a metered session is billed for. */
+export function meteredGridKwh(_energyAdded: number | null, _energyUsed: number): number {
+  throw new Error("clean-room: not implemented");
 }
 
-/** The minutes billed between two moments. */
-export function billableMinutes(fromMs: number, toMs: number): number {
-  return Math.round((toMs - fromMs) / 60_000);
+/** The minutes billed between two moments, both epoch ms. */
+export function billableMinutes(_fromMs: number, _toMs: number): number {
+  throw new Error("clean-room: not implemented");
 }

@@ -46,19 +46,6 @@ export interface AddressAttrs {
   raw: string;
 }
 
-/** OSM uses many keys for the same concept; take the first that is present. */
-function pick(address: Record<string, string>, keys: string[]): string | null {
-  for (const key of keys) {
-    const value = address[key];
-    if (value) return value;
-  }
-  return null;
-}
-
-const ROAD_KEYS = ["road", "street", "pedestrian", "footway", "path", "cycleway", "highway", "residential"];
-const NEIGHBOURHOOD_KEYS = ["neighbourhood", "suburb", "city_district", "district", "quarter", "borough"];
-const CITY_KEYS = ["city", "town", "village", "municipality", "hamlet", "locality"];
-
 function toNumber(value: string | number | null | undefined): number | null {
   if (value == null) return null;
   const n = typeof value === "number" ? value : Number.parseFloat(value);
@@ -112,34 +99,11 @@ async function fetchJson(url: string, language: string, timeoutMs: number): Prom
 }
 
 /**
- * One Nominatim answer as an address row. Shared by both lookups: a POI is the
- * same shape of object, and parsing it twice in two places is how the two drift.
+ * One Nominatim answer as an address row, or null when it names no place.
+ * Shared by both lookups: a POI is the same shape of object.
  */
-function toAddress(json: unknown, latitude: number, longitude: number): AddressAttrs | null {
-  const parsed = ReverseResponse.safeParse(json);
-  if (!parsed.success) return null;
-  const data = parsed.data;
-  if (data.osm_id == null || !data.osm_type) return null;
-
-  const address = data.address ?? {};
-  return {
-    osm_id: data.osm_id,
-    osm_type: data.osm_type,
-    display_name: blank(data.display_name),
-    name: blank(data.name),
-    house_number: blank(pick(address, ["house_number"])),
-    road: blank(pick(address, ROAD_KEYS)),
-    neighbourhood: blank(pick(address, NEIGHBOURHOOD_KEYS)),
-    city: blank(pick(address, CITY_KEYS)),
-    county: blank(pick(address, ["county"])),
-    postcode: blank(pick(address, ["postcode"])),
-    state: blank(pick(address, ["state", "province"])),
-    state_district: blank(pick(address, ["state_district"])),
-    country: blank(pick(address, ["country"])),
-    latitude: toNumber(data.lat) ?? latitude,
-    longitude: toNumber(data.lon) ?? longitude,
-    raw: JSON.stringify(json),
-  };
+function toAddress(_json: unknown, _latitude: number, _longitude: number): AddressAttrs | null {
+  throw new Error("clean-room: not implemented");
 }
 
 /**

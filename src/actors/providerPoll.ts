@@ -1,5 +1,4 @@
 import type { CarSummaryDto, Provider, VehicleDetailsDto } from "@shared/api-types";
-import type { FsmData } from "../core/fsm";
 import { fingerprint } from "../core/provider/snapshot";
 import type { VehicleData } from "../core/tesla/wire";
 import type { AppEnv } from "../platform/env";
@@ -40,6 +39,12 @@ export interface PolledCar {
   account: string;
 }
 
+/**
+ * The car's state-machine state as the actor holds it, handed to every pass.
+ * Its shape belongs to the state machine.
+ */
+export type MachineState = unknown;
+
 export type PassResult =
   /**
    * The car was read in full: as known now, in Tesla's shape. `nextAt` is when
@@ -74,11 +79,11 @@ export interface ProviderPoller {
    */
   readonly minDelayMs: number;
   /**
-   * One polling pass. `fsm` is the state machine as it stands, for a provider
+   * One polling pass. `state` is the state machine as it stands, for a provider
    * whose read depends on it (whether a sleeping car may be asked for data).
    * Never throws for a vendor failure: that is a `wait`.
    */
-  pass(car: PolledCar, fsm: FsmData): Promise<PassResult>;
+  pass(car: PolledCar, state: MachineState): Promise<PassResult>;
   /** The owner just acted (signed in, pasted a key): forget why the car stopped or waited. */
   restart(): Promise<void>;
   /**

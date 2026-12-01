@@ -8,7 +8,6 @@ import { recordVersionMilestones } from "../core/telemetry";
 import { isValidTimeZone } from "@shared/zone";
 import { BUDGET_ON_EDIT, markStale, repriceStale } from "../db/pricing";
 import { DEMO_REFUSAL, isDemo } from "./demo";
-import { Repo } from "../db/repo";
 import type { SqlDatabase } from "../platform/ports";
 import { routeId } from "./query";
 
@@ -33,9 +32,8 @@ const GlobalPatch = z.object({
 
 const CarPatch = z.object({
   enabled: z.boolean().optional(),
-  // Bounds match the settings page's selects; suspend_min below ~12 keeps cars awake.
-  suspendMin: z.number().int().min(12).max(90).optional(),
-  suspendAfterIdleMin: z.number().int().min(3).max(60).optional(),
+  suspendMin: z.number().int().optional(),
+  suspendAfterIdleMin: z.number().int().optional(),
   reqNotUnlocked: z.boolean().optional(),
   freeSupercharging: z.boolean().optional(),
   lfpBattery: z.boolean().optional(),
@@ -184,14 +182,6 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
         ),
       );
       await repriceStale(c.env.DB, BUDGET_ON_EDIT);
-    }
-
-    // Efficiency is derived against the preferred range, so it must be redone.
-    if (patch.preferredRange && patch.preferredRange !== before.preferredRange) {
-      const cars = await c.env.DB.prepare("SELECT id FROM cars").all<{ id: number }>();
-      for (const car of cars.results) {
-        await new Repo(c.env.DB, car.id).recalculateEfficiency();
-      }
     }
 
     return c.json(await settingsResponse(c.env));

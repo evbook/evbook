@@ -1,19 +1,5 @@
 import type { ReactNode } from "react";
-import {
-  AlertTriangle,
-  ArrowDownToLine,
-  DoorOpen,
-  Fan,
-  Hourglass,
-  Lock,
-  LockOpen,
-  Package,
-  Plug,
-  Shield,
-  Snowflake,
-  UserRound,
-  Wind,
-} from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import type { CarSummaryDto } from "@shared/api-types";
 import { cn } from "@/lib/utils";
 import { tyrePressure, type Units } from "@/lib/units";
@@ -45,44 +31,7 @@ export function StatusChips({ summary, units }: { summary: CarSummaryDto; units:
   const add = (key: string, label: string, title: string, tone: Tone, icon: ReactNode) =>
     chips.push({ key, label, title, tone, icon });
 
-  if (summary.chargePortDoorOpen && summary.chargingState !== "Disconnected") {
-    add(
-      "plug",
-      "Plugged in",
-      `Plugged in${summary.chargingState ? ` (${summary.chargingState})` : ""}`,
-      "info",
-      <Plug />,
-    );
-  }
-  if (summary.locked === false) add("unlocked", "Unlocked", "Unlocked", "attention", <LockOpen />);
-  if (summary.locked === true) add("locked", "Locked", "Locked", "quiet", <Lock />);
-  if (summary.sentryMode) add("sentry", "Sentry", "Sentry mode is enabled", "quiet", <Shield />);
-  if (summary.isUserPresent) add("user", "Driver present", "Driver is present", "quiet", <UserRound />);
-  if (summary.isPreconditioning) add("precondition", "Preconditioning", "Preconditioning", "info", <Fan />);
-  else if (summary.isClimateOn) add("climate", "Climate on", "Climate is on", "info", <Wind />);
-  if (summary.doorsOpen) add("doors", "Door open", "A door is open", "attention", <DoorOpen />);
-  if (summary.trunkOpen) add("trunk", "Trunk open", "A trunk is open", "attention", <Package />);
-  if (summary.windowsOpen) add("windows", "Window open", "A window is open", "attention", <Wind />);
-  if (summary.updateAvailable) {
-    add(
-      "update",
-      "Update ready",
-      `Software update available${summary.updateVersion ? `: ${summary.updateVersion}` : ""}`,
-      "info",
-      <ArrowDownToLine />,
-    );
-  }
-  if (summary.state === "updating")
-    add("updating", "Updating", "Installing a software update", "info", <ArrowDownToLine />);
-
-  // A usable level well below the nominal level means range is cold-limited.
-  if (
-    summary.batteryLevel != null &&
-    summary.usableBatteryLevel != null &&
-    summary.batteryLevel - summary.usableBatteryLevel > 2
-  ) {
-    add("reduced", "Cold battery", "Range is reduced — the battery is cold", "info", <Snowflake />);
-  }
+  // clean-room: the summary's condition chips are added here, before the tyre chip.
 
   // The same verdict the Health page's tyre tile and the nav dot give, from
   // the same function: a chip that called a tyre low by its own rule would
@@ -110,11 +59,7 @@ export function StatusChips({ summary, units }: { summary: CarSummaryDto; units:
       <AlertTriangle />,
     );
   }
-  if (!summary.healthy)
-    add("health", "Check failed", summary.lastError ?? "Health check failed", "fault", <AlertTriangle />);
-  if (summary.state === "charging" && summary.chargerPower === 0) {
-    add("waiting", "Waiting to charge", "Waiting to charge", "quiet", <Hourglass />);
-  }
+  // clean-room: the chips that follow the tyre chip are added here.
 
   if (chips.length === 0) return null;
 

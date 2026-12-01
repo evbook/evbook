@@ -1,7 +1,4 @@
 import type { BufferedPosition } from "../bufferedPosition";
-import { applyDecision, type EffectSink, type WritePolicy } from "../effects";
-import { DRIVE_TIMEOUT_MIN, handle, type CarSettingsLike, type FsmData, type FsmEvent } from "../fsm";
-import { createPosition } from "../tesla/payload";
 import type { VehicleData } from "../tesla/wire";
 import type { Repo } from "../../db/repo";
 import type { ImportProgress, ImportSnapshot } from "./types";
@@ -24,30 +21,28 @@ import type { ImportProgress, ImportSnapshot } from "./types";
  *   the logger would have seen: the car became unreachable.
  *
  * The state machine's own polling schedule is honoured as well, because it is
- * what paces the writes: a car left to fall asleep is not read for 21 minutes,
+ * what paces the writes: a car left to fall asleep is not read for a while,
  * and feeding it a sample every ten seconds instead would store a position for
  * each one. A sample that changes something the state machine depends on — shift state,
  * charging state, a software update — is always dispatched, so no transition can
  * be thinned away.
  */
 
-/** The subset of `Repo` the replay writes through. */
-type ReplaySink = EffectSink & Pick<Repo, "insertPositions">;
+/** The writes the replay goes through: the same `Repo` live logging uses. */
+type ReplaySink = Repo;
+
+/** The shortest data gap replayed as the car going unreachable, minutes; also the default. */
+const MIN_SLEEP_GAP_MIN = 15;
 
 interface ReplayOptions {
-  settings: CarSettingsLike;
-  /**
-   * A data gap at least this long is replayed as the car going unreachable.
-   * A gap shorter than the 15 min drive timeout cannot end a drive, so that is
-   * the floor as well as the default.
-   */
+  /** The car's `car_settings` row. */
+  settings: unknown;
+  /** A data gap at least this long is replayed as the car going unreachable. */
   sleepGapMin?: number;
   /** Which unreachable state a gap stands for. */
   gapState?: "asleep" | "offline";
   /** Positions per D1 write. */
   batchSize?: number;
-  /** Location trail while online or charging, matching `VehicleDO`. */
-  positionHeartbeatMin?: number;
   onProgress?: (progress: ImportProgress) => void;
   /** Snapshots between progress callbacks. */
   progressEvery?: number;
@@ -68,12 +63,11 @@ interface ReplayOptions {
  * survives that way for live logging.
  */
 export interface ReplayState {
-  fsm: FsmData;
+  /** The state machine's own state; null before the first snapshot. */
+  fsm: unknown;
   counters: ReplayCounters;
-  /** When the reducer next wants to be called. */
+  /** When the state machine next wants a reading. */
   nextDueAt: number;
-  /** When the location-trail heartbeat is next due. */
-  nextHeartbeatAt: number;
 }
 
 export interface ReplayResult {
@@ -96,18 +90,12 @@ export interface ReplayCounters {
   lastAt: number | null;
 }
 
-const MAX_REDISPATCH = 5;
-
 export async function replay(
   snapshots: AsyncIterable<ImportSnapshot>,
   sink: ReplaySink,
   options: ReplayOptions,
 ): Promise<ReplayResult> {
-  const settings = options.settings;
-  const sleepGapMs = Math.max(options.sleepGapMin ?? DRIVE_TIMEOUT_MIN, DRIVE_TIMEOUT_MIN) * 60_000;
-  const gapState = options.gapState ?? "asleep";
-  const batchSize = options.batchSize ?? 200;
-  const heartbeatMs = (options.positionHeartbeatMin ?? 5) * 60_000;
+  const sleepGapMs = Math.max(options.sleepGapMin ?? MIN_SLEEP_GAP_MIN, MIN_SLEEP_GAP_MIN) * 60_000;
   const progressEvery = options.progressEvery ?? 5_000;
 
   const counters: ReplayCounters = options.resume
@@ -126,10 +114,9 @@ export async function replay(
         lastAt: null,
       };
 
-  let data: FsmData | null = options.resume?.fsm ?? null;
+  let machine: unknown = options.resume?.fsm ?? null;
   let buffer: BufferedPosition[] = [];
-  let nextHeartbeatAt = options.resume?.nextHeartbeatAt ?? 0;
-  /** When the reducer asked to be called again — see the note at the top. */
+  /** When the state machine asked for the next reading — see the note at the top. */
   let nextDueAt = options.resume?.nextDueAt ?? 0;
 
   async function flush(): Promise<void> {
@@ -141,65 +128,32 @@ export async function replay(
   }
 
   /**
-   * How replay writes (core/effects.ts): no spans, since an export's silences
-   * are where the car could not be reached, not readings; positions batched in
-   * memory; the reducer's log left to the report; every write counted.
+   * Hand one reading to the state machine at data time `now`, under
+   * `options.settings`; write what it decides through `sink`, positions into
+   * `buffer` (written `options.batchSize` at a time, 200 by default); count the
+   * writes in `counters`; move `machine` on. Returns when the state machine next
+   * wants a reading.
    */
-  const policy: WritePolicy = {
-    spans: false,
-    position: async (row) => {
-      buffer.push(row);
-      if (buffer.length >= batchSize) await flush();
-    },
-    flush,
-    log: () => {},
-    written: (effect, result) => {
-      switch (effect.type) {
-        case "recordState":
-          counters.states++;
-          break;
-        case "closeDrive": {
-          const closed = result as Awaited<ReturnType<Repo["closeDrive"]>>;
-          if (closed.deleted) counters.drivesDiscarded++;
-          else {
-            counters.drives++;
-            counters.distanceKm += closed.distance ?? 0;
-          }
-          break;
-        }
-        case "openCharge":
-          counters.chargingProcesses++;
-          counters.positions++; // the session's own position row
-          break;
-        case "addChargeSample":
-          counters.charges++;
-          break;
-        case "closeCharge":
-          counters.energyAddedKwh += (result as Awaited<ReturnType<Repo["completeChargingProcess"]>>).energyAdded ?? 0;
-          break;
-        case "reconstructCharge":
-          counters.chargingProcesses++;
-          counters.charges += effect.charges.length;
-          counters.positions++;
-          break;
-      }
-    },
-  };
-
-  /** Runs one event to completion, following the reducer's redispatch chain. */
-  async function dispatch(event: FsmEvent, now: number): Promise<void> {
-    for (let i = 0; i < MAX_REDISPATCH; i++) {
-      const decision = handle(data!, event, settings, now);
-      data = (await applyDecision(sink, policy, data!, decision, event, now)).next;
-      if (!decision.redispatch) {
-        nextDueAt = now + Math.max(0, decision.scheduleS) * 1000;
-        return;
-      }
-    }
-    await flush();
+  async function dispatch(_reading: VehicleData, _now: number): Promise<number> {
+    throw new Error("clean-room: not implemented");
   }
 
-  /** Does this sample carry something the reducer branches on? */
+  /** Replay "the vendor could not reach the car" at `now`, as `options.gapState` (default asleep). */
+  async function dispatchUnreachable(_now: number): Promise<void> {
+    throw new Error("clean-room: not implemented");
+  }
+
+  /** The state machine's state for a car first seen at `at`. */
+  function coldStart(_at: number): unknown {
+    throw new Error("clean-room: not implemented");
+  }
+
+  /** The reading the state machine last took, or null. */
+  function lastReading(): VehicleData | null {
+    throw new Error("clean-room: not implemented");
+  }
+
+  /** Does this sample carry something the state machine branches on? */
   function changesState(previous: VehicleData | null, next: VehicleData): boolean {
     return (
       previous === null ||
@@ -209,50 +163,11 @@ export async function replay(
     );
   }
 
-  /**
-   * Replays "the vendor could not reach the car".
-   *
-   * The live loop probes over and over, and it takes two probes to record a
-   * sleep: the first drops whatever state the car was in back to `start` (ending
-   * an open drive or charge session), and only the second opens the `asleep`
-   * state row. One probe per gap would lose the sleep timeline entirely.
-   */
-  async function dispatchUnreachable(now: number): Promise<void> {
-    for (let i = 0; i < 3; i++) {
-      const before = data!.state.name;
-      if (before === gapState) return;
-      await dispatch({ type: "probe", state: gapState }, now);
-      if (data!.state.name === before) return;
-    }
-  }
-
-  /** `VehicleDO` keeps a location trail while online or charging; so do we. */
-  function maybeHeartbeat(payload: VehicleData, at: number): void {
-    const state = data!.state.name;
-    if (state !== "online" && state !== "charging") {
-      nextHeartbeatAt = 0;
-      return;
-    }
-    if (nextHeartbeatAt === 0) {
-      nextHeartbeatAt = at + heartbeatMs;
-      return;
-    }
-    if (at < nextHeartbeatAt) return;
-    buffer.push({ driveId: null, attrs: createPosition(payload) });
-    nextHeartbeatAt = at + heartbeatMs;
-  }
-
   for await (const snapshot of snapshots) {
     options.signal?.throwIfAborted();
 
-    if (data === null) {
-      data = {
-        state: { name: "start" },
-        lastUsedAt: snapshot.at,
-        lastStateChangeAt: snapshot.at,
-        lastResponse: null,
-        onlineProbeStreak: 0,
-      };
+    if (machine === null) {
+      machine = coldStart(snapshot.at);
       counters.firstAt ??= snapshot.at;
     } else if (counters.lastAt !== null && snapshot.at - counters.lastAt >= sleepGapMs) {
       // The vendor lost the car here — the car went to sleep or dropped off the
@@ -260,9 +175,8 @@ export async function replay(
       await dispatchUnreachable(counters.lastAt + 1_000);
     }
 
-    if (snapshot.at >= nextDueAt || changesState(data.lastResponse, snapshot.data)) {
-      await dispatch({ type: "vehicle_data", data: snapshot.data }, snapshot.at);
-      maybeHeartbeat(snapshot.data, snapshot.at);
+    if (snapshot.at >= nextDueAt || changesState(lastReading(), snapshot.data)) {
+      nextDueAt = await dispatch(snapshot.data, snapshot.at);
     }
 
     counters.snapshots++;
@@ -280,7 +194,7 @@ export async function replay(
     }
   }
 
-  if (data !== null && counters.lastAt !== null) {
+  if (machine !== null && counters.lastAt !== null) {
     // Close whatever the export ended in the middle of.
     await dispatchUnreachable(counters.lastAt + 1_000);
   }
@@ -292,19 +206,7 @@ export async function replay(
   return { done: true, state: snapshotState() };
 
   function snapshotState(): ReplayState {
-    return {
-      // A slice that saw no snapshots at all has no reducer state yet.
-      fsm: data ?? {
-        state: { name: "start" },
-        lastUsedAt: 0,
-        lastStateChangeAt: 0,
-        lastResponse: null,
-        onlineProbeStreak: 0,
-      },
-      counters,
-      nextDueAt,
-      nextHeartbeatAt,
-    };
+    return { fsm: machine, counters, nextDueAt };
   }
 }
 

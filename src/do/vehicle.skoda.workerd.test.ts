@@ -45,10 +45,9 @@ async function rewind(ms: number) {
   });
 }
 
-async function fsmState(): Promise<string> {
-  return runInDurableObject(vehicle(), async (_i, state) => {
-    return (await state.storage.get<{ state: { name: string } }>("fsm"))?.state.name ?? "none";
-  });
+/** The car's state as its summary reports it; "none" before the actor knows its car. */
+async function carState(): Promise<string> {
+  return (await vehicle().getSummary())?.state ?? "none";
 }
 
 async function lastError(): Promise<string | null> {
@@ -104,7 +103,7 @@ afterEach(async () => {
 describe("a Škoda's logger", () => {
   it("reads once, keeps the answer raw, names the car, and comes back in half an hour", async () => {
     await poll();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     expect(fake.reads).toBe(1);
     expect(fake.commands).toEqual([]);
     const snapshots = await env.DB.prepare("SELECT COUNT(*) AS n FROM provider_snapshots WHERE car_id = ?")
@@ -142,7 +141,7 @@ describe("a Škoda's logger", () => {
     fake.set(VIN, { parking: "IN_MOTION", odometerKm: 8_414, soc: 51 });
     await rewind(30 * MIN);
     await poll();
-    expect(await fsmState()).toBe("driving");
+    expect(await carState()).toBe("driving");
     expect((await dueIn())!).toBeLessThanOrEqual(5 * MIN + 1_000);
 
     fake.set(VIN, { odometerKm: 8_420, soc: 49 });
@@ -152,7 +151,7 @@ describe("a Škoda's logger", () => {
     await rewind(5 * MIN);
     await poll();
 
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
     const drive = await env.DB.prepare("SELECT distance, end_date_at FROM drives WHERE car_id = ?")
       .bind(CAR_ID)
       .first<{ distance: number; end_date_at: number | null }>();
@@ -171,7 +170,7 @@ describe("a Škoda's logger", () => {
     fake.set(VIN, { state: "CHARGING", plug: "CONNECTED", chargeType: "AC", powerKw: 11, minutesToFull: 120 });
     await rewind(30 * MIN);
     await poll();
-    expect(await fsmState()).toBe("charging");
+    expect(await carState()).toBe("charging");
     fake.set(VIN, { soc: 56 });
     await rewind(5 * MIN);
     await poll();
@@ -203,7 +202,7 @@ describe("a Škoda's logger", () => {
     fake.set(VIN, { state: "CHARGING", plug: "CONNECTED", chargeType: "AC", powerKw: 11, minutesToFull: 120 });
     await rewind(30 * MIN);
     await poll();
-    expect(await fsmState()).toBe("charging");
+    expect(await carState()).toBe("charging");
     fake.sectionErrors = ["CHARGING_UNAVAILABLE"];
     for (let i = 0; i < 4; i++) {
       await rewind(5 * MIN);
@@ -231,7 +230,7 @@ describe("a Škoda's logger", () => {
     await vehicle().restartPolling(CAR_ID);
     await poll();
     expect(await lastError()).toBeNull();
-    expect(await fsmState()).toBe("online");
+    expect(await carState()).toBe("online");
   });
 
   it("never lets a key fill in another car's history", async () => {
