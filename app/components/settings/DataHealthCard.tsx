@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import type { DataHealthDto, TruncatedSessionDto } from "@shared/api-types";
@@ -7,13 +8,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DateTime } from "@/components/DateTime";
+import { Segmented } from "@/components/ui/segmented";
+import { carName } from "@/components/CarSwitcher";
+import { useCar } from "@/hooks/useCar";
 
-/**
- * What the CSV export will actually hand over. The route caps a table at this many
- * rows, so a count above it gets a link that says so rather than a file that looks
- * complete — see `/api/v1/export/:table` in `src/api/stats.ts`.
- */
-const EXPORT_LIMIT = 100_000;
+/** The switch's value for the whole database rather than one car. */
+const ALL = "all";
 
 /** Table names as the rest of the app says them. */
 const TABLE_LABELS: Record<string, string> = {
@@ -41,9 +41,19 @@ const KIND_LABELS: Record<TruncatedSessionDto["kind"], string> = {
  * the download that was already implemented and had no way to reach it.
  */
 export function DataHealthCard() {
+  // One car by default, the one every page is showing: that is what a person
+  // exporting "my data" means, and a second car's history is not theirs to mix in.
+  // The whole database is one click away and stays there only for this visit.
+  const { carId, cars, choose } = useCar();
+  const [everyCar, setEveryCar] = useState(false);
+  const scope = everyCar ? "" : carId;
+  const query = scope ? `?carId=${scope}` : "";
+
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["data-health"],
-    queryFn: () => api<DataHealthDto>("/api/v1/data-health"),
+    queryKey: ["data-health", scope || ALL],
+    queryFn: () => api<DataHealthDto>(`/api/v1/data-health${query}`),
+    // Waits for the car rather than counting every car's rows in the meantime.
+    enabled: everyCar || Boolean(carId) || cars.length === 0,
     // Counting every position sample is a full scan of the biggest table in the
     // database, so this is read once and kept, not refreshed while you sit here.
     staleTime: 5 * 60_000,
@@ -58,6 +68,23 @@ export function DataHealthCard() {
           part-way through a drive can do. Each of these can be downloaded as CSV, so the history is never trapped in
           here.
         </CardDescription>
+        {/* Shown with one car too: there "All cars" still adds the addresses no drive
+            or charge of it points at. */}
+        {cars.length > 0 && (
+          <Segmented
+            label="Export"
+            className="mt-2 self-start"
+            value={everyCar ? ALL : carId}
+            onChange={(value) => {
+              setEveryCar(value === ALL);
+              if (value !== ALL) choose(value);
+            }}
+            options={[
+              ...cars.map((car) => ({ value: String(car.id), label: carName(car) })),
+              { value: ALL, label: "All cars" },
+            ]}
+          />
+        )}
       </CardHeader>
       <CardContent className="space-y-6">
         {isLoading ? (
@@ -87,7 +114,8 @@ export function DataHealthCard() {
                 </span>
               </p>
               <p className="mb-2 text-xs text-muted-foreground">
-                Across every car, and a resting one records none — so this lags whenever the car has been left alone.
+                {everyCar ? "Across every car, and a resting one" : "A resting car"} records none — so this lags
+                whenever the car has been left alone.
               </p>
               {/* Three columns, because nine tables divide by three and not by two — at
                   two, "Places" sat alone in a final row under a half-width rule. */}
@@ -106,19 +134,15 @@ export function DataHealthCard() {
                           and to a screen reader both.
                         */}
                         <a
-                          href={`/api/v1/export/${row.table}.csv`}
+                          href={`/api/v1/export/${row.table}.csv${query}`}
                           download
-                          aria-label={
-                            row.rows > EXPORT_LIMIT
-                              ? `Download the first ${EXPORT_LIMIT.toLocaleString()} ${label.toLowerCase()} as CSV`
-                              : `Download ${label.toLowerCase()} as CSV`
-                          }
+                          aria-label={`Download ${label.toLowerCase()} as CSV`}
                           // Padded out to something a thumb can hit, pulled back in by
                           // the same amount so the row's rhythm does not change.
                           className="-my-1.5 -mr-2 inline-flex items-center gap-1 px-2 py-1.5 text-xs text-muted-foreground underline decoration-dotted hover:text-foreground hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <Download className="size-3" aria-hidden="true" />
-                          {row.rows > EXPORT_LIMIT ? `first ${(EXPORT_LIMIT / 1000).toFixed(0)}k` : "CSV"}
+                          CSV
                         </a>
                       </dd>
                     </div>
