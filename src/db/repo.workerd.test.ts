@@ -443,7 +443,7 @@ describe("charge session aggregation", () => {
 
   async function recordSession(count: number, energyPerStep = 0.5) {
     const r = repo();
-    const cprocId = await r.openChargingProcess(T0, createPosition(charging({ at: T0 })));
+    const sessionId = await r.openChargingProcess(T0, createPosition(charging({ at: T0 })));
     const rows = Array.from({ length: count }, (_, i) =>
       createCharge(
         charging({
@@ -454,32 +454,32 @@ describe("charge session aggregation", () => {
         }),
       ),
     );
-    await r.insertCharges(cprocId, rows);
-    return { r, cprocId };
+    await r.insertCharges(sessionId, rows);
+    return { r, sessionId };
   }
 
   it("computes energy, duration and battery levels", async () => {
-    const { r, cprocId } = await recordSession(21);
-    const result = await r.completeChargingProcess(cprocId);
+    const { r, sessionId } = await recordSession(21);
+    const result = await r.completeChargingProcess(sessionId);
     expect(result.durationMin).toBe(20);
     expect(result.energyAdded).toBeCloseTo(10, 2);
 
-    const cproc = (await env.DB.prepare("SELECT * FROM charging_processes WHERE id = ?")
-      .bind(cprocId)
+    const session = (await env.DB.prepare("SELECT * FROM charging_processes WHERE id = ?")
+      .bind(sessionId)
       .first<Record<string, number | null>>())!;
-    expect(cproc.start_battery_level).toBe(50);
-    expect(cproc.end_battery_level).toBe(70);
-    expect(cproc.charge_energy_used).toBeGreaterThan(0);
-    expect(cproc.outside_temp_avg).toBeCloseTo(12.5, 5);
-    expect(cproc.end_date_at).toBe(T0 + 20 * 60_000);
+    expect(session.start_battery_level).toBe(50);
+    expect(session.end_battery_level).toBe(70);
+    expect(session.charge_energy_used).toBeGreaterThan(0);
+    expect(session.outside_temp_avg).toBeCloseTo(12.5, 5);
+    expect(session.end_date_at).toBe(T0 + 20 * 60_000);
   });
 
   it("stores a location snapshot for the session", async () => {
-    const { cprocId } = await recordSession(3);
-    const cproc = (await env.DB.prepare("SELECT position_id FROM charging_processes WHERE id = ?")
-      .bind(cprocId)
+    const { sessionId } = await recordSession(3);
+    const session = (await env.DB.prepare("SELECT position_id FROM charging_processes WHERE id = ?")
+      .bind(sessionId)
       .first<{ position_id: number | null }>())!;
-    expect(cproc.position_id).not.toBeNull();
+    expect(session.position_id).not.toBeNull();
   });
 
   it("applies a per-kWh geofence cost", async () => {
@@ -490,42 +490,42 @@ describe("charge session aggregation", () => {
       .bind(T0, T0)
       .run();
 
-    const { r, cprocId } = await recordSession(21);
-    await r.completeChargingProcess(cprocId);
+    const { r, sessionId } = await recordSession(21);
+    await r.completeChargingProcess(sessionId);
 
-    const cproc = (await env.DB.prepare(
+    const session = (await env.DB.prepare(
       "SELECT geofence_id, cost_cents, charge_energy_used FROM charging_processes WHERE id = ?",
     )
-      .bind(cprocId)
+      .bind(sessionId)
       .first<{ geofence_id: number | null; cost_cents: number | null; charge_energy_used: number }>())!;
-    expect(cproc.geofence_id).toBe(1);
+    expect(session.geofence_id).toBe(1);
     // Cost is billed on the greater of energy added and energy used.
-    const expected = Math.round(Math.max(10, cproc.charge_energy_used) * 0.3 * 100) + 100;
-    expect(cproc.cost_cents).toBe(expected);
+    const expected = Math.round(Math.max(10, session.charge_energy_used) * 0.3 * 100) + 100;
+    expect(session.cost_cents).toBe(expected);
   });
 
   it("handles a session with no samples", async () => {
     const r = repo();
-    const cprocId = await r.openChargingProcess(T0, createPosition(charging({ at: T0 })));
-    const result = await r.completeChargingProcess(cprocId);
+    const sessionId = await r.openChargingProcess(T0, createPosition(charging({ at: T0 })));
+    const result = await r.completeChargingProcess(sessionId);
     expect(result.energyAdded).toBeNull();
-    const cproc = (await env.DB.prepare("SELECT end_date_at FROM charging_processes WHERE id = ?")
-      .bind(cprocId)
+    const session = (await env.DB.prepare("SELECT end_date_at FROM charging_processes WHERE id = ?")
+      .bind(sessionId)
       .first<{ end_date_at: number | null }>())!;
-    expect(cproc.end_date_at).not.toBeNull();
+    expect(session.end_date_at).not.toBeNull();
   });
 
   it("opens a session with its first sample, or not at all", async () => {
     const r = repo();
     const at = T0;
     const first = createCharge(charging({ at, chargeEnergyAdded: 0.2 }));
-    const cprocId = await r.openChargingProcess(at, createPosition(charging({ at })), null, first);
+    const sessionId = await r.openChargingProcess(at, createPosition(charging({ at })), null, first);
     const opened = await env.DB.prepare(
       "SELECT cp.position_id, p.date_at, COUNT(ch.id) AS samples FROM charging_processes cp " +
         "JOIN positions p ON p.id = cp.position_id LEFT JOIN charges ch ON ch.charging_process_id = cp.id " +
         "WHERE cp.id = ? GROUP BY cp.id",
     )
-      .bind(cprocId)
+      .bind(sessionId)
       .first<{ position_id: number; date_at: number; samples: number }>();
     expect(opened).toMatchObject({ date_at: at, samples: 1 });
 
@@ -544,8 +544,8 @@ describe("charge session aggregation", () => {
   });
 
   it("cascades charge rows when a session is deleted", async () => {
-    const { cprocId } = await recordSession(4);
-    await env.DB.prepare("DELETE FROM charging_processes WHERE id = ?").bind(cprocId).run();
+    const { sessionId } = await recordSession(4);
+    await env.DB.prepare("DELETE FROM charging_processes WHERE id = ?").bind(sessionId).run();
     const { count } = (await env.DB.prepare("SELECT COUNT(*) AS count FROM charges").first<{ count: number }>())!;
     expect(count).toBe(0);
   });

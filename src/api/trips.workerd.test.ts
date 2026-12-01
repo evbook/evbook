@@ -85,7 +85,7 @@ async function addDrive(opts: DriveOpts): Promise<number> {
 }
 
 async function addCharge(opts: { at: number; energy: number; costCents: number; addressId?: number; soc?: number }) {
-  const cproc = await env.DB.prepare(
+  const session = await env.DB.prepare(
     "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, charge_energy_added, charge_energy_used, " +
       "duration_min, start_battery_level, end_battery_level, cost_cents, address_id) " +
       "VALUES (?, ?, ?, ?, ?, 40, ?, 80, ?, ?) RETURNING id",
@@ -106,7 +106,7 @@ async function addCharge(opts: { at: number; energy: number; costCents: number; 
     "INSERT INTO charges (charging_process_id, date_at, charge_energy_added, charger_power, " +
       "ideal_battery_range_km, fast_charger_present) VALUES (?, ?, ?, 120, 300, 1)",
   )
-    .bind(cproc!.id, opts.at, opts.energy)
+    .bind(session!.id, opts.at, opts.energy)
     .run();
 }
 

@@ -54,7 +54,7 @@ async function addDrive(at: number, distanceKm: number, rangeUsedKm = 10) {
 }
 
 async function addCharge(at: number, energy: number, costCents: number | null, phases: number | null = 3) {
-  const cproc = await env.DB.prepare(
+  const session = await env.DB.prepare(
     "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, charge_energy_added, charge_energy_used, " +
       "duration_min, start_battery_level, end_battery_level, start_rated_range_km, end_rated_range_km, cost_cents) " +
       "VALUES (?, ?, ?, ?, ?, 60, 30, 80, 100, 280, ?) RETURNING id",
@@ -66,9 +66,9 @@ async function addCharge(at: number, energy: number, costCents: number | null, p
     "INSERT INTO charges (charging_process_id, date_at, charge_energy_added, charger_power, charger_phases, " +
       "ideal_battery_range_km, fast_charger_type, fast_charger_present) VALUES (?, ?, ?, 50, ?, 200, ?, ?)",
   )
-    .bind(cproc!.id, at, energy, phases, phases == null ? "Combo" : "<invalid>", phases == null ? 1 : 0)
+    .bind(session!.id, at, energy, phases, phases == null ? "Combo" : "<invalid>", phases == null ? 1 : 0)
     .run();
-  return cproc!.id;
+  return session!.id;
 }
 
 describe("period statistics", () => {
@@ -1944,7 +1944,7 @@ describe("data health", () => {
   it("flags a charging session and a firmware install that were never closed", async () => {
     const cookie = await login();
     const stale = Date.now() - 40 * HOUR;
-    const cproc = await env.DB.prepare(
+    const session = await env.DB.prepare(
       "INSERT INTO charging_processes (car_id, start_date_at) VALUES (?, ?) RETURNING id",
     )
       .bind(CAR_ID, stale)
@@ -1959,7 +1959,7 @@ describe("data health", () => {
     expect(kinds).toContain("update");
     // The charge arm carries its place through the same joins the charges list uses,
     // and the update arm carries the version.
-    expect(body.truncated.find((row) => row.kind === "charge")?.id).toBe(cproc!.id);
+    expect(body.truncated.find((row) => row.kind === "charge")?.id).toBe(session!.id);
     expect(body.truncated.find((row) => row.kind === "update")?.label).toBe("2026.20.1");
   });
 

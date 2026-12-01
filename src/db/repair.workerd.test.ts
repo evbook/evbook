@@ -63,7 +63,7 @@ async function openDrive(at: number, samples: number): Promise<number> {
 
 /** An open charging process with `samples` charge rows a minute apart. */
 async function openCharge(at: number, samples: number): Promise<number> {
-  const cproc = await env.DB.prepare(
+  const session = await env.DB.prepare(
     "INSERT INTO charging_processes (car_id, start_date_at) VALUES (?, ?) RETURNING id",
   )
     .bind(CAR_ID, at)
@@ -73,10 +73,10 @@ async function openCharge(at: number, samples: number): Promise<number> {
       "INSERT INTO charges (charging_process_id, date_at, battery_level, charge_energy_added, charger_power, " +
         "rated_battery_range_km, ideal_battery_range_km) VALUES (?, ?, ?, ?, 11, ?, ?)",
     )
-      .bind(cproc!.id, at + i * 60_000, 40 + i, i * 0.2, 200 + i * 2, 220 + i * 2)
+      .bind(session!.id, at + i * 60_000, 40 + i, i * 0.2, 200 + i * 2, 220 + i * 2)
       .run();
   }
-  return cproc!.id;
+  return session!.id;
 }
 
 const drive = (id: number) =>

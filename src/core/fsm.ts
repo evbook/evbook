@@ -50,7 +50,7 @@ export type FsmState =
   | { name: "offline" }
   | { name: "online" }
   | { name: "driving"; sub: DriveSub; driveId: number | null }
-  | { name: "charging"; cprocId: number }
+  | { name: "charging"; sessionId: number }
   | { name: "updating"; updateId: number }
   | { name: "suspended"; prev: FsmState };
 
@@ -82,25 +82,25 @@ export type FsmEvent =
   | { type: "resume" };
 
 export type Effect =
-  | { type: "start_state"; state: "online" | "asleep" | "offline"; at: number }
-  | { type: "update_car"; attrs: CarAttrs }
-  | { type: "insert_position"; driveId: number | null; attrs: PositionAttrs }
+  | { type: "recordState"; state: "online" | "asleep" | "offline"; at: number }
+  | { type: "saveCar"; attrs: CarAttrs }
+  | { type: "addPosition"; driveId: number | null; attrs: PositionAttrs }
   /**
    * `attrs` is the first driving sample — what origin reconstruction reads.
    * `quietAt` is the last reading that showed the car not driving.
    */
-  | { type: "open_drive"; at: number; attrs: PositionAttrs; quietAt: number | null }
+  | { type: "openDrive"; at: number; attrs: PositionAttrs; quietAt: number | null }
   /** `seenAt`: a reading after the last sample that showed the drive over. */
-  | { type: "close_drive"; driveId: number; seenAt?: number }
+  | { type: "closeDrive"; driveId: number; seenAt?: number }
   /** `quietAt` is the last reading that showed the car not charging. */
-  | { type: "open_charging_process"; at: number; position: PositionAttrs; quietAt: number | null }
-  | { type: "insert_charge"; cprocId: number; attrs: ChargeAttrs }
+  | { type: "openCharge"; at: number; position: PositionAttrs; quietAt: number | null }
+  | { type: "addChargeSample"; sessionId: number; attrs: ChargeAttrs }
   /** `seenAt`: a reading after the last sample that showed the session over. */
-  | { type: "complete_charging_process"; cprocId: number; seenAt?: number }
-  | { type: "open_update"; at: number }
-  | { type: "finish_update"; updateId: number; version: string | null; at: number }
-  | { type: "cancel_update"; updateId: number }
-  | { type: "synthesize_charging_process"; position: PositionAttrs; charges: ChargeAttrs[] }
+  | { type: "closeCharge"; sessionId: number; seenAt?: number }
+  | { type: "openUpdate"; at: number }
+  | { type: "finishUpdate"; updateId: number; version: string | null; at: number }
+  | { type: "cancelUpdate"; updateId: number }
+  | { type: "reconstructCharge"; position: PositionAttrs; charges: ChargeAttrs[] }
   | { type: "log"; level: "info" | "warn"; message: string };
 
 export interface Decision {
@@ -128,51 +128,51 @@ export interface CarSettingsLike {
 }
 
 export type Blocker =
-  | "user_present"
+  | "userPresent"
   | "preconditioning"
-  | "dogmode"
-  | "sentry_mode"
-  | "downloading_update"
-  | "doors_open"
-  | "trunk_open"
+  | "dogMode"
+  | "sentryMode"
+  | "downloadingUpdate"
+  | "doorsOpen"
+  | "trunkOpen"
   | "unlocked"
-  | "power_usage";
+  | "powerUsage";
 
 export const BLOCKER_MESSAGES: Record<Blocker, string> = {
-  user_present: "Driver is present",
+  userPresent: "Driver is present",
   preconditioning: "Car is preconditioning",
-  dogmode: "Dog Mode is enabled",
-  sentry_mode: "Sentry mode is enabled",
-  downloading_update: "An update is downloading",
-  doors_open: "Doors are open",
-  trunk_open: "Trunk is open",
+  dogMode: "Dog Mode is enabled",
+  sentryMode: "Sentry mode is enabled",
+  downloadingUpdate: "An update is downloading",
+  doorsOpen: "Doors are open",
+  trunkOpen: "Trunk is open",
   unlocked: "Car is unlocked",
-  power_usage: "Power is being used",
+  powerUsage: "Power is being used",
 };
 
 /** What keeps the car from falling asleep, first match wins. */
 export function canFallAsleep(v: VehicleData, settings: CarSettingsLike): Blocker | null {
   const vs = v.vehicle_state;
   const cl = v.climate_state;
-  if (vs?.is_user_present === true) return "user_present";
+  if (vs?.is_user_present === true) return "userPresent";
   if (cl?.is_preconditioning === true) return "preconditioning";
-  if (cl?.climate_keeper_mode === "dog") return "dogmode";
-  if (vs?.sentry_mode === true) return "sentry_mode";
+  if (cl?.climate_keeper_mode === "dog") return "dogMode";
+  if (vs?.sentry_mode === true) return "sentryMode";
   const su = vs?.software_update;
   if (su?.status === "downloading" && typeof su.download_perc === "number" && su.download_perc < 100) {
-    return "downloading_update";
+    return "downloadingUpdate";
   }
   const doors = [vs?.df, vs?.pf, vs?.dr, vs?.pr];
   if (doors.every((d) => typeof d === "number") && doors.some((d) => (d as number) > 0)) {
-    return "doors_open";
+    return "doorsOpen";
   }
   const trunks = [vs?.ft, vs?.rt];
   if (trunks.every((t) => typeof t === "number") && trunks.some((t) => (t as number) > 0)) {
-    return "trunk_open";
+    return "trunkOpen";
   }
   if (vs?.locked === false && settings.req_not_unlocked) return "unlocked";
   const power = v.drive_state?.power;
-  if (typeof power === "number" && power > 0) return "power_usage";
+  if (typeof power === "number" && power > 0) return "powerUsage";
   return null;
 }
 
@@ -300,7 +300,7 @@ function handleProbe(data: FsmData, probed: "online" | "asleep" | "offline", now
       return {
         effects: [
           { type: "log", level: "info", message: `Start / ${kind}` },
-          { type: "start_state", state: kind, at: now },
+          { type: "recordState", state: kind, at: now },
         ],
         next: { name: kind },
         scheduleS: INTERVALS.fallback,
@@ -333,7 +333,7 @@ function handleProbe(data: FsmData, probed: "online" | "asleep" | "offline", now
       return {
         effects: [
           { type: "log", level: "warn", message: "Vehicle went asleep while charging" },
-          { type: "complete_charging_process", cprocId: state.cprocId, seenAt: now },
+          { type: "closeCharge", sessionId: state.sessionId, seenAt: now },
         ],
         next: { name: "start" },
         scheduleS: 0,
@@ -360,7 +360,7 @@ function handleDrivingUnreachable(
 ): Decision {
   if (kind === "asleep") {
     const effects: Effect[] = [{ type: "log", level: "warn", message: "Vehicle fell asleep while driving" }];
-    if (state.driveId !== null) effects.push({ type: "close_drive", driveId: state.driveId, seenAt: now });
+    if (state.driveId !== null) effects.push({ type: "closeDrive", driveId: state.driveId, seenAt: now });
     return { effects, next: { name: "start" }, scheduleS: INTERVALS.fallback };
   }
 
@@ -400,7 +400,7 @@ function handleDrivingUnreachable(
         return {
           effects: [
             { type: "log", level: "warn", message: `Drive timed out after ${Math.round(offlineMin)} min offline` },
-            { type: "close_drive", driveId: state.driveId },
+            { type: "closeDrive", driveId: state.driveId },
           ],
           next: { name: "driving", sub: { kind: "offline" }, driveId: null },
           scheduleS: INTERVALS.asleep,
@@ -420,9 +420,9 @@ function handleOnline(data: FsmData, v: VehicleData, settings: CarSettingsLike, 
       return {
         effects: [
           { type: "log", level: "info", message: "Start / online" },
-          { type: "update_car", attrs: identify(v) },
-          { type: "start_state", state: "online", at: snapshotDate(v) },
-          { type: "insert_position", driveId: null, attrs: createPosition(v) },
+          { type: "saveCar", attrs: identify(v) },
+          { type: "recordState", state: "online", at: snapshotDate(v) },
+          { type: "addPosition", driveId: null, attrs: createPosition(v) },
         ],
         next: { name: "online" },
         scheduleS: 0,
@@ -461,7 +461,7 @@ function handleOnlineOrSuspended(
     return {
       effects: [
         { type: "log", level: "info", message: "Update / Start" },
-        { type: "open_update", at: snapshotDate(v) },
+        { type: "openUpdate", at: snapshotDate(v) },
       ],
       next: { name: "updating", updateId: PENDING_ID },
       scheduleS: 15,
@@ -474,8 +474,8 @@ function handleOnlineOrSuspended(
     return {
       effects: [
         { type: "log", level: "info", message: "Driving / Started" },
-        { type: "open_drive", at: snapshotDate(v), attrs: createPosition(v), quietAt: data.notDrivingAt ?? null },
-        { type: "insert_position", driveId: PENDING_ID, attrs: createPosition(v) },
+        { type: "openDrive", at: snapshotDate(v), attrs: createPosition(v), quietAt: data.notDrivingAt ?? null },
+        { type: "addPosition", driveId: PENDING_ID, attrs: createPosition(v) },
       ],
       next: { name: "driving", sub: { kind: "available" }, driveId: PENDING_ID },
       scheduleS: INTERVALS.driving,
@@ -489,14 +489,14 @@ function handleOnlineOrSuspended(
       effects: [
         { type: "log", level: "info", message: `Charging / SOC: ${v.charge_state?.battery_level ?? "?"}%` },
         {
-          type: "open_charging_process",
+          type: "openCharge",
           at: snapshotDate(v),
           position: createPosition(v),
           quietAt: data.notChargingAt ?? null,
         },
-        { type: "insert_charge", cprocId: PENDING_ID, attrs: createCharge(v) },
+        { type: "addChargeSample", sessionId: PENDING_ID, attrs: createCharge(v) },
       ],
-      next: { name: "charging", cprocId: PENDING_ID },
+      next: { name: "charging", sessionId: PENDING_ID },
       scheduleS: INTERVALS.charging,
       stateChanged: true,
       resetLastUsed: true,
@@ -520,7 +520,7 @@ function tryToSuspend(
 
   if (blocker !== null) {
     // Sleep-blocking conditions that keep the car meaningfully busy poll slower.
-    const slow: Blocker[] = ["sentry_mode", "preconditioning", "dogmode"];
+    const slow: Blocker[] = ["sentryMode", "preconditioning", "dogMode"];
     const scheduleS = slow.includes(blocker) ? 30 : INTERVALS.default;
     return {
       effects: readyToSuspend
@@ -542,7 +542,7 @@ function tryToSuspend(
     return { effects: [], next: state, scheduleS: INTERVALS.default };
   }
 
-  const effects: Effect[] = [{ type: "insert_position", driveId: null, attrs: createPosition(v) }];
+  const effects: Effect[] = [{ type: "addPosition", driveId: null, attrs: createPosition(v) }];
   if (state.name === "suspended") {
     return { effects, next: state, scheduleS: settings.suspend_min * 60 };
   }
@@ -557,7 +557,7 @@ function tryToSuspend(
 function handleChargingOnline(state: Extract<FsmState, { name: "charging" }>, v: VehicleData): Decision {
   if (isCharging(v)) {
     return {
-      effects: [{ type: "insert_charge", cprocId: state.cprocId, attrs: createCharge(v) }],
+      effects: [{ type: "addChargeSample", sessionId: state.sessionId, attrs: createCharge(v) }],
       next: state,
       scheduleS: chargingInterval(v.charge_state?.charger_power),
       resetLastUsed: true,
@@ -566,9 +566,9 @@ function handleChargingOnline(state: Extract<FsmState, { name: "charging" }>, v:
   return {
     effects: [
       { type: "log", level: "info", message: `Charging / ${v.charge_state?.charging_state ?? "Done"}` },
-      { type: "insert_position", driveId: null, attrs: createPosition(v) },
-      { type: "insert_charge", cprocId: state.cprocId, attrs: createCharge(v) },
-      { type: "complete_charging_process", cprocId: state.cprocId },
+      { type: "addPosition", driveId: null, attrs: createPosition(v) },
+      { type: "addChargeSample", sessionId: state.sessionId, attrs: createCharge(v) },
+      { type: "closeCharge", sessionId: state.sessionId },
     ],
     next: { name: "start" },
     scheduleS: 0,
@@ -594,7 +594,7 @@ function handleUpdatingOnline(state: Extract<FsmState, { name: "updating" }>, v:
     return {
       effects: [
         { type: "log", level: "warn", message: "Update canceled" },
-        { type: "cancel_update", updateId: state.updateId },
+        { type: "cancelUpdate", updateId: state.updateId },
       ],
       next: { name: "start" },
       scheduleS: 0,
@@ -606,7 +606,7 @@ function handleUpdatingOnline(state: Extract<FsmState, { name: "updating" }>, v:
   return {
     effects: [
       { type: "log", level: "info", message: `Update / Installed ${version ?? "?"}` },
-      { type: "finish_update", updateId: state.updateId, version, at: snapshotDate(v) },
+      { type: "finishUpdate", updateId: state.updateId, version, at: snapshotDate(v) },
     ],
     next: { name: "start" },
     scheduleS: 0,
@@ -642,7 +642,7 @@ function handleDrivingOnline(
 
   if (isDriving(v)) {
     return {
-      effects: [{ type: "insert_position", driveId: state.driveId, attrs: createPosition(v) }],
+      effects: [{ type: "addPosition", driveId: state.driveId, attrs: createPosition(v) }],
       next: state,
       scheduleS: INTERVALS.driving,
       resetLastUsed: true,
@@ -652,8 +652,8 @@ function handleDrivingOnline(
   if (isParked(v)) {
     return {
       effects: [
-        { type: "insert_position", driveId: state.driveId, attrs: createPosition(v) },
-        { type: "close_drive", driveId: state.driveId },
+        { type: "addPosition", driveId: state.driveId, attrs: createPosition(v) },
+        { type: "closeDrive", driveId: state.driveId },
         { type: "log", level: "info", message: "Driving / Ended" },
       ],
       next: { name: "start" },
@@ -691,10 +691,10 @@ function handleDriveBackOnline(
   ];
 
   if (gainedRange && offlineMin >= 5) {
-    if (state.driveId !== null) effects.push({ type: "close_drive", driveId: state.driveId, seenAt: nowAt });
+    if (state.driveId !== null) effects.push({ type: "closeDrive", driveId: state.driveId, seenAt: nowAt });
     if (last) {
       effects.push({
-        type: "synthesize_charging_process",
+        type: "reconstructCharge",
         position: createPosition(last),
         charges: [createCharge(last), createCharge(v)],
       });
@@ -704,7 +704,7 @@ function handleDriveBackOnline(
   }
 
   if (!gainedRange && offlineMin >= DRIVE_TIMEOUT_MIN) {
-    if (state.driveId !== null) effects.push({ type: "close_drive", driveId: state.driveId, seenAt: nowAt });
+    if (state.driveId !== null) effects.push({ type: "closeDrive", driveId: state.driveId, seenAt: nowAt });
     return { effects, next: { name: "start" }, scheduleS: 0, redispatch: true, resetLastUsed: true };
   }
 
@@ -752,7 +752,7 @@ export function resolvePendingId(state: FsmState, id: number): FsmState {
     case "driving":
       return state.driveId === PENDING_ID ? { ...state, driveId: id } : state;
     case "charging":
-      return state.cprocId === PENDING_ID ? { ...state, cprocId: id } : state;
+      return state.sessionId === PENDING_ID ? { ...state, sessionId: id } : state;
     case "updating":
       return state.updateId === PENDING_ID ? { ...state, updateId: id } : state;
     default:

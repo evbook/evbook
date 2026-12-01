@@ -78,10 +78,10 @@ describe.each(POLICIES)("applyDecision ($name)", ({ spans }) => {
     const v = charging({ at: T0 });
     const decision: Decision = {
       effects: [
-        { type: "open_charging_process", at: T0, position: createPosition(v), quietAt: T0 - 60_000 },
-        { type: "insert_charge", cprocId: PENDING_ID, attrs: createCharge(v) },
+        { type: "openCharge", at: T0, position: createPosition(v), quietAt: T0 - 60_000 },
+        { type: "addChargeSample", sessionId: PENDING_ID, attrs: createCharge(v) },
       ],
-      next: { name: "charging", cprocId: PENDING_ID },
+      next: { name: "charging", sessionId: PENDING_ID },
       scheduleS: 10,
     };
 
@@ -90,7 +90,7 @@ describe.each(POLICIES)("applyDecision ($name)", ({ spans }) => {
     expect(calls.map(([name]) => name)).toEqual(["openChargingProcess"]);
     expect(calls[0]![4]).toEqual(createCharge(v));
     expect(openedId).toBe(101);
-    expect(next.state).toEqual({ name: "charging", cprocId: 101 });
+    expect(next.state).toEqual({ name: "charging", sessionId: 101 });
   });
 
   it("writes the positions taken before any other effect, and gives them the drive it opened", async () => {
@@ -99,9 +99,9 @@ describe.each(POLICIES)("applyDecision ($name)", ({ spans }) => {
     const v = driving({ at: T0 });
     const decision: Decision = {
       effects: [
-        { type: "open_drive", at: T0, attrs: createPosition(v), quietAt: null },
-        { type: "insert_position", driveId: PENDING_ID, attrs: createPosition(v) },
-        { type: "update_car", attrs: identify(v) },
+        { type: "openDrive", at: T0, attrs: createPosition(v), quietAt: null },
+        { type: "addPosition", driveId: PENDING_ID, attrs: createPosition(v) },
+        { type: "saveCar", attrs: identify(v) },
       ],
       next: { name: "driving", sub: { kind: "available" }, driveId: PENDING_ID },
       scheduleS: 2,
@@ -143,9 +143,9 @@ describe("the write policies", () => {
   const v = driving({ at: T0 });
   const decision: Decision = {
     effects: [
-      { type: "close_drive", driveId: 7, seenAt: T0 },
-      { type: "open_drive", at: T0, attrs: createPosition(v), quietAt: T0 - 30_000 },
-      { type: "complete_charging_process", cprocId: 9, seenAt: T0 },
+      { type: "closeDrive", driveId: 7, seenAt: T0 },
+      { type: "openDrive", at: T0, attrs: createPosition(v), quietAt: T0 - 30_000 },
+      { type: "closeCharge", sessionId: 9, seenAt: T0 },
     ],
     next: { name: "driving", sub: { kind: "available" }, driveId: PENDING_ID },
     scheduleS: 2,

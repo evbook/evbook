@@ -495,18 +495,18 @@ export class Repo {
     return id;
   }
 
-  async insertCharges(cprocId: number, rows: ChargeAttrs[]): Promise<void> {
+  async insertCharges(sessionId: number, rows: ChargeAttrs[]): Promise<void> {
     if (rows.length === 0) return;
     const columns = ["charging_process_id", ...CHARGE_COLUMNS];
     const sql = `INSERT INTO charges (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
     await this.db.batch(
-      rows.map((attrs) => this.db.prepare(sql).bind(cprocId, ...CHARGE_COLUMNS.map((c) => bind(attrs[c])))),
+      rows.map((attrs) => this.db.prepare(sql).bind(sessionId, ...CHARGE_COLUMNS.map((c) => bind(attrs[c])))),
     );
   }
 
   /** Aggregate a charging session, derive energy and cost, then refresh efficiency. */
   async completeChargingProcess(
-    cprocId: number,
+    sessionId: number,
     seenAt?: number,
     /** False when the caller changes the session's span after and prices it then. */
     price = true,
@@ -517,7 +517,7 @@ export class Repo {
           "charge_energy_added, fast_charger_type, battery_level, ideal_battery_range_km, " +
           "rated_battery_range_km, outside_temp FROM charges WHERE charging_process_id = ? ORDER BY date_at",
       )
-      .bind(cprocId)
+      .bind(sessionId)
       .all<
         ChargeSample & {
           battery_level: number | null;
@@ -531,7 +531,7 @@ export class Repo {
     if (rows.length === 0) {
       await this.db
         .prepare("UPDATE charging_processes SET end_date_at = ? WHERE id = ?")
-        .bind(Date.now(), cprocId)
+        .bind(Date.now(), sessionId)
         .run();
       return { energyAdded: null, durationMin: null };
     }
@@ -544,15 +544,15 @@ export class Repo {
     const temps = rows.map((r) => r.outside_temp).filter((t): t is number => t != null);
     const outsideTempAvg = temps.length ? temps.reduce((a, b) => a + b, 0) / temps.length : null;
 
-    const cproc = await this.db
+    const session = await this.db
       .prepare("SELECT start_after_at, end_before_at FROM charging_processes WHERE id = ?")
-      .bind(cprocId)
+      .bind(sessionId)
       .first<{ start_after_at: number | null; end_before_at: number | null }>();
-    const endBefore = seenAt != null && seenAt > last.date_at ? seenAt : (cproc?.end_before_at ?? null);
+    const endBefore = seenAt != null && seenAt > last.date_at ? seenAt : (session?.end_before_at ?? null);
     // The start is a span only if the session was already under way at the
     // first sample; one that had added nothing yet began then.
     const startedUnseen = (first.charge_energy_added ?? 0) >= MIN_UNSEEN_KWH;
-    const startAfter = startedUnseen ? (cproc?.start_after_at ?? null) : null;
+    const startAfter = startedUnseen ? (session?.start_after_at ?? null) : null;
     await this.db
       .prepare(
         "UPDATE charging_processes SET end_date_at = ?, charge_energy_added = ?, charge_energy_used = ?, " +
@@ -576,13 +576,13 @@ export class Repo {
         endBefore,
         startAfter,
         startAfter,
-        cprocId,
+        sessionId,
       )
       .run();
 
     // The place's tariff over what was just aggregated; a cost the owner typed
     // in, or one kept from before tariffs, is left as it is (db/pricing.ts).
-    if (price) await repriceCharge(this.db, cprocId);
+    if (price) await repriceCharge(this.db, sessionId);
     await this.recalculateEfficiency();
     return { energyAdded, durationMin };
   }
@@ -595,12 +595,12 @@ export class Repo {
    * duration — the two samples bracket the outage, not the charge.
    */
   async synthesizeChargingProcess(position: PositionAttrs, charges: ChargeAttrs[], at: number): Promise<void> {
-    const cprocId = await this.openChargingProcess(at, position);
+    const sessionId = await this.openChargingProcess(at, position);
     // Marked before completing, so the efficiency recalculation there skips it.
-    await this.db.prepare("UPDATE charging_processes SET reconstructed = 1 WHERE id = ?").bind(cprocId).run();
-    await this.insertCharges(cprocId, charges);
+    await this.db.prepare("UPDATE charging_processes SET reconstructed = 1 WHERE id = ?").bind(sessionId).run();
+    await this.insertCharges(sessionId, charges);
     // Priced once, below, once its span is the outage's.
-    await this.completeChargingProcess(cprocId, undefined, false);
+    await this.completeChargingProcess(sessionId, undefined, false);
     const times = charges.map((c) => c.date_at);
     const after = Math.min(at, ...times);
     const before = Math.max(at, ...times);
@@ -610,11 +610,11 @@ export class Repo {
           "start_date_at = ?1, end_date_at = ?2, start_after_at = ?1, start_before_at = ?2, " +
           "end_after_at = ?1, end_before_at = ?2 WHERE id = ?3",
       )
-      .bind(after, before, cprocId)
+      .bind(after, before, sessionId)
       .run();
     // Priced again now that it is known to be reconstructed: its span is the
     // whole outage, and its energy only what the samples bracket.
-    await repriceCharge(this.db, cprocId);
+    await repriceCharge(this.db, sessionId);
   }
 
   /**

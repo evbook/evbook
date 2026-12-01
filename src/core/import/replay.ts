@@ -155,10 +155,10 @@ export async function replay(
     log: () => {},
     written: (effect, result) => {
       switch (effect.type) {
-        case "start_state":
+        case "recordState":
           counters.states++;
           break;
-        case "close_drive": {
+        case "closeDrive": {
           const closed = result as Awaited<ReturnType<Repo["closeDrive"]>>;
           if (closed.deleted) counters.drivesDiscarded++;
           else {
@@ -167,17 +167,17 @@ export async function replay(
           }
           break;
         }
-        case "open_charging_process":
+        case "openCharge":
           counters.chargingProcesses++;
           counters.positions++; // the session's own position row
           break;
-        case "insert_charge":
+        case "addChargeSample":
           counters.charges++;
           break;
-        case "complete_charging_process":
+        case "closeCharge":
           counters.energyAddedKwh += (result as Awaited<ReturnType<Repo["completeChargingProcess"]>>).energyAdded ?? 0;
           break;
-        case "synthesize_charging_process":
+        case "reconstructCharge":
           counters.chargingProcesses++;
           counters.charges += effect.charges.length;
           counters.positions++;

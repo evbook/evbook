@@ -29,7 +29,7 @@
  *   position 12-17 serial number
  *
  * Nothing here is authoritative: a real Tesla account overwrites `cars.model`
- * and friends on the next `update_car`, and the battery chemistry is a starting
+ * and friends the next time the car is read, and the battery chemistry is a starting
  * value the owner can override. Position 7 in particular is known to be
  * reliable on China-built cars and occasionally wrong elsewhere.
  */

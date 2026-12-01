@@ -251,7 +251,7 @@ describe("VehicleDO polling loop", () => {
     await alarmNow();
     expect(await fsmState()).toBe("online");
 
-    const cproc = await env.DB.prepare(
+    const session = await env.DB.prepare(
       "SELECT charge_energy_added, start_battery_level, end_battery_level, duration_min FROM charging_processes",
     ).first<{
       charge_energy_added: number;
@@ -259,10 +259,10 @@ describe("VehicleDO polling loop", () => {
       end_battery_level: number;
       duration_min: number;
     }>();
-    expect(cproc).not.toBeNull();
-    expect(cproc!.charge_energy_added).toBeCloseTo(10, 2);
-    expect(cproc!.start_battery_level).toBe(50);
-    expect(cproc!.end_battery_level).toBe(70);
+    expect(session).not.toBeNull();
+    expect(session!.charge_energy_added).toBeCloseTo(10, 2);
+    expect(session!.start_battery_level).toBe(50);
+    expect(session!.end_battery_level).toBe(70);
   });
 
   it("polls faster while driving than while parked", async () => {

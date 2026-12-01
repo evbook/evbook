@@ -112,7 +112,7 @@ async function seedSparseCharge(carId: number, startAt: number, kwh = 30): Promi
   )
     .bind(carId, startAt)
     .first<{ id: number }>();
-  const cproc = await env.DB.prepare(
+  const session = await env.DB.prepare(
     "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, charge_energy_added, charge_energy_used, " +
       "duration_min, start_battery_level, end_battery_level, position_id) VALUES (?, ?, ?, ?, ?, 240, 30, 80, ?) RETURNING id",
   )
@@ -123,10 +123,10 @@ async function seedSparseCharge(carId: number, startAt: number, kwh = 30): Promi
       "INSERT INTO charges (charging_process_id, date_at, charge_energy_added, charger_power, ideal_battery_range_km, " +
         "fast_charger_present) VALUES (?, ?, 0, 11, 300, 0)",
     )
-      .bind(cproc!.id, at)
+      .bind(session!.id, at)
       .run();
   }
-  return cproc!.id;
+  return session!.id;
 }
 
 async function costOf(id: number) {

@@ -50,11 +50,7 @@ function run(initial: FsmData, event: FsmEvent, now = T0): { state: FsmState; ef
     effects.push(...last.effects);
     let next = last.next;
     // The executor substitutes real row ids; use a stable fake id in tests.
-    if (
-      last.effects.some(
-        (e) => e.type === "open_drive" || e.type === "open_charging_process" || e.type === "open_update",
-      )
-    ) {
+    if (last.effects.some((e) => e.type === "openDrive" || e.type === "openCharge" || e.type === "openUpdate")) {
       next = JSON.parse(JSON.stringify(next).replaceAll(String(PENDING_ID), "99")) as FsmState;
     }
     current = {
@@ -72,15 +68,13 @@ describe("cold start", () => {
   it("opens an asleep state row and polls again shortly", () => {
     const decision = handle(data({ name: "start" }), { type: "probe", state: "asleep" }, SETTINGS, T0);
     expect(decision.next).toEqual({ name: "asleep" });
-    expect(effectTypes(decision)).toContain("start_state");
+    expect(effectTypes(decision)).toContain("recordState");
     expect(decision.scheduleS).toBe(INTERVALS.fallback);
   });
 
   it("identifies the car and records a position when it is awake", () => {
     const { state, effects } = run(data({ name: "start" }), { type: "vehicle_data", data: parked() });
-    expect(effects.map((e) => e.type)).toEqual(
-      expect.arrayContaining(["update_car", "start_state", "insert_position"]),
-    );
+    expect(effects.map((e) => e.type)).toEqual(expect.arrayContaining(["saveCar", "recordState", "addPosition"]));
     // Redispatch lands in online and immediately evaluates sleep.
     expect(state.name).toBe("online");
   });
@@ -126,7 +120,7 @@ describe("asleep and offline", () => {
 describe("drive lifecycle", () => {
   it("opens a drive when the car shifts into gear", () => {
     const decision = handle(data({ name: "online" }), { type: "vehicle_data", data: driving() }, SETTINGS, T0);
-    expect(effectTypes(decision)).toEqual(["log", "open_drive", "insert_position"]);
+    expect(effectTypes(decision)).toEqual(["log", "openDrive", "addPosition"]);
     expect(decision.next).toEqual({ name: "driving", sub: { kind: "available" }, driveId: PENDING_ID });
     expect(decision.scheduleS).toBe(INTERVALS.driving);
   });
@@ -138,7 +132,7 @@ describe("drive lifecycle", () => {
       SETTINGS,
       T0,
     );
-    expect(effectTypes(decision)).toEqual(["insert_position"]);
+    expect(effectTypes(decision)).toEqual(["addPosition"]);
     expect(decision.next).toEqual({ name: "driving", sub: { kind: "available" }, driveId: 7 });
     expect(decision.resetLastUsed).toBe(true);
   });
@@ -148,7 +142,7 @@ describe("drive lifecycle", () => {
       type: "vehicle_data",
       data: parked({ odometer: 10_050 }),
     });
-    expect(effects.map((e) => e.type)).toEqual(expect.arrayContaining(["insert_position", "close_drive"]));
+    expect(effects.map((e) => e.type)).toEqual(expect.arrayContaining(["addPosition", "closeDrive"]));
     expect(state.name).toBe("online");
   });
 
@@ -160,7 +154,7 @@ describe("drive lifecycle", () => {
       T0,
     );
     const effect = decision.effects[0];
-    if (effect?.type !== "insert_position") throw new Error("expected a position insert");
+    if (effect?.type !== "addPosition") throw new Error("expected a position insert");
     expect(effect.attrs.speed).toBe(100); // 62 mph -> 100 km/h
     expect(effect.attrs.odometer).toBeCloseTo(160.934, 2);
   });
@@ -191,7 +185,7 @@ describe("drive offline ladder", () => {
     const state: FsmState = { name: "driving", sub: { kind: "offline" }, driveId: 7 };
     const now = T0 + (DRIVE_TIMEOUT_MIN + 1) * 60_000;
     const decision = handle(data(state, { lastResponse: last }), { type: "probe", state: "offline" }, SETTINGS, now);
-    expect(effectTypes(decision)).toContain("close_drive");
+    expect(effectTypes(decision)).toContain("closeDrive");
     expect(decision.next).toEqual({ name: "driving", sub: { kind: "offline" }, driveId: null });
   });
 
@@ -204,7 +198,7 @@ describe("drive offline ladder", () => {
       SETTINGS,
       T0 + 5 * 60_000,
     );
-    expect(effectTypes(decision)).not.toContain("close_drive");
+    expect(effectTypes(decision)).not.toContain("closeDrive");
   });
 
   it("synthesizes a charge session when range was gained while offline", () => {
@@ -216,8 +210,8 @@ describe("drive offline ladder", () => {
       T0 + 30 * 60_000,
     );
     const types = effects.map((e) => e.type);
-    expect(types).toContain("close_drive");
-    expect(types).toContain("synthesize_charging_process");
+    expect(types).toContain("closeDrive");
+    expect(types).toContain("reconstructCharge");
   });
 
   it("does not synthesize a charge for a small range change", () => {
@@ -228,7 +222,7 @@ describe("drive offline ladder", () => {
       { type: "vehicle_data", data: back },
       T0 + 6 * 60_000,
     );
-    expect(effects.map((e) => e.type)).not.toContain("synthesize_charging_process");
+    expect(effects.map((e) => e.type)).not.toContain("reconstructCharge");
   });
 
   it("closes the drive if the car fell asleep mid-drive", () => {
@@ -238,7 +232,7 @@ describe("drive offline ladder", () => {
       SETTINGS,
       T0,
     );
-    expect(effectTypes(decision)).toContain("close_drive");
+    expect(effectTypes(decision)).toContain("closeDrive");
     expect(decision.next).toEqual({ name: "start" });
   });
 });
@@ -246,8 +240,8 @@ describe("drive offline ladder", () => {
 describe("charge lifecycle", () => {
   it("opens a charging process and records the first sample", () => {
     const decision = handle(data({ name: "online" }), { type: "vehicle_data", data: charging() }, SETTINGS, T0);
-    expect(effectTypes(decision)).toEqual(["log", "open_charging_process", "insert_charge"]);
-    expect(decision.next).toEqual({ name: "charging", cprocId: PENDING_ID });
+    expect(effectTypes(decision)).toEqual(["log", "openCharge", "addChargeSample"]);
+    expect(decision.next).toEqual({ name: "charging", sessionId: PENDING_ID });
     expect(decision.scheduleS).toBe(INTERVALS.charging);
   });
 
@@ -261,35 +255,40 @@ describe("charge lifecycle", () => {
 
   it("appends samples while charging continues", () => {
     const decision = handle(
-      data({ name: "charging", cprocId: 3 }),
+      data({ name: "charging", sessionId: 3 }),
       { type: "vehicle_data", data: charging({ chargeEnergyAdded: 5.5 }) },
       SETTINGS,
       T0,
     );
-    expect(effectTypes(decision)).toEqual(["insert_charge"]);
-    expect(decision.next).toEqual({ name: "charging", cprocId: 3 });
+    expect(effectTypes(decision)).toEqual(["addChargeSample"]);
+    expect(decision.next).toEqual({ name: "charging", sessionId: 3 });
   });
 
   it("completes the session when charging stops", () => {
-    const { state, effects } = run(data({ name: "charging", cprocId: 3 }), {
+    const { state, effects } = run(data({ name: "charging", sessionId: 3 }), {
       type: "vehicle_data",
       data: parked({ chargingState: "Complete" }),
     });
     expect(effects.map((e) => e.type)).toEqual(
-      expect.arrayContaining(["insert_position", "insert_charge", "complete_charging_process"]),
+      expect.arrayContaining(["addPosition", "addChargeSample", "closeCharge"]),
     );
     expect(state.name).toBe("online");
   });
 
   it("completes the session if the car falls asleep while plugged in", () => {
-    const decision = handle(data({ name: "charging", cprocId: 3 }), { type: "probe", state: "asleep" }, SETTINGS, T0);
-    expect(effectTypes(decision)).toContain("complete_charging_process");
+    const decision = handle(data({ name: "charging", sessionId: 3 }), { type: "probe", state: "asleep" }, SETTINGS, T0);
+    expect(effectTypes(decision)).toContain("closeCharge");
   });
 
   it("waits rather than closing the session when the car goes offline", () => {
-    const decision = handle(data({ name: "charging", cprocId: 3 }), { type: "probe", state: "offline" }, SETTINGS, T0);
-    expect(effectTypes(decision)).not.toContain("complete_charging_process");
-    expect(decision.next).toEqual({ name: "charging", cprocId: 3 });
+    const decision = handle(
+      data({ name: "charging", sessionId: 3 }),
+      { type: "probe", state: "offline" },
+      SETTINGS,
+      T0,
+    );
+    expect(effectTypes(decision)).not.toContain("closeCharge");
+    expect(decision.next).toEqual({ name: "charging", sessionId: 3 });
   });
 });
 
@@ -307,7 +306,7 @@ describe("sleep preservation", () => {
     const decision = handle(data({ name: "online" }), { type: "vehicle_data", data: parked() }, SETTINGS, idle(16));
     expect(decision.next).toEqual({ name: "suspended", prev: { name: "online" } });
     expect(decision.scheduleS).toBe(SETTINGS.suspend_min * 60);
-    expect(effectTypes(decision)).toContain("insert_position");
+    expect(effectTypes(decision)).toContain("addPosition");
   });
 
   it("stays suspended while the car is still awake", () => {
@@ -368,14 +367,14 @@ describe("sleep preservation", () => {
 
   it("blocks sleep while an update is downloading but not once complete", () => {
     expect(canFallAsleep(parked({ updateStatus: "downloading", downloadPerc: 40 }), SETTINGS)).toBe(
-      "downloading_update",
+      "downloadingUpdate",
     );
     expect(canFallAsleep(parked({ updateStatus: "downloading", downloadPerc: 100 }), SETTINGS)).toBeNull();
   });
 
   it("checks blockers in a fixed order", () => {
     const both = parked({ isUserPresent: true, sentryMode: true });
-    expect(canFallAsleep(both, SETTINGS)).toBe("user_present");
+    expect(canFallAsleep(both, SETTINGS)).toBe("userPresent");
   });
 });
 
@@ -387,7 +386,7 @@ describe("software updates", () => {
       SETTINGS,
       T0,
     );
-    expect(effectTypes(decision)).toContain("open_update");
+    expect(effectTypes(decision)).toContain("openUpdate");
     expect(decision.next).toEqual({ name: "updating", updateId: PENDING_ID });
   });
 
@@ -407,7 +406,7 @@ describe("software updates", () => {
       type: "vehicle_data",
       data: parked({ updateStatus: "", carVersion: "2024.20.1 xyz" }),
     });
-    const finish = effects.find((e) => e.type === "finish_update");
+    const finish = effects.find((e) => e.type === "finishUpdate");
     expect(finish).toMatchObject({ updateId: 4, version: "2024.20.1 xyz" });
   });
 
@@ -416,7 +415,7 @@ describe("software updates", () => {
       type: "vehicle_data",
       data: parked({ updateStatus: "available" }),
     });
-    expect(effects.map((e) => e.type)).toContain("cancel_update");
+    expect(effects.map((e) => e.type)).toContain("cancelUpdate");
   });
 });
 
@@ -494,9 +493,9 @@ describe("what bounds a start", () => {
   it("hands the quiet reading to the drive and the charge it opens", () => {
     const quiet = { notDrivingAt: T0 - 90_000, notChargingAt: T0 - 30_000 };
     const drive = handle(data({ name: "online" }, quiet), { type: "vehicle_data", data: driving() }, SETTINGS, T0);
-    expect(drive.effects.find((e) => e.type === "open_drive")).toMatchObject({ quietAt: T0 - 90_000 });
+    expect(drive.effects.find((e) => e.type === "openDrive")).toMatchObject({ quietAt: T0 - 90_000 });
     const charge = handle(data({ name: "online" }, quiet), { type: "vehicle_data", data: charging() }, SETTINGS, T0);
-    expect(charge.effects.find((e) => e.type === "open_charging_process")).toMatchObject({ quietAt: T0 - 30_000 });
+    expect(charge.effects.find((e) => e.type === "openCharge")).toMatchObject({ quietAt: T0 - 30_000 });
   });
 
   it("bounds the end of a drive the car fell asleep during", () => {
@@ -506,6 +505,6 @@ describe("what bounds a start", () => {
       SETTINGS,
       T0,
     );
-    expect(decision.effects.find((e) => e.type === "close_drive")).toMatchObject({ driveId: 7, seenAt: T0 });
+    expect(decision.effects.find((e) => e.type === "closeDrive")).toMatchObject({ driveId: 7, seenAt: T0 });
   });
 });

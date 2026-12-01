@@ -103,7 +103,7 @@ async function executeEffects(
 
   for (let i = 0; i < effects.length; i++) {
     const effect = effects[i]!;
-    if (effect.type === "insert_position") {
+    if (effect.type === "addPosition") {
       const driveId = effect.driveId === PENDING_ID ? openedId : effect.driveId;
       await policy.position({ driveId, attrs: effect.attrs });
       continue;
@@ -113,27 +113,28 @@ async function executeEffects(
     await policy.flush();
 
     switch (effect.type) {
-      case "start_state":
+      case "recordState":
         done(effect, await sink.startState(effect.state, effect.at));
         break;
-      case "update_car":
+      case "saveCar":
         done(effect, await sink.updateCar(effect.attrs));
         break;
-      case "open_drive":
+      case "openDrive":
         openedId = policy.spans
           ? await sink.openDrive(effect.at, effect.attrs, effect.quietAt)
           : await sink.openDrive(effect.at);
         done(effect, openedId);
         break;
-      case "close_drive":
+      case "closeDrive":
         done(effect, await sink.closeDrive(effect.driveId, policy.spans ? effect.seenAt : undefined));
         break;
-      case "open_charging_process": {
+      case "openCharge": {
         // The session's first sample goes in with it, in one batch: a sample
         // that failed on its own would leave a session the next poll opens
         // again (Repo.openChargingProcess).
         const following = effects[i + 1];
-        const first = following?.type === "insert_charge" && following.cprocId === PENDING_ID ? following : undefined;
+        const first =
+          following?.type === "addChargeSample" && following.sessionId === PENDING_ID ? following : undefined;
         openedId = await sink.openChargingProcess(
           effect.at,
           effect.position,
@@ -147,25 +148,25 @@ async function executeEffects(
         }
         break;
       }
-      case "insert_charge": {
-        const cprocId = effect.cprocId === PENDING_ID ? openedId : effect.cprocId;
-        if (cprocId !== null) done(effect, await sink.insertCharges(cprocId, [effect.attrs]));
+      case "addChargeSample": {
+        const sessionId = effect.sessionId === PENDING_ID ? openedId : effect.sessionId;
+        if (sessionId !== null) done(effect, await sink.insertCharges(sessionId, [effect.attrs]));
         break;
       }
-      case "complete_charging_process":
-        done(effect, await sink.completeChargingProcess(effect.cprocId, policy.spans ? effect.seenAt : undefined));
+      case "closeCharge":
+        done(effect, await sink.completeChargingProcess(effect.sessionId, policy.spans ? effect.seenAt : undefined));
         break;
-      case "open_update":
+      case "openUpdate":
         openedId = await sink.openUpdate(effect.at);
         done(effect, openedId);
         break;
-      case "finish_update":
+      case "finishUpdate":
         done(effect, await sink.finishUpdate(effect.updateId, effect.version, effect.at));
         break;
-      case "cancel_update":
+      case "cancelUpdate":
         done(effect, await sink.cancelUpdate(effect.updateId));
         break;
-      case "synthesize_charging_process": {
+      case "reconstructCharge": {
         const at = current.lastResponse ? snapshotDate(current.lastResponse) : now;
         done(effect, await sink.synthesizeChargingProcess(effect.position, effect.charges, at));
         break;

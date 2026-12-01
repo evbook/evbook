@@ -186,7 +186,7 @@ export async function seedCharge(
           .bind(carId, startAt, opts.lat ?? 52.52, opts.lng ?? 13.405)
           .first<{ id: number }>();
 
-  const cproc = await env.DB.prepare(
+  const session = await env.DB.prepare(
     "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, charge_energy_added, charge_energy_used, " +
       "duration_min, start_battery_level, end_battery_level, start_rated_range_km, end_rated_range_km, position_id, " +
       "geofence_id) VALUES (?, ?, ?, ?, ?, 30, 50, 75, 200, 280, ?, ?) RETURNING id",
@@ -212,7 +212,7 @@ export async function seedCharge(
         "fast_charger_present, battery_temp_min, battery_temp_max) VALUES (?, ?, ?, ?, ?, 230, 16, ?, ?, ?, ?, ?, ?)",
     )
       .bind(
-        cproc!.id,
+        session!.id,
         startAt + i * 60_000,
         50 + i * 5,
         (energy / 4) * i,
@@ -227,7 +227,7 @@ export async function seedCharge(
       )
       .run();
   }
-  return cproc!.id;
+  return session!.id;
 }
 
 /**
@@ -270,7 +270,7 @@ export async function seedComparableCharge(
   carId: number,
   opts: { at: number; energy: number; durationMin: number; costCents: number | null },
 ): Promise<number> {
-  const cproc = await env.DB.prepare(
+  const session = await env.DB.prepare(
     "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, charge_energy_added, charge_energy_used, " +
       "duration_min, start_battery_level, end_battery_level, cost_cents) VALUES (?, ?, ?, ?, ?, ?, 30, 80, ?) RETURNING id",
   )
@@ -288,7 +288,7 @@ export async function seedComparableCharge(
     "INSERT INTO charges (charging_process_id, date_at, charge_energy_added, charger_power, charger_phases, ideal_battery_range_km) " +
       "VALUES (?, ?, ?, 11, 3, 200)",
   )
-    .bind(cproc!.id, opts.at, opts.energy)
+    .bind(session!.id, opts.at, opts.energy)
     .run();
-  return cproc!.id;
+  return session!.id;
 }
