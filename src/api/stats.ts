@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
 import { queryNumber, routeId } from "./query";
-import { COUNTED_TABLES, dataHealth } from "../db/queries/dataHealth";
+import { COUNTED_TABLES, type CountedTable, carRows, dataHealth } from "../db/queries/dataHealth";
 import { batteryHealth, chargeLevel, vampireDrain } from "../db/queries/stats/battery";
 import { chargingStats } from "../db/queries/stats/charging";
 import { driveStats, efficiencyStats, odometerSeries } from "../db/queries/stats/drives";
@@ -82,6 +82,7 @@ function parseKinds(raw: string | undefined): TimelineEventKind[] | null {
  * a table that could be counted but not exported would render a dead link.
  */
 const EXPORTABLE = new Set<string>(COUNTED_TABLES);
+const isExportable = (table: string): table is CountedTable => EXPORTABLE.has(table);
 
 export const statsRoutes = new Hono<{ Bindings: AppEnv }>()
   .get("/stats", async (c) => {
@@ -304,14 +305,21 @@ export const statsRoutes = new Hono<{ Bindings: AppEnv }>()
     return c.json(await dataHealth(c.env.DB, parsed.data.carId));
   })
 
-  /** Raw table export so the data is never trapped in this app. */
+  /**
+   * Raw table export so the data is never trapped in this app. One car's rows
+   * with `?carId=`, which is what the app asks for; the whole table without.
+   */
   .get("/export/:table", async (c) => {
     const table = c.req.param("table").replace(/\.csv$/, "");
-    if (!EXPORTABLE.has(table)) return c.json({ error: "unknown_table" }, 404);
-    return new Response(exportStream(c.env.DB, table), {
+    if (!isExportable(table)) return c.json({ error: "unknown_table" }, 404);
+    const parsed = z.object({ carId: queryNumber(z.number().int().positive()).optional() }).safeParse(c.req.query());
+    if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
+    const { carId } = parsed.data;
+    const name = carId === undefined ? `evbook-${table}` : `evbook-car${carId}-${table}`;
+    return new Response(exportStream(c.env.DB, table, carId), {
       headers: {
         "content-type": "text/csv; charset=utf-8",
-        "content-disposition": `attachment; filename="evbook-${table}.csv"`,
+        "content-disposition": `attachment; filename="${name}.csv"`,
       },
     });
   });
@@ -324,15 +332,16 @@ const EXPORT_PAGE = 5_000;
  * cut a real `positions` or `charges` table short without a word, and in no
  * particular order; holding it all in memory would not fit a Worker either.
  */
-function exportStream(db: SqlDatabase, table: string): ReadableStream<Uint8Array> {
+function exportStream(db: SqlDatabase, table: CountedTable, carId?: number): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   let after = 0;
   let columns: string[] | null = null;
+  const forCar = carId === undefined ? null : carRows(table);
   return new ReadableStream({
     async pull(controller) {
       const page = await db
-        .prepare(`SELECT * FROM ${table} WHERE id > ? ORDER BY id LIMIT ?`)
-        .bind(after, EXPORT_PAGE)
+        .prepare(`SELECT * FROM ${table} WHERE id > ?1${forCar === null ? "" : ` AND ${forCar}`} ORDER BY id LIMIT ?2`)
+        .bind(...(forCar === null ? [after, EXPORT_PAGE] : [after, EXPORT_PAGE, carId]))
         .all<Record<string, unknown> & { id: number }>();
       const rows = page.results;
       if (rows.length > 0) {

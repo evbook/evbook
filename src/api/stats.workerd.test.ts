@@ -2018,6 +2018,81 @@ describe("CSV export", () => {
     const cookie = await login();
     expect((await authed(cookie, "/api/v1/export/sqlite_master")).status).toBe(404);
   });
+
+  describe("one car", () => {
+    const OTHER = CAR_ID + 1;
+
+    /** A second car with a drive, a charge and an address of its own. */
+    async function addOtherCar() {
+      await env.DB.prepare("INSERT INTO cars (id, vin, inserted_at, updated_at) VALUES (?, 'OTHER', 0, 0)").bind(OTHER).run();
+      const address = await env.DB.prepare(
+        "INSERT INTO addresses (display_name, latitude, longitude, inserted_at, updated_at) VALUES ('Elsewhere', 1, 2, 0, 0) RETURNING id",
+      ).first<{ id: number }>();
+      await env.DB.prepare(
+        "INSERT INTO drives (car_id, start_date_at, end_date_at, start_address_id) VALUES (?, 1, 2, ?)",
+      )
+        .bind(OTHER, address!.id)
+        .run();
+      await env.DB.prepare("INSERT INTO positions (car_id, date_at) VALUES (?, 1)").bind(OTHER).run();
+      const cp = await env.DB.prepare(
+        "INSERT INTO charging_processes (car_id, start_date_at, end_date_at) VALUES (?, 1, 2) RETURNING id",
+      )
+        .bind(OTHER)
+        .first<{ id: number }>();
+      await env.DB.prepare("INSERT INTO charges (charging_process_id, date_at) VALUES (?, 1)").bind(cp!.id).run();
+      return address!.id;
+    }
+
+    const rowsOf = async (cookie: string, path: string) =>
+      (await (await authed(cookie, path)).text()).split("\n").length - 1;
+
+    it("hands over only that car's rows, and says so in the file name", async () => {
+      const cookie = await login();
+      await addDrive(berlin(2026, 6, 10), 100);
+      await addCharge(berlin(2026, 6, 11), 20, 600);
+      await addOtherCar();
+
+      const res = await authed(cookie, `/api/v1/export/positions.csv?carId=${CAR_ID}`);
+      expect(res.headers.get("content-disposition")).toContain(`evbook-car${CAR_ID}-positions.csv`);
+      expect((await res.text()).split("\n")).toHaveLength(4);
+
+      expect(await rowsOf(cookie, `/api/v1/export/cars.csv?carId=${CAR_ID}`)).toBe(1);
+      expect(await rowsOf(cookie, `/api/v1/export/drives.csv?carId=${CAR_ID}`)).toBe(1);
+      expect(await rowsOf(cookie, `/api/v1/export/charges.csv?carId=${CAR_ID}`)).toBe(1);
+      expect(await rowsOf(cookie, `/api/v1/export/charges.csv?carId=${OTHER}`)).toBe(1);
+      // Without a car, still the whole table.
+      expect(await rowsOf(cookie, "/api/v1/export/drives.csv")).toBe(2);
+    });
+
+    it("keeps the addresses the car used and every place", async () => {
+      const cookie = await login();
+      await addOtherCar();
+      await env.DB.prepare(
+        "INSERT INTO geofences (name, latitude, longitude, radius, inserted_at, updated_at) VALUES ('Home', 1, 2, 50, 0, 0)",
+      ).run();
+
+      expect(await rowsOf(cookie, `/api/v1/export/addresses.csv?carId=${OTHER}`)).toBe(1);
+      expect(await rowsOf(cookie, `/api/v1/export/addresses.csv?carId=${CAR_ID}`)).toBe(0);
+      expect(await rowsOf(cookie, `/api/v1/export/geofences.csv?carId=${CAR_ID}`)).toBe(1);
+    });
+
+    it("counts what the export for that car would hand over", async () => {
+      const cookie = await login();
+      await addDrive(berlin(2026, 6, 10), 100);
+      await addOtherCar();
+
+      const body = (await (await authed(cookie, `/api/v1/data-health?carId=${OTHER}`)).json()) as DataHealthDto;
+      for (const { table, rows } of body.tables) {
+        expect(await rowsOf(cookie, `/api/v1/export/${table}.csv?carId=${OTHER}`), table).toBe(rows);
+      }
+    });
+
+    it("refuses a car that is not a number", async () => {
+      const cookie = await login();
+      expect((await authed(cookie, "/api/v1/export/drives.csv?carId=")).status).toBe(400);
+      expect((await authed(cookie, "/api/v1/export/drives.csv?carId=x")).status).toBe(400);
+    });
+  });
 });
 
 describe("tyre pressures", () => {

@@ -19,9 +19,8 @@ import type { SqlDatabase } from "../../platform/ports";
 /**
  * Tables the export offers, in the order the card lists them.
  *
- * The counts are whole-database and stay that way even when a car is named: the card
- * they feed is about what is stored and what can be exported, and the export is
- * per-table rather than per-car. `lastSampleAt` and `truncated` do honour the car.
+ * With a car named, the counts and the export both narrow to it by `carRows`, so
+ * the number beside a download is the number of rows in it.
  */
 export const COUNTED_TABLES = [
   "cars",
@@ -34,6 +33,34 @@ export const COUNTED_TABLES = [
   "addresses",
   "geofences",
 ] as const;
+
+export type CountedTable = (typeof COUNTED_TABLES)[number];
+
+/**
+ * The condition that keeps one car's rows of a table, with the car bound as `?3`
+ * (the export binds its paging values first).
+ *
+ * Charges have no car of their own; they go by their session. Addresses are a
+ * shared geocoding cache, so a car's are the ones its drives and charges point
+ * at. Places are not narrowed: they are defined once for every car, and a car
+ * that never parked at one still has it, so they have no condition (`null`).
+ */
+export function carRows(table: CountedTable): string | null {
+  switch (table) {
+    case "cars":
+      return "id = ?3";
+    case "charges":
+      return "charging_process_id IN (SELECT id FROM charging_processes WHERE car_id = ?3)";
+    case "addresses":
+      return `id IN (SELECT start_address_id FROM drives WHERE car_id = ?3
+                     UNION SELECT end_address_id FROM drives WHERE car_id = ?3
+                     UNION SELECT address_id FROM charging_processes WHERE car_id = ?3)`;
+    case "geofences":
+      return null;
+    default:
+      return "car_id = ?3";
+  }
+}
 
 /**
  * Longer than this open without a sample, and a drive, charge or install is not
@@ -134,8 +161,16 @@ export async function dataHealth(db: SqlDatabase, carId?: number, now = Date.now
     obvious `SELECT 'drives', COUNT(*) FROM drives UNION ALL …` is not available
     here. Correlated scalar subqueries have no such limit.
   */
+  const where = (table: CountedTable) => {
+    const rows = carId === undefined ? null : carRows(table);
+    return rows === null ? "" : ` WHERE ${rows}`;
+  };
   const counts = db
-    .prepare(`SELECT ${COUNTED_TABLES.map((table) => `(SELECT COUNT(*) FROM ${table}) AS "${table}"`).join(", ")}`)
+    .prepare(
+      `SELECT ${COUNTED_TABLES.map((table) => `(SELECT COUNT(*) FROM ${table}${where(table)}) AS "${table}"`).join(", ")}`,
+    )
+    // `carRows` names the car `?3`, after the export's two paging values.
+    .bind(...(carId === undefined ? [] : [null, null, carId]))
     .first<Record<string, number>>();
 
   /*

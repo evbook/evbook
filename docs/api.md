@@ -97,8 +97,8 @@ a page on a sibling subdomain cannot use the session cookie. Scripts and
 | `GET /api/v1/stats/{states,charge-level,odometer,timeline}` | Series and logs over a window |
 | `GET /api/v1/stats/{battery-health,vampire-drain,updates}` | Per-car condition |
 | `GET /api/v1/stats/tyres?carId=&range=7d\|30d\|12m` | Tyre pressures over a range, and each tyre's current state ([Tyres](#tyres)) |
-| `GET /api/v1/data-health` | Row counts and sessions that were never closed |
-| `GET /api/v1/export/:table.csv` | Raw table export (the tables `data-health` counts) |
+| `GET /api/v1/data-health?carId=` | Row counts and sessions that were never closed; one car's with `carId`, every car's without |
+| `GET /api/v1/export/:table.csv?carId=` | Raw table export (the tables `data-health` counts). With `carId`, only that car's rows: charges by their session, addresses its drives and charges point at, and every place (places are shared). Without, the whole table |
 
 ### Tyres
 
