@@ -1,6 +1,6 @@
 import type { BufferedPosition } from "../bufferedPosition";
 import { handleEvent, type ExecutorSink, type WriteReport } from "../machine/executor";
-import { sleepSettings } from "../machine/rules";
+import { DRIVE_LOST_FAST_CHECKS, DRIVE_TIMEOUT_MS, readingAt, sleepSettings } from "../machine/rules";
 import { freshState, parseMachineState, situationOf, type MachineState } from "../machine/state";
 import { trailAfterStatus, trailCheck } from "../machine/trail";
 import { createPosition } from "../tesla/payload";
@@ -168,7 +168,7 @@ export async function replay(
     if (!handled.stale) {
       // The same location trail as live, in snapshot time (M6 R46).
       const trail = trailCheck(machine, now);
-      if (trail.write) await executor.bufferPosition({ driveId: null, attrs: createPosition(reading) });
+      if (trail.write) await executor.bufferPosition({ driveId: null, attrs: createPosition(machine.last ?? reading) });
       machine = trail.state;
     }
     return now + handled.nextMs;
@@ -183,6 +183,19 @@ export async function replay(
    */
   async function dispatchUnreachable(now: number): Promise<void> {
     const status = options.gapState ?? "asleep";
+    if (status === "offline" && machine?.phase === "driving") {
+      // An offline gap during a drive closes it via R41 once the fast checks
+      // and drive timeout elapse; advance directly past both.
+      const lastAt = machine.last ? readingAt(machine.last, now) : now;
+      const closeAt = Math.max(now, lastAt + DRIVE_TIMEOUT_MS);
+      for (let i = 0; i < DRIVE_LOST_FAST_CHECKS && machine.phase === "driving"; i++) {
+        const at = i === DRIVE_LOST_FAST_CHECKS - 1 ? closeAt : now;
+        const handled = await handleEvent(machine, { kind: "status", status }, { now: at, settings }, executor);
+        machine = trailAfterStatus(handled.state);
+        nextDueAt = at + handled.nextMs;
+      }
+      return;
+    }
     for (let attempt = 0; attempt < 3 && machine && situationOf(machine) !== status; attempt++) {
       const before = machine;
       const handled = await handleEvent(machine, { kind: "status", status }, { now, settings }, executor);
@@ -274,7 +287,6 @@ export async function replay(
       // Out of budget. Flushing here is what makes the state resumable: the
       // next slice starts from `counters.lastAt` with nothing in flight.
       await flush();
-      await sink.settleDeferred();
       options.onProgress?.(progressOf(counters));
       return { done: false, state: snapshotState() };
     }
@@ -285,7 +297,6 @@ export async function replay(
     await dispatchUnreachable(counters.lastAt + 1_000);
   }
   await flush();
-  await sink.settleDeferred();
   options.onProgress?.(progressOf(counters));
 
   counters.distanceKm = round(counters.distanceKm, 2);

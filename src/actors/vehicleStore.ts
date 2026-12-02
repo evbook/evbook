@@ -114,7 +114,9 @@ function emptyRuntime(): Runtime {
 
 /** A key a reading can be matched by without comparing the whole of it. */
 function readingKey(v: VehicleData | null): number | null {
-  return v?.drive_state?.timestamp ?? v?.vehicle_state?.timestamp ?? null;
+  if (!v) return null;
+  // An untimed reading still lives under READING_KEY; 0 is non-null so `#apply` reloads it.
+  return v.drive_state?.timestamp ?? v.vehicle_state?.timestamp ?? 0;
 }
 
 /**
@@ -171,14 +173,17 @@ export class VehicleStore {
    * restore): everything remembered is dropped and read afresh, and
    * `generation` moves on so the caller can drop what it remembers too.
    */
-  async sync(): Promise<void> {
+  async sync(aborted?: () => boolean): Promise<void> {
     const raw = await this.storage.get<unknown>(MACHINE_STATE_KEY);
+    if (aborted?.()) return;
     const json = raw === undefined ? null : JSON.stringify(raw);
     if (this.#loaded && json === this.#recordJson) return;
     if (this.#loaded) this.#forget();
     this.#apply(raw, json);
     if (this.#readingWanted) {
-      const parsed = VehicleData.safeParse(await this.storage.get(READING_KEY));
+      const storedReading = await this.storage.get(READING_KEY);
+      if (aborted?.()) return;
+      const parsed = VehicleData.safeParse(storedReading);
       this.#reading = parsed.success ? parsed.data : null;
       this.#readingWanted = false;
       this.#machine = this.#machine ? { ...this.#machine, last: this.#reading } : null;
@@ -205,6 +210,7 @@ export class VehicleStore {
     this.#hadState = false;
     this.#legacy = null;
     this.#buffer = null;
+    this.#bufferMark = null;
     this.#bufferStored = false;
     this.#bufferDirty = false;
     this.#bufferedSince = null;

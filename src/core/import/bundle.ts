@@ -40,7 +40,9 @@ export function zipBundle(label: string, reader: ByteReader): ImportBundle {
  */
 export async function fileBundle(label: string, reader: ByteReader): Promise<ImportBundle> {
   if (reader.size === 0) throw new Error("the file is empty");
-  return zipBundle(label, reader);
+  const bundle = zipBundle(label, reader);
+  await bundle.entries();
+  return bundle;
 }
 
 /** In-memory bundle — what the adapter specs are written against. */

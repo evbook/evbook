@@ -8,11 +8,24 @@
 // are written so that this file does not match them itself.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const FORBIDDEN = [/tesla[\s_-]*mate/i];
+const IGNORED_DIRS = new Set([".git", "node_modules", "dist", ".wrangler", ".cloudflare", "tmp", "data"]);
+
+function walkFiles(dir = root, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (IGNORED_DIRS.has(entry.name)) continue;
+      walkFiles(join(dir, entry.name), out);
+    } else if (entry.isFile()) {
+      out.push(relative(root, join(dir, entry.name)));
+    }
+  }
+  return out;
+}
 
 function listFiles() {
   try {
@@ -20,11 +33,11 @@ function listFiles() {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
     });
     return [...new Set(out.split("\0").filter(Boolean))];
-  } catch (error) {
-    console.error(`check-names: could not list the repository's files with git (${error.message})`);
-    process.exit(1);
+  } catch {
+    return walkFiles();
   }
 }
 

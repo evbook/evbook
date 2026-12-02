@@ -125,6 +125,7 @@ export async function runImport(options: RunImportOptions): Promise<ImportReport
       ? 0
       : await clearOverlap(db, carId, counters.firstAt, (counters.lastAt ?? counters.firstAt) + 1_000, baseline);
   if (replaced > 0) warn(`replaced ${replaced} row(s) that already covered part of this period`);
+  await repo.settleDeferred(replaced > 0);
   await repo.closeImportedState();
   await rewindSweeps(db);
 

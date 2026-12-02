@@ -133,6 +133,8 @@ export function situationOf(state: MachineState | null): Situation {
 
 const isNum = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isNumOrNull = (value: unknown): value is number | null => value === null || isNum(value);
+const isPosNum = (value: unknown): value is number => isNum(value) && value > 0;
+const isPosNumOrNull = (value: unknown): value is number | null => value === null || isPosNum(value);
 const isObject = (value: unknown): value is Record<string, unknown> => obj(value) !== null;
 
 /**
@@ -146,13 +148,13 @@ export function parseMachineState(raw: unknown): MachineState | null {
   if (typeof raw.confirmWake !== "boolean" || typeof raw.leftovers !== "boolean") return null;
   if (typeof raw.lostDrive !== "boolean") return null;
   if (!isNumOrNull(raw.restDriveAt) || !isNumOrNull(raw.restChargeAt)) return null;
-  if (!isNumOrNull(raw.chargeId) || !isNumOrNull(raw.updateId) || !isNumOrNull(raw.trailDueAt)) return null;
+  if (!isPosNumOrNull(raw.chargeId) || !isPosNumOrNull(raw.updateId) || !isNumOrNull(raw.trailDueAt)) return null;
   const firstOnlineAt = raw.firstOnlineAt ?? null;
   if (!isNumOrNull(firstOnlineAt)) return null;
 
   let drive: OpenDrive | null = null;
   if (raw.drive !== null) {
-    if (!isObject(raw.drive) || !isNum(raw.drive.id) || !isNum(raw.drive.lost)) return null;
+    if (!isObject(raw.drive) || !isPosNum(raw.drive.id) || !isNum(raw.drive.lost) || raw.drive.lost < 0) return null;
     drive = { id: raw.drive.id, lost: raw.drive.lost };
   }
 

@@ -647,3 +647,100 @@ describe("efficiency", () => {
     expect(efficiency()).toBeCloseTo(0.1, 10);
   });
 });
+
+describe("PR #54 review regressions", () => {
+  it("insertPositions with 150 distinct parked timestamps never exceeds D1's 100 bound-parameter cap", async () => {
+    const INNER = Symbol("inner");
+    let maxParams = 0;
+    const wrap = (stmt: ReturnType<typeof db.db.prepare>): ReturnType<typeof db.db.prepare> =>
+      ({
+        [INNER]: stmt,
+        bind(...values: unknown[]) {
+          maxParams = Math.max(maxParams, values.length);
+          if (values.length > 100) throw new Error(`D1_ERROR: too many SQL variables (${values.length})`);
+          return wrap(stmt.bind(...values));
+        },
+        first: (...a: unknown[]) => (stmt.first as (...x: unknown[]) => Promise<unknown>)(...a),
+        all: () => stmt.all(),
+        run: () => stmt.run(),
+      }) as unknown as ReturnType<typeof db.db.prepare>;
+    const bounded = {
+      prepare: (sql: string) => wrap(db.db.prepare(sql)),
+      batch: (stmts: unknown[]) =>
+        db.db.batch(stmts.map((s) => (s as Record<symbol, ReturnType<typeof db.db.prepare>>)[INNER] ?? s) as never),
+    } as typeof db.db;
+    const r = new Repo(bounded, CAR);
+    await r.openChargingProcess(T0, createPosition(charging({ at: T0 })));
+    const rows = Array.from({ length: 150 }, (_, i) => ({
+      driveId: null,
+      attrs: createPosition(parked({ at: T0 + (i + 1) * MIN })),
+    }));
+    const written = await r.writePositions(rows);
+    expect(written.written).toBe(150);
+    expect(maxParams).toBeLessThanOrEqual(100);
+  });
+
+  it("best-effort follow-up writes use bestEffortDb instead of poisoning primary db failure tallies", async () => {
+    const INNER = Symbol("inner");
+    let primaryFailures = 0;
+    const failingBestEffort = {
+      prepare(sql: string) {
+        const inner = db.db.prepare(sql);
+        const fail = () => Promise.reject(new Error("best-effort write failed"));
+        const wrap = (stmt: ReturnType<typeof db.db.prepare>): ReturnType<typeof db.db.prepare> =>
+          ({
+            bind: (...v: unknown[]) => wrap(stmt.bind(...v)),
+            first: (...a: unknown[]) =>
+              /^\s*(INSERT|UPDATE|DELETE)/i.test(sql)
+                ? fail()
+                : (stmt.first as (...x: unknown[]) => Promise<unknown>)(...a),
+            all: () => (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql) ? fail() : stmt.all()),
+            run: () => (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql) ? fail() : stmt.run()),
+          }) as unknown as ReturnType<typeof db.db.prepare>;
+        return wrap(inner);
+      },
+      batch: () => Promise.reject(new Error("best-effort batch failed")),
+    } as unknown as typeof db.db;
+    const wrapPrimary = (stmt: ReturnType<typeof db.db.prepare>): ReturnType<typeof db.db.prepare> =>
+      ({
+        [INNER]: stmt,
+        bind: (...v: unknown[]) => wrapPrimary(stmt.bind(...v)),
+        first: (...a: unknown[]) =>
+          (stmt.first as (...x: unknown[]) => Promise<unknown>)(...a).catch((e) => {
+            primaryFailures++;
+            throw e;
+          }),
+        all: () =>
+          stmt.all().catch((e) => {
+            primaryFailures++;
+            throw e;
+          }),
+        run: () =>
+          stmt.run().catch((e) => {
+            primaryFailures++;
+            throw e;
+          }),
+      }) as unknown as ReturnType<typeof db.db.prepare>;
+    const countedPrimary = {
+      prepare: (sql: string) => wrapPrimary(db.db.prepare(sql)),
+      batch: (stmts: unknown[]) =>
+        db.db
+          .batch(stmts.map((s) => (s as Record<symbol, ReturnType<typeof db.db.prepare>>)[INNER] ?? s) as never)
+          .catch((e) => {
+            primaryFailures++;
+            throw e;
+          }),
+    } as typeof db.db;
+    const r = new Repo(countedPrimary, CAR, undefined, undefined, failingBestEffort);
+    const id = await r.openChargingProcess(T0, createPosition(charging({ at: T0 })));
+    await r.insertCharges(id, [
+      createCharge(charging({ at: T0 + MIN, chargeEnergyAdded: 1 })),
+      createCharge(charging({ at: T0 + 15 * MIN, chargeEnergyAdded: 12 })),
+    ]);
+    await r.completeChargingProcess(id);
+    expect(primaryFailures).toBe(0);
+    expect(db.row("SELECT end_date_at FROM charging_processes WHERE id = ?", id)).toEqual({
+      end_date_at: T0 + 15 * MIN,
+    });
+  });
+});

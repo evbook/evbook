@@ -64,8 +64,9 @@ describe("file bundle", () => {
   });
 
   it("says a file that is not a zip is not one, whatever its name", async () => {
-    const bundle = await fileBundle("notes.txt", bytesReader(new TextEncoder().encode("just text")));
-    await expect(bundle.entries()).rejects.toThrow(/not a zip file/);
+    await expect(fileBundle("notes.txt", bytesReader(new TextEncoder().encode("just text")))).rejects.toThrow(
+      /not a zip file/,
+    );
   });
 
   it("refuses an empty file", async () => {

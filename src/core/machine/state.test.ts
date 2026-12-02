@@ -30,6 +30,11 @@ describe("stored state", () => {
     expect(parseMachineState({ ...good, phase: "dreaming" })).toBeNull();
     expect(parseMachineState({ ...good, since: "yesterday" })).toBeNull();
     expect(parseMachineState({ ...good, phase: "driving", drive: null })).toBeNull();
+    expect(parseMachineState({ ...good, phase: "driving", drive: { id: 0, lost: 0 } })).toBeNull();
+    expect(parseMachineState({ ...good, phase: "driving", drive: { id: -1, lost: 0 } })).toBeNull();
+    expect(parseMachineState({ ...good, phase: "driving", drive: { id: 1, lost: -1 } })).toBeNull();
+    expect(parseMachineState({ ...good, phase: "charging", chargeId: 0 })).toBeNull();
+    expect(parseMachineState({ ...good, phase: "updating", updateId: 0 })).toBeNull();
     expect(parseMachineState({ ...good, last: { drive_state: "nope" } })).toBeNull();
     expect(parseMachineState(good)).toEqual(good);
   });

@@ -350,4 +350,27 @@ describe("deadlines", () => {
     expect(deadlines.map(([, ms]) => ms)).toEqual([10_000, 35_000]);
     for (const [handle] of deadlines) expect(cleared.has(handle)).toBe(true);
   });
+
+  it("preserves HTTP 2xx status on malformed response shapes so callers do not classify them as network errors", async () => {
+    const respond = (body: unknown) =>
+      new OwnerApi(GLOBAL_HOST, {
+        fetch: (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch,
+      });
+    expect(failure(await respond({ response: null }).vehicleData("t", 1))).toMatchObject({
+      kind: "api_error",
+      status: 200,
+    });
+    expect(failure(await respond({ response: {} }).vehicleState("t", 1))).toMatchObject({
+      kind: "api_error",
+      status: 200,
+    });
+    expect(failure(await respond({ response: "not-a-list" }).listVehicles("t"))).toMatchObject({
+      kind: "api_error",
+      status: 200,
+    });
+    expect(failure(await respond({ response: { result: "yes" } }).shareDestination("t", 1, "Berlin"))).toMatchObject({
+      kind: "api_error",
+      status: 200,
+    });
+  });
 });

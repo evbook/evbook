@@ -976,4 +976,59 @@ describe("readings without a time of their own (review L4)", () => {
     // The reading kept is the one that came.
     expect(r.state.last!.drive_state!.timestamp).toBeNull();
   });
+
+  it("still times out an unreachable drive after DRIVE_TIMEOUT_MS (R41)", async () => {
+    const r = await onlineRig(T0);
+    const untimed = driving({ at: T0 + MIN, odometer: 1000 });
+    untimed.drive_state!.timestamp = null;
+    untimed.vehicle_state!.timestamp = null;
+    await r.read(untimed, T0 + MIN);
+    expect(r.state.phase).toBe("driving");
+    for (let i = 1; i <= 17; i++) await r.status("offline", T0 + MIN + i * 5 * S);
+    expect(r.state.phase).toBe("driving");
+    await r.status("offline", T0 + 20 * MIN);
+    expect(r.state.phase).toBe("offline");
+    expect(r.state.lostDrive).toBe(true);
+  });
+});
+
+describe("PR #54 review regressions", () => {
+  it("status: online while driving keeps the drive open without counting it unreachable", async () => {
+    const r = await onlineRig(T0);
+    await r.read(driving({ at: T0 + MIN, odometer: 1000 }), T0 + MIN);
+    const res = await r.status("online", T0 + 20 * MIN);
+    expect(r.state.phase).toBe("driving");
+    expect(r.state.drive!.lost).toBe(0);
+    expect(res.nextMs).toBe(CADENCE.recheck);
+    expect(r.db.count("drives", "end_date_at IS NULL")).toBe(1);
+  });
+
+  it("closing a drive after an offline spell records the arriving parked position", async () => {
+    const r = await onlineRig(T0);
+    await r.read(driving({ at: T0 + MIN, odometer: 1000 }), T0 + MIN);
+    await r.read(driving({ at: T0 + 2 * MIN, odometer: 1005 }), T0 + 2 * MIN);
+    for (let i = 1; i <= 17; i++) await r.status("offline", T0 + 2 * MIN + i * 5 * S);
+    expect(r.state.phase).toBe("driving");
+    await r.read(parked({ at: T0 + 25 * MIN, odometer: 1008 }), T0 + 25 * MIN);
+    await r.flush();
+    expect(r.state.phase).toBe("online");
+    expect(r.db.count("positions", "drive_id IS NULL AND date_at = ?", T0 + 25 * MIN)).toBe(1);
+  });
+
+  it("ending a charging session clears trailDueAt so trailCheck does not duplicate the parked position", async () => {
+    const r = await onlineRig(T0);
+    await r.read(charging({ at: T0 + MIN, chargerPower: 11 }), T0 + MIN);
+    r.state = { ...r.state, trailDueAt: T0 + 5 * MIN };
+    await r.read(parked({ at: T0 + 6 * MIN, chargingState: "Complete" }), T0 + 6 * MIN);
+    expect(r.state.phase).toBe("online");
+    expect(r.state.trailDueAt).toBeNull();
+  });
+
+  it("manual suspend clears trailDueAt", async () => {
+    const r = await onlineRig(T0);
+    r.state = { ...r.state, trailDueAt: T0 + 5 * MIN };
+    const answer = suspend(r.state, r.settings, T0 + 2 * MIN);
+    expect(answer.ok && answer.changed).toBe(true);
+    if (answer.ok && answer.changed) expect(answer.state.trailDueAt).toBeNull();
+  });
 });

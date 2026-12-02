@@ -86,7 +86,7 @@ export function StatusChips({ summary, units }: { summary: CarSummaryDto; units:
     );
   }
   if (summary.state === "updating") {
-    add("updating", "updating", "The car is installing a software update", "info", <RefreshCw />);
+    add("updating", "Updating", "The car is installing a software update", "info", <RefreshCw />);
   }
   // A cold pack holds back part of its charge: the usable level trails the shown one.
   if (

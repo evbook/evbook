@@ -1,7 +1,15 @@
 import { createTyreReading } from "../core/tesla/tyres";
 import { createPosition } from "../core/tesla/payload";
 import { handleEvent, applyEffects, type ExecutorSink, type StepFunction } from "../core/machine/executor";
-import { creditWake, readFailed, resume, step, suspend, viewAsFallingAsleep } from "../core/machine/machine";
+import {
+  creditWake,
+  readFailed,
+  readPolicy,
+  resume,
+  step,
+  suspend,
+  viewAsFallingAsleep,
+} from "../core/machine/machine";
 import { CADENCE, sleepSettings, type SleepSettings } from "../core/machine/rules";
 import { LEGACY_STATE_KEY, freshState, isAwake as machineIsAwake } from "../core/machine/state";
 import { trailAfterStatus, trailCheck } from "../core/machine/trail";
@@ -99,6 +107,7 @@ const RETIRED_KEYS = [
   "refusedAfterRefresh",
   "breaker:apiError",
   "breaker:notFound",
+  "tyreMark",
 ];
 
 /** A short, stable fingerprint of a string (FNV-1a, 32 bits, hex): enough to tell a change. */
@@ -150,12 +159,18 @@ export function nextPollDelay(pace: Pace, machineMs: number): number {
  */
 export class VehicleActor {
   private queue: Promise<unknown> = Promise.resolve();
+  /** Number of serialised calls currently running (prevents `getSummary` racing `sync` with `commit`). */
+  private serialActive = 0;
+  /** Incremented whenever a serialised call starts, so an in-flight `getSummary` `sync` aborts safely. */
+  private serialEpoch = 0;
   /** The actor's own storage, within the quota budgets (vehicleStore.ts). */
   private readonly store: VehicleStore;
   /** Whether the poll under way asked the car anything (for `WriteErrorRecord.nextCarReadAt`). */
   private askedCar = false;
   /** What the poll under way read from the car and is storing now: held if that fails (W3). */
   private unheld: HeldEvent | null = null;
+  /** `this.tally.stored` right before `apply()` started for `this.unheld`. */
+  private unheldStoredBase = 0;
   /** What the poll under way tried to store (W1). */
   private tally: StoreTally = emptyTally();
   /** The database, through the wrapper that tallies store attempts. */
@@ -176,8 +191,14 @@ export class VehicleActor {
     // Each call starts by reading the small record: what this object
     // remembers is checked against storage once per call (vehicleStore.ts).
     const call = async () => {
-      await this.store.sync();
-      return fn();
+      this.serialActive++;
+      this.serialEpoch++;
+      try {
+        await this.store.sync();
+        return await fn();
+      } finally {
+        this.serialActive--;
+      }
     };
     const run = this.queue.then(call, call);
     this.queue = run.catch(() => {});
@@ -300,7 +321,7 @@ export class VehicleActor {
   }
 
   private repo(carId: number): Repo {
-    return new Repo(this.db, carId, this.env.NOMINATIM_HOST, this.env.ELEVATION_HOST);
+    return new Repo(this.db, carId, this.env.NOMINATIM_HOST, this.env.ELEVATION_HOST, this.env.DB);
   }
 
   private async carRow(carId: number): Promise<CarRow | null> {
@@ -309,7 +330,7 @@ export class VehicleActor {
 
   /** The car's poller (actors/pollers.ts); null for a provider this build does not know. */
   private poller(car: CarRow | null): ProviderPoller | null {
-    return pollerFor(car?.provider, this.pollerStorage(), this.env);
+    return pollerFor(car?.provider, this.pollerStorage(), { ...this.env, DB: this.db });
   }
 
   #pollerStorage: { generation: number; storage: ActorStorage } | null = null;
@@ -435,16 +456,34 @@ export class VehicleActor {
    */
   private async setNextDue(carId: number, at: number, exact: boolean): Promise<void> {
     const now = Date.now();
-    const written = this.store.d1Due !== undefined ? this.store.d1Due : await this.store.due();
-    if (!exact && written !== null && Math.abs(at - written) < NEXT_DUE_WRITE_SLACK_MS) return;
+    const storedDue = await this.store.due();
+    const written = this.store.d1Due !== undefined ? this.store.d1Due : storedDue;
+    if (!exact && written !== null && Math.abs(at - written) < NEXT_DUE_WRITE_SLACK_MS) {
+      if (storedDue !== null && storedDue > at) await this.store.clearDue();
+      return;
+    }
     // A steady minute's cadence is what the cron serves anyway: a deadline
-    // already due stays due, and no row is written each minute (E5).
-    if (exact && at - now <= CRON_PERIOD_MS && written !== null && written <= now) return;
+    // already due stays due, and no row is written each minute (E5). Still
+    // update if DO storage holds a stale future deadline.
+    if (
+      exact &&
+      at - now <= CRON_PERIOD_MS &&
+      written !== null &&
+      written <= now &&
+      (storedDue === null || storedDue <= now + CRON_SLACK_MS)
+    ) {
+      return;
+    }
     await this.db.prepare("UPDATE cars SET next_due_at = ? WHERE id = ?").bind(at, carId).run();
     this.store.d1Due = at;
-    // The watchdog behind an alarm goes to the database only; the cron's own
-    // deadline is also kept here, for `pollDue` and `ensureRunning`.
-    if (exact) await this.store.setDue(at);
+    // The watchdog behind an alarm goes to the database only — unless DO
+    // storage still holds a later cron deadline that would make `pollDue`
+    // skip ticks after an eviction or write error.
+    if (exact) {
+      await this.store.setDue(at);
+    } else if (storedDue !== null && storedDue > at) {
+      await this.store.clearDue();
+    }
   }
 
   /** Off both clocks: no alarm, and nothing for the cron to pick up. */
@@ -456,7 +495,10 @@ export class VehicleActor {
   }
 
   async getSummary(): Promise<CarSummaryDto | null> {
-    await this.store.sync();
+    if (this.serialActive === 0) {
+      const epoch = this.serialEpoch;
+      await this.store.sync(() => this.serialActive > 0 || this.serialEpoch !== epoch);
+    }
     const carId = await this.carId();
     if (carId === null) return null;
     const state = await this.storedState();
@@ -720,12 +762,15 @@ export class VehicleActor {
     // The first store attempt that succeeds ends write error (W4).
     const inError = wasInError && this.tally.stored === 0;
 
-    // 3. The car. In write error at most once per silence period, read as a car
-    //    falling asleep: a status read, and a full read only if it says online.
-    //    Back from write error, a status read first as well (W4).
+    // 3. The car. In write error at most once per silence period, read an awake
+    //    car as falling asleep (a status read, then a full read only if online);
+    //    a sleeping/offline car keeps its two-read wake confirmation (R12).
+    //    Back from write error, the same applies (W4).
+    const now = Date.now();
+    const probeView = readPolicy(state, now) === "full" ? viewAsFallingAsleep(state) : state;
     let view: MachineState | null = state;
-    if (inError) view = carDue(record!, Date.now()) ? viewAsFallingAsleep(state) : null;
-    else if (wasInError) view = viewAsFallingAsleep(state);
+    if (inError) view = carDue(record!, now) ? probeView : null;
+    else if (wasInError) view = probeView;
     let waitMs: number | null = null;
     let pace: Pace = { minDelayMs: poller.minDelayMs };
     if (view) {
@@ -751,8 +796,13 @@ export class VehicleActor {
           await this.store.hold(event);
         } else {
           this.unheld = event;
+          this.unheldStoredBase = this.tally.stored;
           const handled = await this.apply(carId, repo, state, event, settings);
           this.unheld = null;
+          // Advance the buffer mark once `apply()` has committed its state, so
+          // a failed flush inside `schedule()` leaves the buffered positions
+          // intact for the next flush instead of rolling them back.
+          await this.store.markBuffer();
           nextMs = handled.nextMs;
           // The pass's own clock started before its calls did.
           if (result.kind === "event" && result.nextAt !== undefined) {
@@ -774,7 +824,7 @@ export class VehicleActor {
     // 5. What it came to (W1, W2).
     if (this.tally.stored > 0) {
       this.store.rt.writeError = null;
-      await this.store.clearError();
+      if (waitMs === null) await this.store.clearError();
     } else if (inError) {
       let next = afterQuietPoll(record!, Date.now());
       if (this.askedCar) next = afterCarAsked(next, Date.now(), settings.suspend_min * 60_000);
@@ -838,10 +888,23 @@ export class VehicleActor {
 
     // A stale reading learns nothing: no trail position, no tyre row (M6 R8).
     if (event.kind === "reading" && !handled.stale) {
-      const trail = trailCheck(next, at);
-      if (trail.write) await repo.insertPositions([{ driveId: null, attrs: createPosition(event.data) }]);
-      next = trail.state;
-      await this.maybeStoreTyreReading(repo, event.data);
+      const reading = next.last ?? event.data;
+      try {
+        const trail = trailCheck(next, at);
+        if (trail.write) await repo.insertPositions([{ driveId: null, attrs: createPosition(reading) }]);
+        next = trail.state;
+        await this.maybeStoreTyreReading(repo, reading);
+      } catch (error) {
+        // If `handleEvent` already wrote rows to D1 (e.g. a charge sample),
+        // persist its completed state and do not re-hold `event`, or retrying
+        // it would duplicate those rows.
+        if (this.unheld === event && this.tally.stored > this.unheldStoredBase) {
+          await this.storeState(next).catch(() => {});
+          await this.store.markBuffer().catch(() => {});
+          this.unheld = null;
+        }
+        throw error;
+      }
     } else {
       next = trailAfterStatus(next);
     }

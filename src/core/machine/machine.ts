@@ -134,11 +134,13 @@ function readingStep(state: MachineState, v: VehicleData, ctx: StepContext): Ste
   const at = readingAt(v, ctx.now);
   // Kept from before this reading for R43's comparison.
   const previous = state.last;
+  // A reading without a time of its own is stamped on `vehicle_state.timestamp`
+  // at the caller's "now" (the snapshot's time in replay), not the wall clock
+  // (review L4). Keeping `drive_state.timestamp` null preserves R65's staleness
+  // rule while letting `readingTime(state.last)` work for R41/R43, trail rows,
+  // `suspend()`, summaries, and DO storage reloads.
+  v = readingTime(v) === null ? { ...v, vehicle_state: { ...v.vehicle_state, timestamp: at } } : v;
   const s = accept(state, v, at);
-  // A reading without a time of its own is written at the caller's "now"
-  // (the snapshot's time in replay), not the wall clock (review L4). The
-  // reading kept as `last` stays as it came.
-  v = readingTime(v) === null ? { ...v, drive_state: { ...v.drive_state, timestamp: at } } : v;
   switch (s.phase) {
     case "unknown":
     case "asleep":
@@ -276,6 +278,8 @@ function drivingReading(
       if (charged) {
         effects.push({ kind: "reconstructCharge", before: previous, after: v, at: readingAt(previous, now) });
       }
+      // Record the arriving parked reading unless it immediately opens a session (mirrors R36/C3).
+      if (!opensCharge(v)) effects.push({ kind: "position", reading: v, drive: null });
       return again({ ...enter(state, "online", now), drive: null, idleSince: now }, effects);
     }
   }
@@ -306,7 +310,9 @@ function chargingReading(state: MachineState, v: VehicleData, ctx: StepContext):
       chargingIntervalMs(v.charge_state?.charger_power),
     );
   }
-  return again({ ...enter(s, "online", ctx.now), chargeId: null }, [
+  // Reset trailDueAt so trailCheck arms a fresh 5-minute window instead of
+  // duplicating the parked position emitted below.
+  return again({ ...enter(s, "online", ctx.now), chargeId: null, trailDueAt: null }, [
     { kind: "position", reading: v, drive: null },
     { kind: "chargeSample", sessionId, reading: v },
     { kind: "completeCharge", sessionId, seenOverAt: null },
@@ -388,6 +394,7 @@ function statusStep(state: MachineState, status: "online" | "asleep" | "offline"
 
     case "driving": {
       const drive = s.drive!;
+      if (status === "online") return done(s, [], CADENCE.recheck);
       if (status === "asleep") {
         // R42: closed at once, the read bounding its end.
         return record({ ...s, lostDrive: false }, [{ kind: "closeDrive", driveId: drive.id, seenOverAt: now }]);
@@ -445,8 +452,8 @@ export function suspend(state: MachineState, settings: SleepSettings, now: numbe
   return {
     ok: true,
     changed: true,
-    // The idle clock is left as it was.
-    state: { ...state, phase: "falling_asleep", since: now },
+    // The idle clock is left as it was; the trail clock resets for leaving online.
+    state: { ...state, phase: "falling_asleep", since: now, trailDueAt: null },
     effects: [{ kind: "position", reading: state.last, drive: null }],
     nextMs: settings.suspend_min * 60_000,
   };

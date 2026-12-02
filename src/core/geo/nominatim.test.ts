@@ -290,19 +290,29 @@ describe("toAddress", () => {
   });
 
   it("reads other way keys as the road when there is no road (R10)", () => {
+    expect(map({ osm_id: 1, osm_type: "way", address: { street: "Hauptstraße" } })?.road).toBe("Hauptstraße");
     expect(map({ osm_id: 1, osm_type: "way", address: { pedestrian: "Alexanderplatz" } })?.road).toBe("Alexanderplatz");
     expect(map({ osm_id: 1, osm_type: "way", address: { footway: "Uferweg" } })?.road).toBe("Uferweg");
     expect(map({ osm_id: 1, osm_type: "way", address: { cycleway: "Mauerweg" } })?.road).toBe("Mauerweg");
+    expect(map({ osm_id: 1, osm_type: "way", address: { highway: "A9" } })?.road).toBe("A9");
+    expect(map({ osm_id: 1, osm_type: "way", address: { residential: "Birkenweg" } })?.road).toBe("Birkenweg");
     // A blank first choice does not hide the next one.
     expect(map({ osm_id: 1, osm_type: "way", address: { road: " ", pedestrian: "Platz" } })?.road).toBe("Platz");
   });
 
-  it("reads the district from neighbourhood first, then suburb or city_district (R10)", () => {
+  it("reads the district from neighbourhood first, then suburb, city_district or district (R10)", () => {
     expect(
       map({ osm_id: 1, osm_type: "way", address: { neighbourhood: "Kiez", suburb: "Mitte" } })?.neighbourhood,
     ).toBe("Kiez");
     expect(map({ osm_id: 1, osm_type: "way", address: { suburb: "Mitte" } })?.neighbourhood).toBe("Mitte");
     expect(map({ osm_id: 1, osm_type: "way", address: { city_district: "Bezirk" } })?.neighbourhood).toBe("Bezirk");
+    expect(map({ osm_id: 1, osm_type: "way", address: { district: "Larnaca District" } })?.neighbourhood).toBe(
+      "Larnaca District",
+    );
+  });
+
+  it("falls back to locality for unincorporated rural areas", () => {
+    expect(map({ osm_id: 1, osm_type: "way", address: { locality: "Outback Creek" } })?.city).toBe("Outback Creek");
   });
 
   it("reads the state from state, with province as a fallback (R10)", () => {

@@ -125,7 +125,7 @@ export class OwnerApi {
   async listVehicles(accessToken: string): Promise<ApiOutcome<AccountVehicle[]>> {
     const answer = await this.#request("GET", "/api/1/products", accessToken, this.#deadlines.discovery);
     if (!answer.ok) return answer;
-    if (!Array.isArray(answer.value)) return shapeError("products: response is not a list");
+    if (!Array.isArray(answer.value)) return shapeError("products: response is not a list", answer.status);
     return { ok: true, value: answer.value.flatMap((entry) => vehicleOf(entry) ?? []) };
   }
 
@@ -133,7 +133,7 @@ export class OwnerApi {
   async vehicleState(accessToken: string, id: number): Promise<ApiOutcome<VehicleState>> {
     const answer = await this.#request("GET", `/api/1/vehicles/${id}`, accessToken, this.#deadlines.probe);
     if (!answer.ok) return answer;
-    return stateOf(answer.value, "vehicle");
+    return stateOf(answer.value, "vehicle", answer.status);
   }
 
   /**
@@ -149,7 +149,7 @@ export class OwnerApi {
       this.#deadlines.telemetry,
     );
     if (!answer.ok) return answer;
-    if (!isObject(answer.value)) return shapeError("vehicle_data: response is not an object");
+    if (!isObject(answer.value)) return shapeError("vehicle_data: response is not an object", answer.status);
     return { ok: true, value: answer.value };
   }
 
@@ -161,7 +161,7 @@ export class OwnerApi {
   async wake(accessToken: string, id: number): Promise<ApiOutcome<VehicleState>> {
     const answer = await this.#request("POST", `/api/1/vehicles/${id}/wake_up`, accessToken, this.#deadlines.wake);
     if (!answer.ok) return answer;
-    return stateOf(answer.value, "wake_up");
+    return stateOf(answer.value, "wake_up", answer.status);
   }
 
   /**
@@ -190,11 +190,11 @@ export class OwnerApi {
     );
     if (!answer.ok) return answer;
     const value = answer.value;
-    if (!isObject(value)) return shapeError("navigation_request: response is not an object");
+    if (!isObject(value)) return shapeError("navigation_request: response is not an object", answer.status);
     const result = value.result;
     const reason = value.reason;
     if (result !== undefined && result !== null && typeof result !== "boolean") {
-      return shapeError("navigation_request: result is not a boolean");
+      return shapeError("navigation_request: result is not a boolean", answer.status);
     }
     return {
       ok: true,
@@ -202,14 +202,14 @@ export class OwnerApi {
     };
   }
 
-  /** One request; the `response` of a 2xx, or the failure. */
+  /** One request; the `response` of a 2xx (with its HTTP status), or the failure. */
   async #request(
     method: "GET" | "POST",
     path: string,
     accessToken: string,
     deadlineMs: number,
     body?: unknown,
-  ): Promise<ApiOutcome<unknown>> {
+  ): Promise<{ ok: true; status: number; value: unknown } | { ok: false; error: TeslaFailure }> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${accessToken}`,
       "User-Agent": USER_AGENT,
@@ -225,7 +225,7 @@ export class OwnerApi {
     if (!isObject(fetched.value) || !("response" in fetched.value)) {
       return shapeError(`HTTP ${fetched.status}: answer has no "response"`, fetched.status);
     }
-    return { ok: true, value: fetched.value.response };
+    return { ok: true, status: fetched.status, value: fetched.value.response };
   }
 }
 
@@ -296,11 +296,13 @@ function vehicleOf(entry: unknown): AccountVehicle | null {
   return { id, vehicle_id, vin, display_name: typeof display_name === "string" ? display_name : null };
 }
 
-function stateOf(value: unknown, what: string): ApiOutcome<VehicleState> {
-  if (!isObject(value) || typeof value.id !== "number") return shapeError(`${what}: response has no vehicle id`);
+function stateOf(value: unknown, what: string, status: number): ApiOutcome<VehicleState> {
+  if (!isObject(value) || typeof value.id !== "number") {
+    return shapeError(`${what}: response has no vehicle id`, status);
+  }
   const state = value.state;
   if (state !== undefined && state !== null && typeof state !== "string") {
-    return shapeError(`${what}: state is not text`);
+    return shapeError(`${what}: state is not text`, status);
   }
   return { ok: true, value: { id: value.id, state: state ?? null } };
 }

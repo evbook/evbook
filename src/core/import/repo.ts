@@ -193,8 +193,8 @@ export class ImportRepo extends Repo {
     this.efficiencyDue = true;
   }
 
-  override async settleDeferred(): Promise<void> {
-    if (!this.efficiencyDue) return;
+  override async settleDeferred(force = false): Promise<void> {
+    if (!force && !this.efficiencyDue) return;
     this.efficiencyDue = false;
     await super.recalculateEfficiency();
   }

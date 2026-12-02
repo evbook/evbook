@@ -1428,3 +1428,133 @@ describe("makes without sleep", () => {
     expect(await actor.getSummary()).toMatchObject({ state: "online", sleepBlocker: null, provider: "volvo" });
   });
 });
+
+describe("PR #54 review regressions", () => {
+  it("keeps buffered positions when D1 fails during schedule()'s flush", async () => {
+    // Car goes online and flushes its initial position, then idles past 15 min
+    // so the next reading enters falling_asleep (buffers 1 parked position of age 0,
+    // commits state in apply(), and flushes in schedule() for the 21-min cron wait).
+    answer(parked({ at: NOW }));
+    await tick();
+    at(1 * MIN);
+    answer(parked({ at: NOW + 1 * MIN }));
+    await tick();
+    expect((await storage.get<unknown[]>("buffer")) ?? []).toEqual([]);
+
+    at(16 * MIN);
+    answer(parked({ at: NOW + 16 * MIN }));
+    refuseTables = /INTO positions/i;
+    await tick();
+    // Positions must still be in DO buffer, not rolled back.
+    const buffered = (await storage.get<unknown[]>("buffer")) ?? [];
+    expect(buffered.length).toBe(1);
+    // Once writes recover, the buffered position lands in D1.
+    refuseTables = null;
+    await actor.stop(CAR);
+    expect(db.count("positions", "date_at = ?", NOW + 16 * MIN)).toBe(1);
+  });
+
+  it("clears stale future nextDueAt in DO storage when resumeLogging switches onto an alarm", async () => {
+    answer(parked({ at: NOW }));
+    await tick();
+    at(16 * MIN);
+    answer(parked({ at: NOW + 16 * MIN }));
+    await tick();
+    expect(await label()).toBe("falling_asleep");
+    expect(await storage.get<number>("nextDueAt")).toBeGreaterThan(Date.now() + 10 * MIN);
+
+    // Owner resumes logging -> switches onto an alarm (1 s), clearing stale future nextDueAt.
+    await actor.resumeLogging();
+    expect(await storage.get<number>("nextDueAt")).toBeUndefined();
+
+    // Even if the alarm is lost and DO evicts, pollDue still runs on the next minute.
+    await storage.deleteAlarm();
+    renewActor();
+    at(18 * MIN);
+    answer(parked({ at: NOW + 18 * MIN }));
+    const before = dataCalls();
+    await actor.pollDue(CAR);
+    expect(dataCalls()).toBeGreaterThan(before);
+  });
+
+  it("keeps two-read wake confirmation for an asleep car during and after write error", async () => {
+    vehicle.state = "asleep";
+    await tick();
+    expect(await label()).toBe("asleep");
+
+    // Put the car into write error (count >= 3, car due now).
+    const store = (actor as unknown as { store: { rt: Record<string, unknown>; commit(): Promise<void> } }).store;
+    store.rt.writeError = {
+      message: "read-only",
+      count: 3,
+      nextCarReadAt: NOW,
+      nextCheckAt: NOW,
+    };
+    await store.commit();
+
+    // Car blips online once during write error: must do status-only, NOT full vehicleData().
+    at(MIN);
+    vehicle.state = "online";
+    vehicle.data = parked({ at: NOW + MIN }) as unknown as Record<string, unknown>;
+    refuseWrites = true;
+    const before = dataCalls();
+    await tick();
+    expect(dataCalls()).toBe(before);
+  });
+
+  it("preserves a poller wait error when recovering from write error on the same tick", async () => {
+    answer(parked({ at: NOW }));
+    await tick();
+    const store = (actor as unknown as { store: { rt: Record<string, unknown>; commit(): Promise<void> } }).store;
+    store.rt.writeError = {
+      message: "read-only",
+      count: 3,
+      nextCarReadAt: NOW,
+      nextCheckAt: NOW,
+    };
+    await store.commit();
+
+    // DB recovers (touchCar succeeds), but Tesla returns 500 on the car read.
+    at(MIN);
+    tesla.failNext(`/api/1/vehicles/${EID}`, 500, '{"error":"boom"}');
+    await tick();
+    const summary = await actor.getSummary();
+    expect(summary!.healthy).toBe(false);
+    expect(summary!.lastError).toContain("500");
+  });
+
+  it("does not duplicate a charges row when a late trail or tyre write fails in apply()", async () => {
+    answer(parked({ at: NOW }));
+    await tick();
+    at(MIN);
+    answer(charging({ at: NOW + MIN, chargerPower: 11, chargeEnergyAdded: 0.1 }));
+    await tick();
+    expect(db.count("charges")).toBe(1);
+
+    // At T0 + 6 min, trailCheck wants to write a parked position after chargeSample succeeds.
+    at(6 * MIN);
+    answer(charging({ at: NOW + 6 * MIN, chargerPower: 11, chargeEnergyAdded: 1.0 }));
+    refuseTables = /INTO positions/i;
+    await tick();
+    expect(db.count("charges")).toBe(2);
+
+    // Next tick with DB healthy must not replay the 6-min chargeSample a second time.
+    refuseTables = null;
+    at(7 * MIN);
+    answer(charging({ at: NOW + 7 * MIN, chargerPower: 11, chargeEnergyAdded: 1.2 }));
+    await tick();
+    expect(db.count("charges", "date_at = ?", NOW + 6 * MIN)).toBe(1);
+    expect(db.count("charges")).toBe(3);
+  });
+
+  it("preserves an untimed state.last across DO eviction", async () => {
+    const untimed = parked({ at: NOW });
+    untimed.drive_state!.timestamp = null;
+    untimed.vehicle_state!.timestamp = null;
+    await plant({ phase: "online", last: untimed });
+    renewActor();
+    const summary = await actor.getSummary();
+    expect(summary?.state).toBe("online");
+    expect(summary?.batteryLevel).toBe(untimed.charge_state!.battery_level);
+  });
+});

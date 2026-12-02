@@ -185,4 +185,21 @@ describe("the replay", () => {
     expect(db.count("positions", "date_at = ?", T0 + MIN)).toBe(1);
     expect(state.counters.positions).toBe(db.count("positions"));
   });
+
+  it("closes an open drive on gaps and at EOF when gapState is offline", async () => {
+    const { state } = await replay(
+      stream([
+        snap(0, { shiftState: "P", odometer: 1000 }),
+        snap(1, { shiftState: "D", odometer: 1000.5, speed: 30 }),
+        snap(2, { shiftState: "D", odometer: 1002, speed: 40 }),
+        // 30-minute gap while driving, then a second drive ending at EOF.
+        snap(32, { shiftState: "D", odometer: 1010, speed: 50 }),
+        snap(33, { shiftState: "D", odometer: 1012, speed: 50 }),
+      ]),
+      repo(),
+      { settings: SETTINGS, gapState: "offline" },
+    );
+    expect(state.counters.drives).toBe(2);
+    expect(db.count("drives", "end_date_at IS NULL")).toBe(0);
+  });
 });

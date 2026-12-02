@@ -463,6 +463,7 @@ export class ImportActor {
     }
 
     if (result.done) {
+      await repo.settleDeferred(counters.charges > 0 || next.replacedRows > 0);
       await repo.closeImportedState();
       // The upload and the replay state have done their job; the report stays.
       await this.discardUpload();

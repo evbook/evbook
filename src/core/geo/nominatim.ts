@@ -147,15 +147,24 @@ export function toAddress(json: unknown, latitude: number, longitude: number): A
  *
  * Roads: a carriageway first, then the ways a car only ends up beside.
  */
-const roadAddressKeys = ["road", "pedestrian", "footway", "cycleway", "path"] as const;
+const roadAddressKeys = [
+  "road",
+  "street",
+  "pedestrian",
+  "footway",
+  "cycleway",
+  "path",
+  "highway",
+  "residential",
+] as const;
 /** Districts, finest first: the neighbourhood is what tells two stops in one town apart. */
-const districtAddressKeys = ["neighbourhood", "quarter", "suburb", "city_district", "borough"] as const;
+const districtAddressKeys = ["neighbourhood", "quarter", "suburb", "city_district", "district", "borough"] as const;
 /**
- * Settlements, largest kind first. A rural stop has only a village or a hamlet,
- * and place labels and statistics count cities, so it must still have one.
- * `municipality` is the last resort for a point outside any settlement.
+ * Settlements, largest kind first. A rural stop has only a village, hamlet or
+ * locality, and place labels and statistics count cities, so it must still have
+ * one. `municipality` is the last resort for a point outside any settlement.
  */
-const settlementAddressKeys = ["city", "town", "village", "hamlet", "municipality"] as const;
+const settlementAddressKeys = ["city", "town", "village", "hamlet", "locality", "municipality"] as const;
 /** The first-level region. */
 const regionAddressKeys = ["state", "province"] as const;
 

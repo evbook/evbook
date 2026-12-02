@@ -115,18 +115,27 @@ const efficiencyVoteLevels: readonly (readonly [decimals: number, votes: number]
   [2, 2],
 ];
 
-interface DrivePositionRow {
-  id: number;
-  date_at: number;
-  odometer: number | null;
-  speed: number | null;
-  power: number | null;
-  outside_temp: number | null;
-  inside_temp: number | null;
-  ideal_battery_range_km: number | null;
-  rated_battery_range_km: number | null;
-  latitude: number | null;
-  longitude: number | null;
+interface DriveSummaryRow {
+  cnt: number;
+  speed_max: number | null;
+  power_max: number | null;
+  power_min: number | null;
+  outside_temp_avg: number | null;
+  inside_temp_avg: number | null;
+  start_id: number | null;
+  start_date_at: number | null;
+  start_lat: number | null;
+  start_lng: number | null;
+  end_id: number | null;
+  end_date_at: number | null;
+  end_lat: number | null;
+  end_lng: number | null;
+  start_km: number | null;
+  end_km: number | null;
+  start_ideal_range_km: number | null;
+  end_ideal_range_km: number | null;
+  start_rated_range_km: number | null;
+  end_rated_range_km: number | null;
 }
 
 interface SampleRow {
@@ -153,35 +162,9 @@ function minutesHalfUp(ms: number): number {
   return Math.round(ms / 60_000);
 }
 
-function knownValues(values: (number | null)[]): number[] {
-  return values.filter((v): v is number => v != null);
-}
-
-function largestKnown(values: (number | null)[]): number | null {
-  const known = knownValues(values);
-  return known.length > 0 ? known.reduce((a, b) => (b > a ? b : a)) : null;
-}
-
-function smallestKnown(values: (number | null)[]): number | null {
-  const known = knownValues(values);
-  return known.length > 0 ? known.reduce((a, b) => (b < a ? b : a)) : null;
-}
-
 function meanOfKnown(values: (number | null)[]): number | null {
-  const known = knownValues(values);
+  const known = values.filter((v): v is number => v != null);
   return known.length > 0 ? known.reduce((sum, v) => sum + v, 0) / known.length : null;
-}
-
-/**
- * A drive's range at its first and last position that carry both that range
- * and an odometer (M7 R5); ideal and rated are worked out separately.
- */
-function rangeEnds(
-  positions: readonly DrivePositionRow[],
-  column: "ideal_battery_range_km" | "rated_battery_range_km",
-): { start: number | null; end: number | null } {
-  const usable = positions.filter((p) => p[column] != null && p.odometer != null);
-  return { start: usable[0]?.[column] ?? null, end: usable[usable.length - 1]?.[column] ?? null };
 }
 
 /** Energy (M2) and the mean outside temperature over a session's samples, in time order. */
@@ -240,6 +223,8 @@ export class Repo {
     protected readonly geocoderBaseUrl?: string,
     /** Fixture terrain service for local runs; empty or omitted means real Open-Meteo. */
     private elevationBaseUrl?: string,
+    /** Untallied handle for best-effort follow-up writes whose failures are caught locally. */
+    private readonly bestEffortDb: SqlDatabase = db,
   ) {}
 
   // ---- states ----
@@ -392,20 +377,21 @@ export class Repo {
    * live logging. The import's writer defers the efficiency vote to here
    * (clean-room-specs/_AMENDMENTS-5 E6).
    */
-  async settleDeferred(): Promise<void> {}
+  async settleDeferred(_force = false): Promise<void> {}
 
-  /** The start positions of the car's open sessions at these times, by time and place. */
+  /** The start positions of the car's open sessions, by time and place. */
   private async openSessionStarts(times: number[]): Promise<Map<string, number>> {
     const keys = new Map<string, number>();
-    const distinct = [...new Set(times.filter((t) => typeof t === "number"))];
-    if (distinct.length === 0) return keys;
+    if (!times.some((t) => typeof t === "number")) return keys;
+    // Query via the car's open-session partial index (1 bound parameter) rather
+    // than `p.date_at IN (...)`, which can exceed D1's 100-parameter cap on
+    // batched imports of 100+ parked positions.
     const rows = await this.db
       .prepare(
         "SELECT p.id, p.date_at, p.latitude, p.longitude FROM charging_processes cp " +
-          "JOIN positions p ON p.id = cp.position_id WHERE cp.car_id = ? AND cp.end_date_at IS NULL " +
-          `AND p.date_at IN (${distinct.map(() => "?").join(", ")})`,
+          "JOIN positions p ON p.id = cp.position_id WHERE cp.car_id = ? AND cp.end_date_at IS NULL",
       )
-      .bind(this.carId, ...distinct)
+      .bind(this.carId)
       .all<{ id: number; date_at: number; latitude: number | null; longitude: number | null }>();
     for (const row of rows.results) keys.set(positionKey(row), row.id);
     return keys;
@@ -492,21 +478,42 @@ export class Repo {
     driveId: number,
     seenAt?: number,
   ): Promise<{ deleted: boolean; distance: number | null; durationMin: number | null }> {
-    const rows = await this.db
+    // Aggregate in SQL so long drives (thousands of positions) return one row
+    // across the Worker/D1 boundary; the endpoint seeks use positions_drive_id_date_at.
+    const summary = await this.db
       .prepare(
-        "SELECT id, date_at, odometer, speed, power, outside_temp, inside_temp, ideal_battery_range_km, " +
-          "rated_battery_range_km, latitude, longitude FROM positions WHERE drive_id = ? ORDER BY date_at, id",
+        "SELECT agg.cnt, agg.speed_max, agg.power_max, agg.power_min, agg.outside_temp_avg, agg.inside_temp_avg, " +
+          "first_pos.id AS start_id, first_pos.date_at AS start_date_at, first_pos.latitude AS start_lat, first_pos.longitude AS start_lng, " +
+          "last_pos.id AS end_id, last_pos.date_at AS end_date_at, last_pos.latitude AS end_lat, last_pos.longitude AS end_lng, " +
+          "(SELECT odometer FROM positions WHERE drive_id = ?1 AND odometer IS NOT NULL ORDER BY date_at ASC, id ASC LIMIT 1) AS start_km, " +
+          "(SELECT odometer FROM positions WHERE drive_id = ?1 AND odometer IS NOT NULL ORDER BY date_at DESC, id DESC LIMIT 1) AS end_km, " +
+          "(SELECT ideal_battery_range_km FROM positions WHERE drive_id = ?1 AND odometer IS NOT NULL AND ideal_battery_range_km IS NOT NULL ORDER BY date_at ASC, id ASC LIMIT 1) AS start_ideal_range_km, " +
+          "(SELECT ideal_battery_range_km FROM positions WHERE drive_id = ?1 AND odometer IS NOT NULL AND ideal_battery_range_km IS NOT NULL ORDER BY date_at DESC, id DESC LIMIT 1) AS end_ideal_range_km, " +
+          "(SELECT rated_battery_range_km FROM positions WHERE drive_id = ?1 AND odometer IS NOT NULL AND rated_battery_range_km IS NOT NULL ORDER BY date_at ASC, id ASC LIMIT 1) AS start_rated_range_km, " +
+          "(SELECT rated_battery_range_km FROM positions WHERE drive_id = ?1 AND odometer IS NOT NULL AND rated_battery_range_km IS NOT NULL ORDER BY date_at DESC, id DESC LIMIT 1) AS end_rated_range_km " +
+          "FROM (SELECT COUNT(*) AS cnt, MAX(speed) AS speed_max, MAX(power) AS power_max, MIN(power) AS power_min, " +
+          "AVG(outside_temp) AS outside_temp_avg, AVG(inside_temp) AS inside_temp_avg FROM positions WHERE drive_id = ?1) agg " +
+          "LEFT JOIN (SELECT id, date_at, latitude, longitude FROM positions WHERE drive_id = ?1 ORDER BY date_at ASC, id ASC LIMIT 1) first_pos ON 1 = 1 " +
+          "LEFT JOIN (SELECT id, date_at, latitude, longitude FROM positions WHERE drive_id = ?1 ORDER BY date_at DESC, id DESC LIMIT 1) last_pos ON 1 = 1",
       )
       .bind(driveId)
-      .all<DrivePositionRow>();
-    const positions = rows.results;
-    const withOdometer = positions.filter((p) => p.odometer != null);
-    const startKm = withOdometer[0]?.odometer ?? null;
-    const endKm = withOdometer[withOdometer.length - 1]?.odometer ?? null;
+      .first<DriveSummaryRow>();
+
+    const startKm = summary?.start_km ?? null;
+    const endKm = summary?.end_km ?? null;
     const distance = startKm != null && endKm != null ? endKm - startKm : null;
 
     // The discard rule (R4): too few positions, no odometer, or under 10 m.
-    if (positions.length < 2 || distance == null || distance < MIN_DRIVE_KM) {
+    if (
+      !summary ||
+      summary.cnt < 2 ||
+      distance == null ||
+      distance < MIN_DRIVE_KM ||
+      summary.start_id == null ||
+      summary.end_id == null ||
+      summary.start_date_at == null ||
+      summary.end_date_at == null
+    ) {
       await this.db.batch([
         this.db.prepare("UPDATE positions SET drive_id = NULL WHERE drive_id = ?").bind(driveId),
         this.db.prepare("DELETE FROM drives WHERE id = ?").bind(driveId),
@@ -514,11 +521,19 @@ export class Repo {
       return { deleted: true, distance: null, durationMin: null };
     }
 
-    const first = positions[0]!;
-    const last = positions[positions.length - 1]!;
+    const first = {
+      id: summary.start_id,
+      date_at: summary.start_date_at,
+      latitude: summary.start_lat,
+      longitude: summary.start_lng,
+    };
+    const last = {
+      id: summary.end_id,
+      date_at: summary.end_date_at,
+      latitude: summary.end_lat,
+      longitude: summary.end_lng,
+    };
     const durationMin = minutesHalfUp(last.date_at - first.date_at);
-    const ideal = rangeEnds(positions, "ideal_battery_range_km");
-    const rated = rangeEnds(positions, "rated_battery_range_km");
 
     const before = await this.db
       .prepare("SELECT start_position_id, end_position_id, start_address_id, end_address_id FROM drives WHERE id = ?")
@@ -555,17 +570,17 @@ export class Repo {
         last.date_at,
         distance,
         durationMin,
-        largestKnown(positions.map((p) => p.speed)),
-        largestKnown(positions.map((p) => p.power)),
-        smallestKnown(positions.map((p) => p.power)),
+        summary.speed_max,
+        summary.power_max,
+        summary.power_min,
         startKm,
         endKm,
-        meanOfKnown(positions.map((p) => p.outside_temp)),
-        meanOfKnown(positions.map((p) => p.inside_temp)),
-        ideal.start,
-        ideal.end,
-        rated.start,
-        rated.end,
+        summary.outside_temp_avg,
+        summary.inside_temp_avg,
+        summary.start_ideal_range_km,
+        summary.end_ideal_range_km,
+        summary.start_rated_range_km,
+        summary.end_rated_range_km,
         first.id,
         last.id,
         ...(await this.geofencesForPoints([first, last])),
@@ -717,8 +732,8 @@ export class Repo {
 
     // Recomputable follow-ups: the session is complete once the update above is
     // in, and a failure here must not make the caller treat it as still open.
-    if (price) await this.followUp("pricing", () => repriceCharge(this.db, sessionId));
-    await this.followUp("efficiency", () => this.recalculateEfficiency());
+    if (price) await this.followUp("pricing", () => repriceCharge(this.bestEffortDb, sessionId));
+    await this.followUp("efficiency", () => this.recalculateEfficiency(undefined, this.bestEffortDb));
     return { energyAdded: totals.energyAdded, durationMin };
   }
 
@@ -775,7 +790,7 @@ export class Repo {
     const results = await this.db.batch<{ id: number }>(statements);
     const id = results[1]?.results?.[0]?.id;
     // Priced once the rows exist; a failure leaves it to the stale-cost sweep (review H1).
-    if (id != null) await this.followUp("pricing", () => repriceCharge(this.db, id));
+    if (id != null) await this.followUp("pricing", () => repriceCharge(this.bestEffortDb, id));
   }
 
   /**
@@ -784,17 +799,17 @@ export class Repo {
    * gained, at the first precision enough sessions agree on. With no level
    * qualifying, the stored value stays as it was.
    */
-  async recalculateEfficiency(preferredRange?: "ideal" | "rated"): Promise<void> {
+  async recalculateEfficiency(preferredRange?: "ideal" | "rated", db: SqlDatabase = this.db): Promise<void> {
     // The caller may already know it (the settings route, per car; review L6).
     const preferred =
       preferredRange ??
       (
-        await this.db
+        await db
           .prepare("SELECT preferred_range FROM settings WHERE id = 1")
           .first<{ preferred_range: string | null }>()
       )?.preferred_range;
     const kind = preferred === "ideal" ? "ideal" : "rated";
-    const rows = await this.db
+    const rows = await db
       .prepare(
         `SELECT charge_energy_added AS kwh, start_${kind}_range_km AS start_km, end_${kind}_range_km AS end_km ` +
           "FROM charging_processes WHERE car_id = ? AND duration_min > 10 AND end_battery_level <= 95 " +
@@ -805,7 +820,7 @@ export class Repo {
     const ratios = rows.results.map((r) => r.kwh / (r.end_km - r.start_km));
     const efficiency = modalEfficiency(ratios);
     if (efficiency === null) return;
-    await this.db
+    await db
       .prepare("UPDATE cars SET efficiency = ?, updated_at = ? WHERE id = ?")
       .bind(efficiency, Date.now(), this.carId)
       .run();
@@ -928,7 +943,7 @@ export class Repo {
    * cron repair pass retries those later.
    */
   async resolveAddress(latitude: number | null, longitude: number | null): Promise<number | null> {
-    return geocodeAddress(this.db, latitude, longitude, {
+    return geocodeAddress(this.bestEffortDb, latitude, longitude, {
       baseUrl: this.geocoderBaseUrl,
       beforeRequest: () => this.beforeGeocodeRequest(),
     });
@@ -946,7 +961,7 @@ export class Repo {
    * of thousands of requests.
    */
   async enrichElevations(driveId: number): Promise<{ filled: number; requests: number; skipped: number }> {
-    return enrichDriveElevations(this.db, driveId, this.elevationBaseUrl);
+    return enrichDriveElevations(this.bestEffortDb, driveId, this.elevationBaseUrl);
   }
 
   // ---- geofences ----

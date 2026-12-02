@@ -31,9 +31,18 @@ describe("fetchJson", () => {
     expect(got.headers?.get("retry-after")).toBe("5");
   });
 
-  it("fails an answer that is too large or not JSON", async () => {
-    const big = await fetchJson(answer("x".repeat(MAX_BODY + 1), { status: 500 }), "https://x/", {}, 1_000);
-    expect(big).toMatchObject({ kind: "failed", status: 500, message: "response too large" });
+  it("fails an answer that is too large or not JSON, while still classifying oversized error statuses", async () => {
+    const big = await fetchJson(answer("x".repeat(MAX_BODY + 1), { status: 200 }), "https://x/", {}, 1_000);
+    expect(big).toMatchObject({ kind: "failed", status: 200, message: "response too large" });
+    const bigErr = await fetchJson(
+      answer("x".repeat(MAX_BODY + 100), { status: 429, headers: { "retry-after": "12" } }),
+      "https://x/",
+      {},
+      1_000,
+    );
+    expect(bigErr).toMatchObject({ kind: "status", status: 429 });
+    expect(bigErr.kind === "status" && bigErr.text.length).toBe(MAX_BODY);
+    expect(bigErr.headers?.get("retry-after")).toBe("12");
     const html = await fetchJson(answer("<html>"), "https://x/", {}, 1_000);
     expect(html).toMatchObject({ kind: "failed", status: 200, message: "response is not JSON" });
   });

@@ -49,8 +49,8 @@ export async function fetchJson(
       const res = await fetchImpl(url, { ...init, signal });
       const text = await res.text();
       const { status, headers } = res;
+      if (!res.ok) return { kind: "status", status, headers, text: text.slice(0, MAX_BODY) };
       if (text.length > MAX_BODY) return { kind: "failed", status, headers, message: "response too large" };
-      if (!res.ok) return { kind: "status", status, headers, text };
       try {
         return { kind: "json", status, headers, text, value: JSON.parse(text) as unknown };
       } catch {
