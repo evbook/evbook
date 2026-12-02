@@ -1,5 +1,5 @@
 import { linesFromChunks } from "./csv";
-import { readZipEntries, readZipEntry, type ByteReader, type ZipEntry } from "./zip";
+import { inflate, readRange, readZipEntries, readZipEntry, type ByteReader, type ZipEntry } from "./zip";
 import type { BundleEntry, ImportBundle } from "./types";
 
 /** Portable `ImportBundle` implementations. Reading from disk lives in the CLI. */
@@ -35,14 +35,37 @@ export function zipBundle(label: string, reader: ByteReader): ImportBundle {
 }
 
 /**
- * Whatever the user picked. Every export this build reads is a zip, so anything
- * else is reported as not being one, rather than as no service recognising it.
+ * Whatever the user picked. A zip is read entry by entry; any other file is a
+ * bundle of one entry, gunzipped on the fly when it starts with gzip's magic
+ * bytes, and left to the adapters to recognise. A file named `.zip` that is not
+ * one is reported as such rather than as no service recognising it.
  */
 export async function fileBundle(label: string, reader: ByteReader): Promise<ImportBundle> {
   if (reader.size === 0) throw new Error("the file is empty");
-  const bundle = zipBundle(label, reader);
-  await bundle.entries();
-  return bundle;
+  const head = await reader.read(0, 4);
+  const isZip = head[0] === 0x50 && head[1] === 0x4b;
+  if (isZip || label.toLowerCase().endsWith(".zip")) {
+    const bundle = zipBundle(label, reader);
+    await bundle.entries();
+    return bundle;
+  }
+  return singleFileBundle(label, reader, head[0] === 0x1f && head[1] === 0x8b);
+}
+
+/** One file, plain or gzipped, as a bundle with one entry named after it. */
+export function singleFileBundle(label: string, reader: ByteReader, gzipped: boolean): ImportBundle {
+  const path = gzipped ? label.replace(/\.gz$/i, "") : label;
+  return {
+    label,
+    async entries(): Promise<BundleEntry[]> {
+      return [{ path, name: baseName(path), size: gzipped ? null : reader.size }];
+    },
+    lines(wanted: string): AsyncIterable<string> {
+      if (wanted !== path) throw new Error(`${wanted} is not in ${label}`);
+      const raw = readRange(reader, 0, reader.size);
+      return linesFromChunks(gzipped ? inflate(raw, "gzip") : raw);
+    },
+  };
 }
 
 /** In-memory bundle — what the adapter specs are written against. */

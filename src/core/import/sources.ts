@@ -1,4 +1,5 @@
 import { registerSource } from "./registry";
+import { pgBackupSource } from "./adapters/pgBackup";
 import { tessieSource } from "./adapters/tessie";
 
 /**
@@ -12,5 +13,6 @@ import { tessieSource } from "./adapters/tessie";
  */
 
 registerSource(tessieSource);
+registerSource(pgBackupSource);
 
 export { detectSources, getSource, listSources } from "./registry";

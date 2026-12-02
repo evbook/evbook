@@ -57,6 +57,8 @@ export function ImportPage() {
   const queryClient = useQueryClient();
   const [preflight, setPreflight] = useState<Preflight | null>(null);
   const [carId, setCarId] = useState("");
+  /** For a backup holding several cars: which one to import. */
+  const [backupVin, setBackupVin] = useState("");
   const [geocode, setGeocode] = useState(false);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -112,6 +114,7 @@ export function ImportPage() {
       const best = (await detectSources(bundle))[0];
       const detection = best?.detection ?? null;
       const known = best && (detection?.confidence ?? 0) >= 0.5;
+      setBackupVin(detection?.vin ?? "");
       setPreflight({
         file,
         source: known ? best.source.id : null,
@@ -135,6 +138,7 @@ export function ImportPage() {
     setFailure(null);
     const params = new URLSearchParams({ filename: preflight.file.name });
     if (preflight.source) params.set("source", preflight.source);
+    if ((preflight.detection?.vins?.length ?? 0) > 1 && backupVin) params.set("vin", backupVin);
     if (!preflight.detection?.vin && carId) params.set("carId", carId);
     if (geocode) params.set("geocode", "true");
 
@@ -240,6 +244,22 @@ export function ImportPage() {
             </div>
 
             {preflight && <PreflightSummary preflight={preflight} />}
+
+            {preflight?.source && (preflight.detection?.vins?.length ?? 0) > 1 && (
+              <div className="space-y-2">
+                <Label htmlFor="backup-car">Which car from the backup?</Label>
+                <Select id="backup-car" value={backupVin} onChange={(e) => setBackupVin(e.target.value)}>
+                  {preflight.detection!.vins!.map((vin) => (
+                    <option key={vin} value={vin}>
+                      {vin}
+                    </option>
+                  ))}
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  The backup holds several cars. Import them one at a time; each goes to the car with its VIN.
+                </p>
+              </div>
+            )}
 
             {needsCar && (
               <div className="space-y-2">

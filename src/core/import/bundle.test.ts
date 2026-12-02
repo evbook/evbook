@@ -63,8 +63,21 @@ describe("file bundle", () => {
     expect((await bundle.entries()).map((entry) => entry.path)).toEqual(["a.csv"]);
   });
 
-  it("says a file that is not a zip is not one, whatever its name", async () => {
-    await expect(fileBundle("notes.txt", bytesReader(new TextEncoder().encode("just text")))).rejects.toThrow(
+  it("reads any other file as a bundle of one entry", async () => {
+    const bundle = await fileBundle("backup.sql", bytesReader(new TextEncoder().encode("-- dump\nCOPY x\n")));
+    expect(await bundle.entries()).toEqual([{ path: "backup.sql", name: "backup.sql", size: 15 }]);
+    expect(await lines(bundle, "backup.sql")).toEqual(["-- dump", "COPY x"]);
+  });
+
+  it("gunzips a gzipped file on the fly", async () => {
+    const gz = await gzip("line one\nline two\n");
+    const bundle = await fileBundle("Backup.SQL.gz", bytesReader(gz));
+    expect((await bundle.entries()).map((entry) => entry.name)).toEqual(["backup.sql"]);
+    expect(await lines(bundle, "Backup.SQL")).toEqual(["line one", "line two"]);
+  });
+
+  it("says a file named .zip that is not one is not one", async () => {
+    await expect(fileBundle("export.zip", bytesReader(new TextEncoder().encode("just text")))).rejects.toThrow(
       /not a zip file/,
     );
   });
@@ -73,3 +86,14 @@ describe("file bundle", () => {
     await expect(fileBundle("export.zip", bytesReader(new Uint8Array()))).rejects.toThrow(/empty/);
   });
 });
+
+async function lines(bundle: { lines(path: string): AsyncIterable<string> }, path: string): Promise<string[]> {
+  const out: string[] = [];
+  for await (const line of bundle.lines(path)) out.push(line);
+  return out.filter((line) => line !== "");
+}
+
+async function gzip(text: string): Promise<Uint8Array> {
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}

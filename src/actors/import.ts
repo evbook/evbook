@@ -409,6 +409,7 @@ export class ImportActor {
       source.snapshots(await fileBundle(job.label, this.byteReader(size)), {
         since,
         until: job.until ?? undefined,
+        vin: job.vin ?? undefined,
         warn: (message) => warnings.add(message),
       }),
       repo,

@@ -45,6 +45,8 @@ export interface SourceDetection {
   confidence: number;
   /** VIN read out of the bundle, when it carries one. */
   vin: string | null;
+  /** Every car the bundle holds, when it holds several; one is imported at a time. */
+  vins?: string[];
   /** Entries the adapter will read. */
   recognised: string[];
   /** Entries the adapter knows about but did not find. */
@@ -64,6 +66,8 @@ export interface SnapshotOptions {
    * are always emitted, so thinning cannot hide a transition.
    */
   minIntervalS?: number;
+  /** Which car to read, for an export that holds several. */
+  vin?: string;
   /** Display name to put on the car, when the export does not carry one. */
   carName?: string;
   /** Collects notes about the data — surfaced in the import report. */

@@ -64,6 +64,7 @@ export async function runImport(options: RunImportOptions): Promise<ImportReport
     until: options.until,
     minIntervalS: options.minIntervalS,
     carName: options.carName,
+    vin: vin ?? undefined,
     warn,
   };
 

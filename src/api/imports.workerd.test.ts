@@ -2,6 +2,7 @@ import { SELF, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { authed, getJson, login } from "../../test/http";
 import { tessieZip } from "../../test/tessie-export";
+import { BACKUP_VIN_2, pgBackup } from "../../test/pg-backup";
 import type { ImportJobDto, ImportRecordDto, ImportSourceDto } from "@shared/api-types";
 
 /** HTTP surface of an import: what this build reads, upload, progress, cancel. */
@@ -155,10 +156,26 @@ describe("import routes", () => {
     expect(res.status).toBe(204);
   });
 
+  it("takes a gzipped database backup, for the car asked for", async () => {
+    const gz = new Uint8Array(
+      await new Response(new Blob([pgBackup()]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer(),
+    );
+    const res = await authed(cookie, `/api/v1/imports?filename=backup.sql.gz&vin=${BACKUP_VIN_2}`, {
+      method: "POST",
+      body: gz as unknown as BodyInit,
+    });
+    expect(res.status).toBe(202);
+    expect((await res.json()) as ImportJobDto).toMatchObject({
+      source: "pg-backup",
+      vin: BACKUP_VIN_2,
+      phase: "importing",
+    });
+  });
+
   it("says a file of another kind is not an export, whatever its name", async () => {
     const res = await authed(cookie, "/api/v1/imports?filename=notes.txt", { method: "POST", body: "just text" });
     expect(res.status).toBe(422);
-    expect(((await res.json()) as ImportJobDto).error).toMatch(/not a zip file/);
+    expect(((await res.json()) as ImportJobDto).error).toMatch(/could not tell which service/);
   });
 
   it("takes a big file in parts, and checks each part follows the last", async () => {

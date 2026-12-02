@@ -21,10 +21,11 @@ import { openBundle } from "./fs-bundle";
 const CLEAR_LINE = "\r\u001b[2K";
 
 const USAGE = `
-Usage: bun run import --input <export.zip|directory> [options]
+Usage: bun run import --input <export.zip|backup.sql[.gz]|directory> [options]
 
 Where the data comes from
-  --input <path>        Vendor export: a zip as downloaded, or an unpacked folder
+  --input <path>        Vendor export: a zip as downloaded, an unpacked folder, or
+                        a plain PostgreSQL backup (.sql, optionally gzipped)
   --source <id>         Import adapter to use (default: auto-detect)
   --list-sources        Show the adapters this build knows about and exit
 
@@ -35,7 +36,8 @@ Where the data goes
                         for: bunx wrangler d1 import evbook --remote --file=<file>
 
 Which car
-  --vin <vin>           Override the VIN found in the export
+  --vin <vin>           Override the VIN found in the export; for a backup holding
+                        several cars, the car to import
   --car-id <id>         Import into an existing car row
   --name <name>         Name for a car this import creates
 

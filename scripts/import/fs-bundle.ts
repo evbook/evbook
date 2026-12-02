@@ -6,7 +6,7 @@ import { linesFromChunks } from "../../src/core/import/csv";
 import type { ByteReader } from "../../src/core/import/zip";
 import type { BundleEntry, ImportBundle } from "../../src/core/import/types";
 
-/** Reads an export from disk — the vendor's zip, or an unpacked folder. */
+/** Reads an export from disk — the vendor's zip, an unpacked folder, or a single (gzipped) file. */
 
 export interface OpenedBundle {
   bundle: ImportBundle;

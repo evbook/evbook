@@ -77,9 +77,48 @@ local SQLite file (or emits SQL for a deployment); the app writes to whichever
 database it is running against, which makes it the simpler way to load a
 deployment. Imports are refused in demo mode.
 
-Supported today: **Tessie**. The
+Supported today: **Tessie** and **PostgreSQL backups** of self-hosted loggers
+([below](#from-a-postgresql-backup)). The
 app lists what this build reads, as does `bun run import --list-sources`;
 [adding a vendor](#adding-a-vendor) is one file.
+
+## From a PostgreSQL backup
+
+A self-hosted logger that keeps its history in PostgreSQL can be imported from a
+plain-format backup:
+
+```bash
+pg_dump -U <user> <database> > backup.sql      # or | gzip > backup.sql.gz
+bun run import --input backup.sql.gz
+```
+
+The page takes the same file. Custom-format dumps (`pg_dump -Fc`) are not read;
+make a plain one.
+
+No schema is assumed. The adapter
+([`adapters/pgBackup.ts`](../src/core/import/adapters/pgBackup.ts)) reads every
+table's column list and decides what each table holds from its columns alone:
+
+| Role | Recognised by |
+|---|---|
+| samples | a time column, `latitude` and `longitude`, and a speed, odometer or battery level |
+| charger readings | a time column, a battery level, a charger power or energy-added column, no coordinates |
+| cars | a `vin` column |
+| software versions | a `version` column and a start time |
+
+Rows belong to a car through a `car_id` column, directly or through the session a
+charger reading points at. Distances are kilometres unless their column names end
+in `_mi`; times without a zone are UTC.
+
+Only raw samples are read. The backup's own drive and charge summaries are
+ignored: the samples are replayed through EVBook's state machine, which builds
+its own. The shift and charging states a backup does not store are inferred: a
+sample belonging to a trip (`drive_id`, `trip_id`) is driving, and the car parks a
+second after a trip's last sample; a charger reading is charging while power
+flows, and the car is unplugged a second after a session's last reading.
+
+A backup can hold several cars. The page asks which one; the CLI takes `--vin`.
+Import each car in turn.
 
 ## How it works
 

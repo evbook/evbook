@@ -148,7 +148,8 @@ And beside the log itself:
 - **Glovebox** — the car's papers (logbook or title, insurance, inspection, road
   tax) kept beside its history, with thumbnails and direct camera capture.
 - **Import** — bring your history from another logger: upload the export in the
-  app. A Tessie export replays through the real state machine, so imported
+  app. A Tessie export or a self-hosted logger's PostgreSQL backup replays
+  through the real state machine, so imported
   drives and charges behave like ones EVBook recorded itself
   ([docs/import.md](./docs/import.md)).
 - **Installs like an app** — a PWA with an offline-aware shell and light and
@@ -312,8 +313,9 @@ rates; the charger's power narrows it. Have the actual bill? Type it in on the
 session and it stays. See [docs/api.md](docs/api.md#costs) for the details.
 
 **Can I bring my history from another logger?**
-From Tessie, yes — upload its export zip under Settings → Import history.
-History the car already has for the imported period is replaced, so importing
+Yes — upload a Tessie export zip, or a plain `pg_dump` backup of a self-hosted
+logger's PostgreSQL database (`.sql` or `.sql.gz`), under Settings → Import
+history. History the car already has for the imported period is replaced, so importing
 the same export twice does not double anything. Other sources are a matter of
 writing an adapter; [docs/import.md](./docs/import.md) shows how.
 
