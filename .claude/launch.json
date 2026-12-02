@@ -1,0 +1,44 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "evbook",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "bun run build:app && EVBOOK_R2=true bunx cf dev --port ${PORT:-8787}"
+      ],
+      "port": 8787,
+      "autoPort": true
+    },
+    {
+      "name": "evbook-no-r2",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "bun run build:app && EVBOOK_R2=false bunx cf dev --port ${PORT:-8787}"
+      ],
+      "port": 8787,
+      "autoPort": true
+    },
+    {
+      "name": "evbook-demo",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "bun run build:app && bun run build:server && bun demo/seed.mjs && DEMO=true DATABASE_PATH=data/demo/evbook.sqlite PORT=${PORT:-8787} bun dist/server/main.js"
+      ],
+      "port": 8787,
+      "autoPort": true
+    },
+    {
+      "name": "evbook-site",
+      "runtimeExecutable": "bun",
+      "runtimeArgs": [
+        "scripts/serve-site.mjs"
+      ],
+      "port": 8790,
+      "autoPort": true
+    }
+  ]
+}
