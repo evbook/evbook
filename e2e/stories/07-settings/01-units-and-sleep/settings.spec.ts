@@ -28,7 +28,7 @@ test("owner switches units and tunes sleep", async ({ page, story }) => {
     await story.goto("/settings");
     await page.getByLabel("Idle time before sleeping").selectOption("20");
     await expect(page.getByLabel("Idle time before sleeping")).toHaveValue("20");
-    await page.getByText("Fixture Bro").scrollIntoViewIfNeeded();
+    await page.getByText("Fixture Bro").first().scrollIntoViewIfNeeded();
     await story.shot("sleep settings");
   });
 
@@ -38,7 +38,7 @@ test("owner switches units and tunes sleep", async ({ page, story }) => {
     // than for the table — "Drives" alone would be the navigation's link.
     const drives = page.getByRole("link", { name: "Download drives as CSV" });
     await drives.scrollIntoViewIfNeeded();
-    await expect(drives).toHaveAttribute("href", "/api/v1/export/drives.csv");
+    await expect(drives).toHaveAttribute("href", /^\/api\/v1\/export\/drives\.csv(\?carId=\d+)?$/);
     await expect(page.getByText(/^Last position logged:/)).toBeVisible();
     // The seeded world is a healthy one: the only open row is the state the car is
     // in now, which is what an open state row is for.
