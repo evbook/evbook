@@ -38,7 +38,11 @@ export const PENDING_KEY = "pending";
 export const HELD_MAX = 20;
 
 /** A reading or status read not stored yet, with the time it was read. */
-export type HeldEvent = MachineEvent & { at: number };
+export type HeldEvent = MachineEvent & {
+  at: number;
+  /** Delay for the next poll once the remaining trail, tyre and buffer writes succeed. */
+  appliedNextMs?: number;
+};
 
 /** The runtime's bookkeeping, stored in the record beside the machine's state. */
 export interface Runtime {
@@ -178,20 +182,13 @@ export class VehicleStore {
     if (aborted?.()) return;
     const json = raw === undefined ? null : JSON.stringify(raw);
     if (this.#loaded && json === this.#recordJson) return;
+    const record = raw as Partial<StoredRecord> | undefined;
+    const reading = record?.m && record.r != null ? await this.storage.get(READING_KEY) : null;
+    if (aborted?.()) return;
+    // Publish the machine and its reading together. A failed read leaves the
+    // old cache intact, so the next call retries the entire restore.
     if (this.#loaded) this.#forget();
-    this.#apply(raw, json);
-    if (this.#readingWanted) {
-      const storedReading = await this.storage.get(READING_KEY);
-      if (aborted?.()) return;
-      const parsed = VehicleData.safeParse(storedReading);
-      this.#reading = parsed.success ? parsed.data : null;
-      this.#readingWanted = false;
-      this.#machine = this.#machine ? { ...this.#machine, last: this.#reading } : null;
-      if (this.#pendingMachine) {
-        this.#machine = parseMachineState({ ...this.#pendingMachine, last: this.#reading });
-        this.#pendingMachine = null;
-      }
-    }
+    this.#apply(raw, json, reading);
   }
 
   /** Incremented whenever what this object remembered was dropped (see `sync`). */
@@ -200,8 +197,6 @@ export class VehicleStore {
   }
 
   #generation = 0;
-  #readingWanted = false;
-  #pendingMachine: Record<string, unknown> | null = null;
 
   #forget(): void {
     Object.assign(this.rt, emptyRuntime());
@@ -222,7 +217,7 @@ export class VehicleStore {
     this.#generation++;
   }
 
-  #apply(raw: unknown, json: string | null): void {
+  #apply(raw: unknown, json: string | null, reading: unknown): void {
     this.#loaded = true;
     this.#hadState = raw !== undefined;
     this.#recordJson = json;
@@ -254,13 +249,9 @@ export class VehicleStore {
     }
     if (record.m) {
       const machine = unpack(PACKED_MACHINE, record.m);
-      if (record.r !== null && record.r !== undefined) {
-        // Read by `sync` right after, the record's own read done.
-        this.#readingWanted = true;
-        this.#pendingMachine = machine;
-      } else {
-        this.#machine = parseMachineState({ ...machine, last: null });
-      }
+      const parsed = VehicleData.safeParse(reading);
+      this.#reading = parsed.success ? parsed.data : null;
+      this.#machine = parseMachineState({ ...machine, last: this.#reading });
     }
   }
 
@@ -469,6 +460,12 @@ export class VehicleStore {
     this.#heldDirty = true;
   }
 
+  /** Remember where a reading stopped, including one already at the head of the stored queue. */
+  markApplied(event: HeldEvent, nextMs: number): void {
+    event.appliedNextMs = nextMs;
+    if (this.#held?.[0] === event) this.#heldDirty = true;
+  }
+
   /** The oldest held event was stored. Stored by `persistHeld`. */
   async release(): Promise<void> {
     (await this.held()).shift();
@@ -530,7 +527,12 @@ function parseHeld(raw: unknown): HeldEvent[] {
       const parsed = VehicleData.safeParse(item.data);
       if (!parsed.success) continue;
       const at = typeof item.at === "number" ? item.at : (parsed.data.drive_state?.timestamp ?? null);
-      if (typeof at === "number") out.push({ kind: "reading", data: parsed.data, at });
+      if (typeof at === "number") {
+        const event: HeldEvent = { kind: "reading", data: parsed.data, at };
+        if (typeof item.appliedNextMs === "number" && Number.isFinite(item.appliedNextMs))
+          event.appliedNextMs = item.appliedNextMs;
+        out.push(event);
+      }
     }
   }
   return out;

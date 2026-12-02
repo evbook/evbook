@@ -676,8 +676,24 @@ export class Repo {
     sessionId: number,
     seenAt?: number,
     price = true,
-  ): Promise<{ energyAdded: number | null; durationMin: number | null }> {
+    final?: { position: PositionAttrs; charge: ChargeAttrs },
+  ): Promise<{ energyAdded: number | null; durationMin: number | null; positionWritten?: boolean }> {
     const samples = await this.samplesOf(sessionId);
+    const statements: SqlStatement[] = [];
+    let positionWritten = false;
+    if (final) {
+      // The final sample, its parked position and the totals must commit together.
+      // Keep the parked-position deduplication used by writePositions.
+      const starts = await this.openSessionStarts([final.position.date_at]);
+      positionWritten = !starts.has(positionKey(final.position));
+      if (positionWritten) statements.push(this.positionInsert(null, final.position));
+      statements.push(this.chargeInsert(sessionId, final.charge));
+      samples.push(final.charge);
+      // A late sample still belongs at its reading time; ties follow insertion order.
+      if (samples.length > 1 && samples[samples.length - 2]!.date_at > final.charge.date_at) {
+        samples.sort((a, b) => a.date_at - b.date_at);
+      }
+    }
     if (samples.length === 0) {
       // Nothing to date it by but its own start: never the wall clock, which in
       // a replay is long after the session.
@@ -695,7 +711,7 @@ export class Repo {
     // Under way before it was seen when the first sample already shows energy:
     // then the start span stands; otherwise the session began as seen.
     const underWay = (first.charge_energy_added ?? 0) >= UNDER_WAY_KWH;
-    await this.db
+    const update = this.db
       .prepare(
         "UPDATE charging_processes SET end_date_at = ?, charge_energy_added = ?, charge_energy_used = ?, " +
           "duration_min = ?, start_battery_level = ?, end_battery_level = ?, start_ideal_range_km = ?, " +
@@ -727,14 +743,15 @@ export class Repo {
         underWay ? 1 : 0,
         price ? 1 : 0,
         sessionId,
-      )
-      .run();
+      );
+    if (final) await this.db.batch([...statements, update]);
+    else await update.run();
 
     // Recomputable follow-ups: the session is complete once the update above is
     // in, and a failure here must not make the caller treat it as still open.
     if (price) await this.followUp("pricing", () => repriceCharge(this.bestEffortDb, sessionId));
     await this.followUp("efficiency", () => this.recalculateEfficiency(undefined, this.bestEffortDb));
-    return { energyAdded: totals.energyAdded, durationMin };
+    return { energyAdded: totals.energyAdded, durationMin, ...(final && { positionWritten }) };
   }
 
   /**

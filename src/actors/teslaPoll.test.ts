@@ -456,3 +456,11 @@ describe("commands", () => {
     }
   });
 });
+
+it("repeated vehicle_data refusals after successful status get a pause", async () => {
+  tesla.failNext("/vehicle_data", 401);
+  expect(await poller().pass(car(), state("falling_asleep"))).toMatchObject({ untilMs: 5000 });
+  tesla.failNext("/vehicle_data", 401);
+  expect(await poller().pass(car(), state("falling_asleep"))).toMatchObject({ untilMs: 300000 });
+  expect(holders.get("default")!.refreshes).toBe(1);
+});

@@ -63,7 +63,7 @@ export type Effect =
   /** Open a session with its position and first sample, atomically (R44). */
   | { kind: "openCharge"; at: number; reading: VehicleData; restAt: number | null }
   | { kind: "chargeSample"; sessionId: number; reading: VehicleData }
-  | { kind: "completeCharge"; sessionId: number; seenOverAt: number | null }
+  | { kind: "completeCharge"; sessionId: number; seenOverAt: number | null; reading?: VehicleData }
   /** A session nobody saw, bracketed by two readings (R43). */
   | { kind: "reconstructCharge"; before: VehicleData; after: VehicleData; at: number }
   | { kind: "openUpdate"; at: number }
@@ -313,9 +313,7 @@ function chargingReading(state: MachineState, v: VehicleData, ctx: StepContext):
   // Reset trailDueAt so trailCheck arms a fresh 5-minute window instead of
   // duplicating the parked position emitted below.
   return again({ ...enter(s, "online", ctx.now), chargeId: null, trailDueAt: null }, [
-    { kind: "position", reading: v, drive: null },
-    { kind: "chargeSample", sessionId, reading: v },
-    { kind: "completeCharge", sessionId, seenOverAt: null },
+    { kind: "completeCharge", sessionId, seenOverAt: null, reading: v },
   ]);
 }
 

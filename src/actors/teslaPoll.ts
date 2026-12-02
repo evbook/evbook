@@ -155,15 +155,20 @@ export class TeslaPoller implements ProviderPoller {
 
     const status = await api.vehicleState(access.token, car.eid);
     if (!status.ok) return this.failure(status.error, car, situation);
-    await this.answered(true);
     const probe = probeState(status.value.state);
     // The full reading only after an online status read, and only where allowed (R11).
-    if (probe !== "online" || policy === "status-only") return { kind: "probe", state: probe };
+    if (probe !== "online" || policy === "status-only") {
+      await this.answered(true);
+      return { kind: "probe", state: probe };
+    }
 
     const data = await api.vehicleData(access.token, car.eid);
     if (data.ok) return this.reading(data.value, situation);
     // It said online but will not answer for data: treat the pass as asleep (M5 R11).
-    if (data.error.kind === "unavailable") return { kind: "probe", state: "asleep" };
+    if (data.error.kind === "unavailable") {
+      await this.answered(true);
+      return { kind: "probe", state: "asleep" };
+    }
     return this.failure(data.error, car, situation);
   }
 

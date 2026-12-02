@@ -241,6 +241,7 @@ export async function replay(
         counters.charges++;
         break;
       case "chargeCompleted":
+        if (write.positionWritten) counters.positions++;
         counters.energyAddedKwh += write.energyAdded ?? 0;
         break;
       case "chargeReconstructed":

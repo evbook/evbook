@@ -397,8 +397,8 @@ describe("charging", () => {
     await r.flush();
     const from = r.writes.length;
     await r.read(parked({ at: T0 + 2 * MIN, chargingState: "Complete" }), T0 + 2 * MIN);
-    expect(r.callsSince(from)).toEqual(["insertCharges", "completeChargingProcess"]);
-    // The parked position was flushed before the completion.
+    expect(r.callsSince(from)).toEqual(["completeChargingProcess"]);
+    expect(r.db.count("positions", "date_at = ?", T0 + 2 * MIN)).toBe(1);
     expect(r.writes.find((w) => w.name === "completeChargingProcess")!.buffered).toBe(0);
     expect(r.state.phase).toBe("online");
     expect(r.db.count("charges")).toBe(2);

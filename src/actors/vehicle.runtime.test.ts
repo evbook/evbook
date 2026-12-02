@@ -1558,3 +1558,78 @@ describe("PR #54 review regressions", () => {
     expect(summary?.batteryLevel).toBe(untimed.charge_state!.battery_level);
   });
 });
+
+it("retries a refused charge completion with one final position and sample", async () => {
+  answer(parked({ at: NOW }));
+  await tick();
+  at(MIN);
+  answer(charging({ at: NOW + MIN, chargerPower: 11, chargeEnergyAdded: 0.1 }));
+  await tick();
+  at(2 * MIN);
+  answer(parked({ at: NOW + 2 * MIN, chargingState: "Complete" }));
+  refuseTables = /UPDATE charging_processes SET end_date_at/;
+  await tick();
+  expect(await label()).toBe("charging");
+  expect(db.count("charges", "date_at = ?", NOW + 2 * MIN)).toBe(0);
+  expect(db.count("positions", "date_at = ?", NOW + 2 * MIN)).toBe(0);
+  renewActor();
+  refuseTables = null;
+  at(3 * MIN);
+  answer(parked({ at: NOW + 3 * MIN }));
+  await tick();
+  expect(db.count("charges", "date_at = ?", NOW + 2 * MIN)).toBe(1);
+  expect(db.count("positions", "date_at = ?", NOW + 2 * MIN)).toBe(1);
+  expect(db.count("charging_processes", "end_date_at = ?", NOW + 2 * MIN)).toBe(1);
+});
+
+it("retries a queued trail write after eviction without repeating the charge sample", async () => {
+  answer(parked({ at: NOW }));
+  await tick();
+  at(MIN);
+  answer(charging({ at: NOW + MIN, chargerPower: 11, chargeEnergyAdded: 0.1 }));
+  await tick();
+  at(6 * MIN);
+  answer(charging({ at: NOW + 6 * MIN, chargerPower: 11, chargeEnergyAdded: 1.0 }));
+  refuseTables = /INTO charges/i;
+  await tick();
+  expect(db.count("charges", "date_at = ?", NOW + 6 * MIN)).toBe(0);
+  at(7 * MIN);
+  answer(charging({ at: NOW + 7 * MIN, chargerPower: 11, chargeEnergyAdded: 1.1 }));
+  refuseTables = /INTO positions/i;
+  await tick();
+  expect(db.count("charges", "date_at = ?", NOW + 6 * MIN)).toBe(1);
+  renewActor();
+  at(8 * MIN);
+  answer(charging({ at: NOW + 8 * MIN, chargerPower: 11, chargeEnergyAdded: 1.2 }));
+  refuseTables = null;
+  await tick();
+  expect(db.count("charges", "date_at = ?", NOW + 6 * MIN)).toBe(1);
+  expect(db.count("positions", "date_at = ?", NOW + 6 * MIN)).toBe(1);
+});
+
+it("restores an active charge after the first read of its stored reading fails", async () => {
+  answer(parked({ at: NOW }));
+  await tick();
+  at(MIN);
+  answer(charging({ at: NOW + MIN, chargerPower: 11, chargeEnergyAdded: 0.1 }));
+  await tick();
+  expect(await label()).toBe("charging");
+  renewActor();
+  const original = storage.get.bind(storage);
+  let fail = true;
+  storage.get = async <T>(key: string) => {
+    if (fail && key === "reading") {
+      fail = false;
+      throw new Error("temporarily unavailable");
+    }
+    return original<T>(key);
+  };
+  await expect(actor.getSummary()).rejects.toThrow("temporarily unavailable");
+  at(2 * MIN);
+  answer(charging({ at: NOW + 2 * MIN, chargerPower: 11, chargeEnergyAdded: 0.2 }));
+  await tick();
+  at(2 * MIN + 5 * S);
+  await tick();
+  expect(db.count("charging_processes")).toBe(1);
+  expect(await label()).toBe("charging");
+});

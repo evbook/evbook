@@ -169,8 +169,6 @@ export class VehicleActor {
   private askedCar = false;
   /** What the poll under way read from the car and is storing now: held if that fails (W3). */
   private unheld: HeldEvent | null = null;
-  /** `this.tally.stored` right before `apply()` started for `this.unheld`. */
-  private unheldStoredBase = 0;
   /** What the poll under way tried to store (W1). */
   private tally: StoreTally = emptyTally();
   /** The database, through the wrapper that tallies store attempts. */
@@ -678,9 +676,11 @@ export class VehicleActor {
     const tally = this.tally;
     const message = tally.message ?? (error instanceof Error ? error.message : String(error));
     await this.store.rollbackBuffer().catch(() => {});
-    // Held unless its outcome reached the database before something else
-    // failed: replayed, it would write those rows twice (W4).
-    if (this.unheld && (tally.failed > 0 || tally.stored === 0)) await this.store.hold(this.unheld).catch(() => {});
+    // A checkpointed reading resumes its remaining writes; an uncheckpointed
+    // event can be replayed if a write failed or nothing was stored.
+    if (this.unheld && (this.unheld.appliedNextMs !== undefined || tally.failed > 0 || tally.stored === 0)) {
+      await this.store.hold(this.unheld).catch(() => {});
+    }
     this.unheld = null;
     await this.store.persistHeld().catch(() => {});
     const last = await this.loadWriteFailures();
@@ -796,7 +796,6 @@ export class VehicleActor {
           await this.store.hold(event);
         } else {
           this.unheld = event;
-          this.unheldStoredBase = this.tally.stored;
           const handled = await this.apply(carId, repo, state, event, settings);
           this.unheld = null;
           // Advance the buffer mark once `apply()` has committed its state, so
@@ -853,8 +852,7 @@ export class VehicleActor {
     while (held.length > 0) {
       const event = held[0]!;
       try {
-        const handled = await this.apply(carId, repo, state, event, settings);
-        await this.flushBuffer(repo, true);
+        const handled = await this.apply(carId, repo, state, event, settings, true);
         await this.store.markBuffer();
         state = handled.state;
         nextMs = handled.nextMs;
@@ -878,42 +876,42 @@ export class VehicleActor {
     state: MachineState,
     event: HeldEvent,
     settings: SleepSettings,
+    flushAll = false,
   ): Promise<{ state: MachineState; nextMs: number }> {
     const at = event.at;
     const sink = this.liveSink(carId, repo);
     // The last step's state is stored below, once, with the trail's clock and
     // the poll's bookkeeping: one write of the record per poll (E2).
-    const handled = await handleEvent(state, event, { now: at, settings }, sink, this.machineStep, false);
+    const handled =
+      event.appliedNextMs === undefined
+        ? await handleEvent(state, event, { now: at, settings }, sink, this.machineStep, false)
+        : { state, nextMs: event.appliedNextMs, stale: false, bounded: false };
     let next = handled.state;
 
-    // A stale reading learns nothing: no trail position, no tyre row (M6 R8).
-    if (event.kind === "reading" && !handled.stale) {
-      const reading = next.last ?? event.data;
-      try {
+    try {
+      if (event.kind === "reading" && !handled.stale) {
+        const reading = next.last ?? event.data;
         const trail = trailCheck(next, at);
         if (trail.write) await repo.insertPositions([{ driveId: null, attrs: createPosition(reading) }]);
         next = trail.state;
         await this.maybeStoreTyreReading(repo, reading);
-      } catch (error) {
-        // If `handleEvent` already wrote rows to D1 (e.g. a charge sample),
-        // persist its completed state and do not re-hold `event`, or retrying
-        // it would duplicate those rows.
-        if (this.unheld === event && this.tally.stored > this.unheldStoredBase) {
-          await this.storeState(next).catch(() => {});
-          await this.store.markBuffer().catch(() => {});
-          this.unheld = null;
-        }
-        throw error;
+      } else {
+        next = trailAfterStatus(next);
       }
-    } else {
-      next = trailAfterStatus(next);
+      await this.storeState(next);
+      // Flush every position on replay before releasing its event from the queue.
+      await this.flushBuffer(repo, handled.bounded || flushAll);
+    } catch (error) {
+      if (event.kind === "reading" && !handled.stale) {
+        // The machine has already applied this reading. Keep its progress even
+        // when this is itself a retry and only a trail, tyre or buffer write failed.
+        await this.storeState(next);
+        await this.store.persistBuffer();
+        await this.store.markBuffer();
+        this.store.markApplied(event, handled.nextMs);
+      }
+      throw error;
     }
-    await this.storeState(next);
-
-    // The kept buffer rule once the event's writes are done (M6 R5); all of it
-    // when handling stopped at the step bound (M6 R6).
-    await this.flushBuffer(repo, handled.bounded);
-    await this.store.persistBuffer();
     return { state: next, nextMs: handled.nextMs };
   }
 

@@ -36,7 +36,7 @@ export type WriteReport =
   /** A session opened: its position and its first sample were written with it. */
   | { kind: "chargeOpened" }
   | { kind: "chargeSample" }
-  | { kind: "chargeCompleted"; energyAdded: number | null }
+  | { kind: "chargeCompleted"; energyAdded: number | null; positionWritten: boolean }
   /** A session nobody saw: one position and `samples` samples. */
   | { kind: "chargeReconstructed"; samples: number };
 
@@ -178,8 +178,18 @@ export async function applyEffects(state: MachineState, effects: Effect[], sink:
         break;
       case "completeCharge": {
         const seenOverAt = live ? (effect.seenOverAt ?? undefined) : undefined;
-        const completed = await repo.completeChargingProcess(effect.sessionId, seenOverAt);
-        sink.report?.({ kind: "chargeCompleted", energyAdded: completed.energyAdded });
+        const completed = effect.reading
+          ? await repo.completeChargingProcess(effect.sessionId, seenOverAt, true, {
+              position: createPosition(effect.reading),
+              charge: createCharge(effect.reading),
+            })
+          : await repo.completeChargingProcess(effect.sessionId, seenOverAt);
+        if (effect.reading) sink.report?.({ kind: "chargeSample" });
+        sink.report?.({
+          kind: "chargeCompleted",
+          energyAdded: completed.energyAdded,
+          positionWritten: completed.positionWritten === true,
+        });
         break;
       }
       case "reconstructCharge":
