@@ -1,6 +1,7 @@
 import type { CarSummaryDto, Provider, VehicleDetailsDto } from "@shared/api-types";
 import { fingerprint } from "../core/provider/snapshot";
 import type { VehicleData } from "../core/tesla/wire";
+import type { MachineState } from "../core/machine/state";
 import type { AppEnv } from "../platform/env";
 
 /**
@@ -41,9 +42,10 @@ export interface PolledCar {
 
 /**
  * The car's state-machine state as the actor holds it, handed to every pass.
- * Its shape belongs to the state machine.
+ * Its shape belongs to the state machine (core/machine/state.ts); a poller
+ * whose reads do not depend on it ignores it.
  */
-export type MachineState = unknown;
+export type { MachineState } from "../core/machine/state";
 
 export type PassResult =
   /**

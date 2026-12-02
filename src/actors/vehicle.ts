@@ -1,4 +1,25 @@
 import { createTyreReading } from "../core/tesla/tyres";
+import { createPosition } from "../core/tesla/payload";
+import { handleEvent, applyEffects, type ExecutorSink, type StepFunction } from "../core/machine/executor";
+import { creditWake, readFailed, resume, step, suspend, viewAsFallingAsleep } from "../core/machine/machine";
+import { CADENCE, sleepSettings, type SleepSettings } from "../core/machine/rules";
+import { LEGACY_STATE_KEY, freshState, isAwake as machineIsAwake } from "../core/machine/state";
+import { trailAfterStatus, trailCheck } from "../core/machine/trail";
+import { VehicleStore, type HeldEvent } from "./vehicleStore";
+import {
+  DATABASE_CHECK_EVERY_MS,
+  FAILED_TICK_RETRY_MS,
+  afterCarAsked,
+  afterFailure,
+  afterQuietPoll,
+  carDue,
+  emptyTally,
+  heldOff,
+  inWriteError,
+  tallyingDatabase,
+  type StoreTally,
+  type WriteErrorRecord,
+} from "./writeError";
 import type { VehicleData } from "../core/tesla/wire";
 import type { BufferedPosition } from "../core/bufferedPosition";
 import { Repo } from "../db/repo";
@@ -10,12 +31,11 @@ import {
   type CarCommand,
   type CommandResult,
   type MachineState,
-  type PassResult,
   type PolledCar,
   type ProviderPoller,
 } from "./providerPoll";
 import type { AppEnv } from "../platform/env";
-import type { ActorStorage } from "../platform/ports";
+import type { ActorStorage, SqlDatabase } from "../platform/ports";
 import type { CarSummaryDto, Provider } from "@shared/api-types";
 import { canDo, capabilitiesOf } from "@shared/capabilities";
 
@@ -67,6 +87,30 @@ export function alarmOwnsLoop(alarm: number | null, now: number): boolean {
   return alarm !== null && alarm - now < CRON_PERIOD_MS && alarm > now - WATCHDOG_GRACE_MS;
 }
 
+/**
+ * Keys the version before the state machine's rewrite kept, which nothing reads
+ * any more (M6 R44, R45). Deleted with the old state. Never `buffer` or
+ * `bufferStartedAt`: those hold positions not yet written.
+ */
+const RETIRED_KEYS = [
+  LEGACY_STATE_KEY,
+  "nextHeartbeatAt",
+  "authCache",
+  "refusedAfterRefresh",
+  "breaker:apiError",
+  "breaker:notFound",
+];
+
+/** A short, stable fingerprint of a string (FNV-1a, 32 bits, hex): enough to tell a change. */
+function shortFingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16);
+}
+
 /** What the poller needs to know about its car, read once per tick. */
 interface CarRow {
   eid: number | null;
@@ -79,6 +123,15 @@ interface CarRow {
 interface Pace {
   delayMs?: number;
   minDelayMs?: number;
+}
+
+/**
+ * The next poll after a handled result (M6 R6, R7): the provider's pace delay
+ * when the pass gave one, else the state machine's interval (15 s when it
+ * stopped at its step bound), never below the poller's minimum.
+ */
+export function nextPollDelay(pace: Pace, machineMs: number): number {
+  return Math.max(pace.minDelayMs ?? 0, pace.delayMs ?? machineMs);
 }
 
 /**
@@ -97,39 +150,193 @@ interface Pace {
  */
 export class VehicleActor {
   private queue: Promise<unknown> = Promise.resolve();
+  /** The actor's own storage, within the quota budgets (vehicleStore.ts). */
+  private readonly store: VehicleStore;
+  /** Whether the poll under way asked the car anything (for `WriteErrorRecord.nextCarReadAt`). */
+  private askedCar = false;
+  /** What the poll under way read from the car and is storing now: held if that fails (W3). */
+  private unheld: HeldEvent | null = null;
+  /** What the poll under way tried to store (W1). */
+  private tally: StoreTally = emptyTally();
+  /** The database, through the wrapper that tallies store attempts. */
+  private readonly db: SqlDatabase;
+  /** @internal Test seam: the state machine's step, which a spec may contrive (M6 E4). Production never overrides it. */
+  protected machineStep: StepFunction = step;
 
   constructor(
     protected readonly storage: ActorStorage,
     protected readonly env: AppEnv,
-  ) {}
+  ) {
+    this.store = new VehicleStore(storage);
+    this.db = tallyingDatabase(env.DB, () => this.tally);
+  }
 
   /** Run `fn` after every call queued before it has finished; a throw does not jam the queue. */
   private serially<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(fn, fn);
+    // Each call starts by reading the small record: what this object
+    // remembers is checked against storage once per call (vehicleStore.ts).
+    const call = async () => {
+      await this.store.sync();
+      return fn();
+    };
+    const run = this.queue.then(call, call);
     this.queue = run.catch(() => {});
     return run;
   }
 
-  private async carId(): Promise<number | null> {
-    return (await this.storage.get<number>("carId")) ?? null;
+  private carId(): Promise<number | null> {
+    return this.store.carId();
   }
 
-  /** The car's state-machine state, as this actor stores it. */
-  private machineState(): Promise<MachineState> {
-    throw new Error("clean-room: not implemented");
+  /**
+   * The car's state-machine state as stored, or null when there is none to use:
+   * nothing stored, another format, or the previous version's `fsm` key present
+   * (M5 R80). Reads only; for the summary.
+   */
+  private async storedState(): Promise<MachineState | null> {
+    if (await this.store.legacyPresent()) return null;
+    return this.store.machine();
+  }
+
+  /** Store the machine's state (only what changed: vehicleStore.ts). */
+  private storeState(state: MachineState): Promise<void> {
+    return this.store.saveMachine(state);
+  }
+
+  /**
+   * The car's state-machine state, starting it cold when there is none to use
+   * (M5 R81, M6 R1). A cold start deletes the previous version's keys unread,
+   * and writes any positions they left in the buffer before anything else
+   * happens (M5 R84). Called only from serialised calls.
+   */
+  private async machineState(carId: number): Promise<MachineState> {
+    const legacy = await this.store.legacyPresent();
+    const stored = legacy ? null : await this.store.machine();
+    if (stored) return stored;
+
+    if (legacy) {
+      await this.storage.delete(RETIRED_KEYS);
+      this.store.legacyGone();
+    }
+    // A car with a past (an old state, a state this version cannot use, or a
+    // timeline in the database) may be asleep right now: until its first full
+    // reading it gets the two-read wake confirmation, like an asleep car. A car
+    // with no past at all is read after one online status read (M6 E1).
+    const past = legacy || (await this.store.hadState()) || (await this.repo(carId).hasStates());
+    const state = freshState(Date.now(), { confirmWake: past, leftovers: true });
+    await this.flushLeftBuffer(this.repo(carId));
+    await this.storeState(state);
+    return state;
+  }
+
+  /**
+   * Positions a previous version left in the buffer: written, not dropped. Rows
+   * that cannot be a position (no time) are the only ones let go, so one bad row
+   * cannot fail every tick after an upgrade.
+   */
+  private async flushLeftBuffer(repo: Repo): Promise<void> {
+    const buffer: unknown[] = await this.store.buffer();
+    if (buffer.length === 0) return;
+    const rows = buffer.filter(
+      (row): row is BufferedPosition =>
+        typeof row === "object" &&
+        row !== null &&
+        typeof (row as BufferedPosition).attrs?.date_at === "number" &&
+        ((row as BufferedPosition).driveId === null || typeof (row as BufferedPosition).driveId === "number"),
+    );
+    await repo.insertPositions(rows);
+    await this.store.emptyBuffer();
+    await this.storage.delete("bufferStartedAt");
+  }
+
+  /** How the executor writes for this car: the actor's buffer for positions, its storage for the state. */
+  private liveSink(carId: number, repo: Repo): ExecutorSink {
+    return {
+      repo,
+      live: true,
+      bufferPosition: (row) => this.pushBuffer(row),
+      flushPositions: () => this.flushBuffer(repo, true),
+      checkpoint: (state) => this.storeState(state),
+      closeLeftovers: (doing) => this.closeLeftovers(carId, repo, doing),
+    };
+  }
+
+  /**
+   * After a cold start, close the drives, sessions and installs the previous
+   * state left open that the first reading shows the car is not doing, each at
+   * its own last sample (M5 R81). One the car is still doing is left to the
+   * abandoned-session sweep, which closes it once the new row supersedes it.
+   * While an import runs for the car nothing is touched: open rows may be the
+   * import's own, and the sweep is theirs.
+   */
+  private async closeLeftovers(
+    carId: number,
+    repo: Repo,
+    doing: { driving: boolean; charging: boolean; updating: boolean },
+  ): Promise<void> {
+    const open = { results: await repo.openRows() };
+    const due = open.results.filter(
+      (row) =>
+        (row.kind === "drive" && !doing.driving) ||
+        (row.kind === "charge" && !doing.charging) ||
+        (row.kind === "update" && !doing.updating),
+    );
+    if (due.length === 0 || (await this.importRunning(carId))) return;
+    for (const row of due) {
+      if (row.kind === "drive") await repo.closeDrive(row.id);
+      else if (row.kind === "charge") await repo.completeChargingProcess(row.id);
+      else await repo.finishUpdate(row.id, row.version, row.start_date_at);
+    }
+  }
+
+  /** Whether a history import is writing this car's rows now. Unsure counts as yes: the sweep is the safe default. */
+  private async importRunning(carId: number): Promise<boolean> {
+    try {
+      const job = await this.env.actors.importer().status();
+      return job?.phase === "importing" && job.carId === carId;
+    } catch {
+      return true;
+    }
   }
 
   private repo(carId: number): Repo {
-    return new Repo(this.env.DB, carId, this.env.NOMINATIM_HOST, this.env.ELEVATION_HOST);
+    return new Repo(this.db, carId, this.env.NOMINATIM_HOST, this.env.ELEVATION_HOST);
   }
 
   private async carRow(carId: number): Promise<CarRow | null> {
-    return this.env.DB.prepare("SELECT eid, vin, provider, account FROM cars WHERE id = ?").bind(carId).first<CarRow>();
+    return this.db.prepare("SELECT eid, vin, provider, account FROM cars WHERE id = ?").bind(carId).first<CarRow>();
   }
 
   /** The car's poller (actors/pollers.ts); null for a provider this build does not know. */
   private poller(car: CarRow | null): ProviderPoller | null {
-    return pollerFor(car?.provider, this.storage, this.env);
+    return pollerFor(car?.provider, this.pollerStorage(), this.env);
+  }
+
+  #pollerStorage: { generation: number; storage: ActorStorage } | null = null;
+
+  /**
+   * The storage handed to pollers: the same storage, through a handle that is
+   * replaced whenever the store found its storage changed behind it, so what a
+   * poller keeps in memory per handle (teslaPoll.ts) is dropped with it.
+   */
+  private pollerStorage(): ActorStorage {
+    const generation = this.store.generation;
+    if (this.#pollerStorage?.generation !== generation) {
+      const s = this.storage;
+      const storage: ActorStorage = {
+        get: ((key: string) => s.get(key)) as ActorStorage["get"],
+        put: ((key: string | Record<string, unknown>, value?: unknown) =>
+          typeof key === "string" ? s.put(key, value) : s.put(key)) as ActorStorage["put"],
+        delete: ((key: string | string[]) => s.delete(key as string)) as ActorStorage["delete"],
+        deleteAll: () => s.deleteAll(),
+        list: (options) => s.list(options),
+        getAlarm: () => s.getAlarm(),
+        setAlarm: (at) => s.setAlarm(at),
+        deleteAlarm: () => s.deleteAlarm(),
+      };
+      this.#pollerStorage = { generation, storage };
+    }
+    return this.#pollerStorage.storage;
   }
 
   private polledCar(carId: number, car: CarRow): PolledCar {
@@ -142,10 +349,10 @@ export class VehicleActor {
   }
 
   private async ensureRunningNow(carId: number): Promise<void> {
-    await this.storage.put("carId", carId);
+    await this.store.setCarId(carId);
     const armed = (await this.storage.getAlarm()) !== null;
-    const due = await this.storage.get<number>("nextDueAt");
-    if (armed || due !== undefined) return;
+    const due = await this.store.due();
+    if (armed || due !== null) return;
     await this.schedule(carId, 1_000);
   }
 
@@ -155,9 +362,9 @@ export class VehicleActor {
   }
 
   private async restartPollingNow(carId: number): Promise<void> {
-    await this.storage.put("carId", carId);
+    await this.store.setCarId(carId);
     await this.poller(await this.carRow(carId))?.restart();
-    await this.storage.delete("lastError");
+    await this.store.clearError();
     await this.schedule(carId, 1_000);
   }
 
@@ -168,7 +375,7 @@ export class VehicleActor {
    */
   pollDue(carId: number): Promise<void> {
     return this.serially(async () => {
-      await this.storage.put("carId", carId);
+      await this.store.setCarId(carId);
       const alarm = await this.storage.getAlarm();
       const now = Date.now();
       // A live alarm means the fast loop owns this car — driving, charging, or
@@ -178,8 +385,9 @@ export class VehicleActor {
       // The cron read a deadline this object has since moved: the tick it
       // queued behind (or a suspend) went onto the cron's clock — asleep,
       // suspended, a 429's back-off — and the wait is not over yet.
-      const due = await this.storage.get<number>("nextDueAt");
-      if (alarm === null && due !== undefined && due > now + CRON_SLACK_MS) return;
+      // The deadline as this object last set it (the watchdog's included), else as stored.
+      const due = this.store.d1Due !== undefined ? this.store.d1Due : await this.store.due();
+      if (alarm === null && due !== null && due > now + CRON_SLACK_MS) return;
       await this.tickSafely();
     });
   }
@@ -204,14 +412,14 @@ export class VehicleActor {
    * is evicted and costs nothing until the cron calls back. A parked car lives
    * entirely on the second branch.
    */
-  private async schedule(carId: number, delayMs: number): Promise<void> {
+  private async schedule(carId: number, delayMs: number, flush = true): Promise<void> {
     const at = Date.now() + Math.max(0, delayMs);
     if (delayMs >= CRON_PERIOD_MS) {
       // The buffer batches a loop faster than the cron. Off it, a buffered row
       // would wait for the next poll — 21 minutes for the last position before
       // a Tesla suspends. Not at the cost of the schedule: rows that cannot be
       // written now stay buffered for the next flush.
-      await this.flushBuffer(this.repo(carId), true).catch(() => {});
+      if (flush) await this.flushBuffer(this.repo(carId), true).catch(() => {});
       await this.storage.deleteAlarm();
       await this.setNextDue(carId, at, true);
     } else {
@@ -226,27 +434,41 @@ export class VehicleActor {
    * stored value is still close enough to serve as a watchdog.
    */
   private async setNextDue(carId: number, at: number, exact: boolean): Promise<void> {
-    const written = await this.storage.get<number>("nextDueAt");
-    if (!exact && written !== undefined && Math.abs(at - written) < NEXT_DUE_WRITE_SLACK_MS) return;
-    await this.env.DB.prepare("UPDATE cars SET next_due_at = ? WHERE id = ?").bind(at, carId).run();
-    await this.storage.put("nextDueAt", at);
+    const now = Date.now();
+    const written = this.store.d1Due !== undefined ? this.store.d1Due : await this.store.due();
+    if (!exact && written !== null && Math.abs(at - written) < NEXT_DUE_WRITE_SLACK_MS) return;
+    // A steady minute's cadence is what the cron serves anyway: a deadline
+    // already due stays due, and no row is written each minute (E5).
+    if (exact && at - now <= CRON_PERIOD_MS && written !== null && written <= now) return;
+    await this.db.prepare("UPDATE cars SET next_due_at = ? WHERE id = ?").bind(at, carId).run();
+    this.store.d1Due = at;
+    // The watchdog behind an alarm goes to the database only; the cron's own
+    // deadline is also kept here, for `pollDue` and `ensureRunning`.
+    if (exact) await this.store.setDue(at);
   }
 
   /** Off both clocks: no alarm, and nothing for the cron to pick up. */
   private async unschedule(carId: number): Promise<void> {
     await this.storage.deleteAlarm();
-    await this.storage.delete("nextDueAt");
-    await this.env.DB.prepare("UPDATE cars SET next_due_at = NULL WHERE id = ?").bind(carId).run();
+    await this.store.clearDue();
+    await this.db.prepare("UPDATE cars SET next_due_at = NULL WHERE id = ?").bind(carId).run();
+    this.store.d1Due = null;
   }
 
   async getSummary(): Promise<CarSummaryDto | null> {
+    await this.store.sync();
     const carId = await this.carId();
     if (carId === null) return null;
-    const state = await this.machineState();
+    const state = await this.storedState();
     const settings = await this.repo(carId).getCarSettings();
-    const summary = buildSummary(carId, state, settings);
-    summary.lastFetchAt = (await this.storage.get<number>("lastFetchAt")) ?? null;
-    summary.lastError = (await this.storage.get<string>("lastError")) ?? null;
+    const summary = buildSummary(carId, state, sleepSettings(settings));
+    summary.lastFetchAt = await this.store.lastFetchAt();
+    summary.lastError = await this.store.lastError();
+    // In write error the card shows it steadily, even if storing it failed too (B1).
+    const failures = this.store.rt.writeError;
+    if (summary.lastError === null && failures && inWriteError(failures)) {
+      summary.lastError = `tick failed: ${failures.message}`;
+    }
     const car = await this.carRow(carId);
     const poller = this.poller(car);
     if (car) summary.provider = poller ? (car.provider as Provider) : "unknown";
@@ -264,14 +486,62 @@ export class VehicleActor {
     return summary;
   }
 
-  /** Manual suspend (PUT /api/v1/cars/:id/logging/suspend). */
+  /**
+   * Manual suspend (PUT /api/v1/cars/:id/logging/suspend): leave an idle,
+   * unblocked car alone now, as the state machine would once the idle period
+   * ran out (M5 R50, M6 R13–R15).
+   */
   suspendLogging(): Promise<{ ok: boolean; reason?: string }> {
-    throw new Error("clean-room: not implemented");
+    return this.serially(async () => {
+      const carId = await this.carId();
+      if (carId === null) return { ok: false, reason: "Car is not being logged" };
+      const car = await this.carRow(carId);
+      if (!canDo(car?.provider, "sleep")) return { ok: false, reason: refusal(car?.provider) };
+
+      const repo = this.repo(carId);
+      const settings = sleepSettings(await repo.getCarSettings());
+      const state = await this.machineState(carId);
+      const answer = suspend(state, settings, Date.now());
+      if (!answer.ok) return { ok: false, reason: answer.reason };
+      if (!answer.changed) return { ok: true };
+
+      // The buffer first, then the suspend position, so that it is the last on record.
+      const sink = this.liveSink(carId, repo);
+      await this.flushBuffer(repo, true);
+      const next = await applyEffects(answer.state, answer.effects, sink);
+      await this.flushBuffer(repo, true);
+      await sink.checkpoint(next);
+      // Minutes away: the cron's clock, with no alarm keeping the object resident.
+      await this.schedule(carId, answer.nextMs);
+      return { ok: true };
+    });
   }
 
-  /** Undo a manual suspend (PUT /api/v1/cars/:id/logging/resume). */
+  /**
+   * Undo a manual suspend (PUT /api/v1/cars/:id/logging/resume). A car falling
+   * asleep goes back online and is polled within a second; any other car keeps
+   * its state and has its next poll brought forward to within 10 s (M5 R51).
+   */
   resumeLogging(): Promise<{ ok: boolean }> {
-    throw new Error("clean-room: not implemented");
+    return this.serially(async () => {
+      const carId = await this.carId();
+      if (carId === null) return { ok: false };
+      const state = await this.machineState(carId);
+      const now = Date.now();
+      const answer = resume(state, now);
+      const minDelayMs = this.poller(await this.carRow(carId))?.minDelayMs ?? 0;
+      if (answer.changed) {
+        await this.storeState(answer.state);
+        await this.schedule(carId, Math.max(minDelayMs, answer.nextMs));
+        return { ok: true };
+      }
+      // A resume always sets a new due time, unless an alarm is due sooner:
+      // a deadline already due waits for the cron, up to a minute (F2).
+      const alarm = await this.storage.getAlarm();
+      const delayMs = Math.max(minDelayMs, answer.nextMs);
+      if (alarm === null || alarm - now > delayMs) await this.schedule(carId, delayMs);
+      return { ok: true };
+    });
   }
 
   /**
@@ -287,24 +557,25 @@ export class VehicleActor {
     if (carId === null) return { ok: false, reason: "Car is not being logged" };
     const car = await this.carRow(carId);
     if (!canDo(car?.provider, "wake")) return { ok: false, reason: refusal(car?.provider) };
-    if (await this.isAwake()) return { ok: true };
+    if (await this.isAwake(carId)) return { ok: true };
 
     const result = await this.send(carId, car, { kind: "wake" });
     if (!result.ok) return result;
 
-    await this.noteWakeSent();
+    await this.noteWakeSent(carId);
     await this.schedule(carId, 1_000);
     return { ok: true };
   }
 
   /** Whether the state machine already holds the car as awake, so a wake would be wasted. */
-  private isAwake(): Promise<boolean> {
-    throw new Error("clean-room: not implemented");
+  private async isAwake(carId: number): Promise<boolean> {
+    return machineIsAwake(await this.machineState(carId));
   }
 
-  /** Tell the state machine a wake was sent on the owner's say-so. */
-  private noteWakeSent(): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  /** Tell the state machine a wake was sent on the owner's say-so: it counts as one online status read (M5 R13). */
+  private async noteWakeSent(carId: number): Promise<void> {
+    const state = await this.machineState(carId);
+    await this.storeState(creditWake(state, Date.now()));
   }
 
   /** Share a destination to the car's navigation. */
@@ -329,95 +600,279 @@ export class VehicleActor {
     return this.serially(() => this.tickSafely());
   }
 
+  /**
+   * One poll, with the write-error rule around it (clean-room-specs/
+   * _AMENDMENTS-7 W1–W4, which replaces A2, B1, C1, C2, F1 and M6 R47).
+   *
+   * What the poll tried to store is tallied by the database wrapper
+   * (`tallyingDatabase`): a write that changed a row is a successful store
+   * attempt, a write that threw a failed one, and a statement that changed
+   * nothing neither. A poll whose writes failed counts one failure (three in a
+   * row: write error); one that stored something resets the count; one that
+   * stored nothing, a status read with nothing to record, leaves it be.
+   */
   private async tickSafely(): Promise<void> {
+    this.tally = emptyTally();
+    this.askedCar = false;
+    this.unheld = null;
+    let carId: number | null = null;
     try {
-      await this.tick();
+      await this.store.markBuffer();
+      carId = await this.carId();
+      if (carId === null) return;
+      await this.tick(carId);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      await this.storage.put("lastError", `tick failed: ${message}`);
-      const carId = await this.carId();
-      // Try again at the idle cadence, a minute.
-      if (carId !== null) await this.schedule(carId, 60_000);
+      await this.afterFailedTick(carId, error);
     }
   }
 
-  private async tick(): Promise<void> {
-    const carId = await this.carId();
-    if (carId === null) return;
+  /**
+   * A poll threw. If one of its writes failed it counts toward write error;
+   * a throw with no failed write (a read of the database, the car's storage)
+   * counts neither way. Either way the event it read is held, its buffered
+   * positions are dropped with it, and the next poll comes in a minute.
+   */
+  private async afterFailedTick(carId: number | null, error: unknown): Promise<void> {
+    const tally = this.tally;
+    const message = tally.message ?? (error instanceof Error ? error.message : String(error));
+    await this.store.rollbackBuffer().catch(() => {});
+    // Held unless its outcome reached the database before something else
+    // failed: replayed, it would write those rows twice (W4).
+    if (this.unheld && (tally.failed > 0 || tally.stored === 0)) await this.store.hold(this.unheld).catch(() => {});
+    this.unheld = null;
+    await this.store.persistHeld().catch(() => {});
+    const last = await this.loadWriteFailures();
+    const now = Date.now();
+    let record = last;
+    let retryMs = FAILED_TICK_RETRY_MS;
+    if (tally.failed > 0) {
+      const silenceMs = carId !== null ? await this.silenceMs(carId) : sleepSettings(null).suspend_min * 60_000;
+      // A store attempt that succeeded earlier in the poll reset the count (W2).
+      const before = tally.storedAtFailure > 0 ? null : last;
+      ({ record, retryMs } = afterFailure(before, message, now, silenceMs, this.askedCar));
+    } else if (tally.stored > 0) {
+      // Something was stored, and nothing failed to be: the count starts again (W2, W4).
+      record = null;
+    } else if (last && inWriteError(last)) {
+      record = afterQuietPoll(last, now);
+      retryMs = DATABASE_CHECK_EVERY_MS;
+    }
+    this.store.rt.writeError = record;
+    await this.store.showError(`tick failed: ${message}`).catch(() => {});
+    await this.store.commit().catch(() => {});
+    // Not flushing the buffer: a write that succeeds now would hide the
+    // failure. The schedule can fail too (the cron's deadline is a database
+    // write); then the cron keeps calling, and the record holds it off.
+    if (carId !== null) await this.schedule(carId, retryMs, false).catch(() => {});
+  }
+
+  /** The falling-asleep silence for the car, `suspend_min` (21 minutes by default). */
+  private async silenceMs(carId: number): Promise<number> {
+    const settings = await this.repo(carId)
+      .getCarSettings()
+      .catch(() => null);
+    return sleepSettings(settings).suspend_min * 60_000;
+  }
+
+  private async loadWriteFailures(): Promise<WriteErrorRecord | null> {
+    await this.store.load().catch(() => {});
+    return this.store.rt.writeError;
+  }
+
+  private async tick(carId: number): Promise<void> {
+    // In write error the next probe holds even when its deadline could not be
+    // written: the cron, still reading the old one, calls every minute.
+    const record = await this.loadWriteFailures();
+    if (heldOff(record, Date.now(), CRON_SLACK_MS)) return;
 
     const repo = this.repo(carId);
-    const settings = await repo.getCarSettings();
-    if (!settings.enabled) {
+    const settingsRow = await repo.getCarSettings();
+    if (!settingsRow.enabled) {
       await this.flushBuffer(repo, true);
       await this.unschedule(carId);
       return;
     }
-
+    const settings = sleepSettings(settingsRow);
     const car = await this.carRow(carId);
     const poller = this.poller(car);
     if (!car || !poller) {
       // A provider this build cannot poll (a database from a newer EVBook), or
       // a car whose row is gone: read nothing, and say so.
-      await this.storage.put(
-        "lastError",
-        car ? `EVBook cannot read a ${car.provider} car` : "Car is not in the database",
-      );
+      await this.store.showError(car ? `EVBook cannot read a ${car.provider} car` : "Car is not in the database");
       await this.schedule(carId, 6 * 60 * 60_000);
       return;
     }
 
-    const state = await this.machineState();
-    const result = await poller.pass(this.polledCar(carId, car), state);
-    const minDelayMs = poller.minDelayMs;
-    if (result.kind === "wait") {
-      if (result.error !== undefined) await this.storage.put("lastError", result.error);
-      await this.schedule(carId, Math.max(minDelayMs, result.untilMs));
-      return;
-    }
+    // 1. What earlier polls read and could not store, oldest first, each at
+    //    its own time, asking the car nothing (W3, W4). In write error this is
+    //    the store probe.
+    let state = await this.machineState(carId);
+    const drained = await this.drain(carId, repo, state, settings);
+    state = drained.state;
+    let failure = drained.failure;
+    let nextMs = drained.nextMs;
 
-    await this.storage.delete("lastError");
-    await this.storage.put("lastFetchAt", Date.now());
-    // The pass's own clock started before its calls did.
-    const delayMs = result.kind === "event" && result.nextAt !== undefined ? result.nextAt - Date.now() : undefined;
-    await this.dispatch(carId, state, result, settings, { delayMs, minDelayMs });
+    // 2. In write error with nothing held, the probe rewrites the car's own row (W3).
+    const wasInError = inWriteError(record);
+    if (wasInError && failure === null && this.tally.stored === 0 && (await this.store.held()).length === 0) {
+      await repo.touchCar().catch((error: unknown) => (failure = error));
+    }
+    // The first store attempt that succeeds ends write error (W4).
+    const inError = wasInError && this.tally.stored === 0;
+
+    // 3. The car. In write error at most once per silence period, read as a car
+    //    falling asleep: a status read, and a full read only if it says online.
+    //    Back from write error, a status read first as well (W4).
+    let view: MachineState | null = state;
+    if (inError) view = carDue(record!, Date.now()) ? viewAsFallingAsleep(state) : null;
+    else if (wasInError) view = viewAsFallingAsleep(state);
+    let waitMs: number | null = null;
+    let pace: Pace = { minDelayMs: poller.minDelayMs };
+    if (view) {
+      this.askedCar = true;
+      const result = await poller.pass(this.polledCar(carId, car), view);
+      if (result.kind === "wait") {
+        // A failed read breaks a run of online status reads (M5 R12, amendment A4).
+        if (failure === null && (await this.store.held()).length === 0) {
+          const reset = readFailed(state);
+          if (reset !== state) await this.storeState(reset);
+        }
+        if (result.error !== undefined) await this.store.showError(result.error);
+        waitMs = Math.max(poller.minDelayMs ?? 0, result.untilMs);
+      } else {
+        this.store.rt.seenAt = Date.now();
+        const at = Date.now();
+        const event: HeldEvent =
+          result.kind === "event"
+            ? { kind: "reading", data: result.data, at }
+            : { kind: "status", status: result.state, at };
+        if (failure !== null || (await this.store.held()).length > 0) {
+          // Behind what is held, in order (W4).
+          await this.store.hold(event);
+        } else {
+          this.unheld = event;
+          const handled = await this.apply(carId, repo, state, event, settings);
+          this.unheld = null;
+          nextMs = handled.nextMs;
+          // The pass's own clock started before its calls did.
+          if (result.kind === "event" && result.nextAt !== undefined) {
+            pace = { ...pace, delayMs: result.nextAt - Date.now() };
+          }
+        }
+      }
+    }
+    await this.store.persistHeld();
+    if (failure !== null) throw failure;
+
+    // 4. The next poll; its buffer flush is part of what this poll stores.
+    const delayMs = inError ? DATABASE_CHECK_EVERY_MS : (waitMs ?? nextPollDelay(pace, nextMs ?? CADENCE.steadyAsleep));
+    // The deadline is the runtime's own bookkeeping, not a store attempt: if it
+    // cannot be written the cron keeps calling, and the record holds it off.
+    await this.schedule(carId, delayMs).catch(() => {});
+    if (this.tally.failed > 0) throw new Error(this.tally.message ?? "a write failed");
+
+    // 5. What it came to (W1, W2).
+    if (this.tally.stored > 0) {
+      this.store.rt.writeError = null;
+      await this.store.clearError();
+    } else if (inError) {
+      let next = afterQuietPoll(record!, Date.now());
+      if (this.askedCar) next = afterCarAsked(next, Date.now(), settings.suspend_min * 60_000);
+      this.store.rt.writeError = next;
+    } else if (view && waitMs === null && (record?.count ?? 0) === 0) {
+      // A pass that answered, with no failure outstanding: the card's error goes.
+      await this.store.clearError();
+    }
+    await this.store.commit();
   }
 
   /**
-   * Hand what a pass read to the state machine, write the outcome, and arm the
-   * next poll. `pace.delayMs` overrides the state machine's cadence (most
-   * providers' reads are paced by their quota, core/<provider>/pace.ts), and
-   * `pace.minDelayMs` is the poller's floor, applied to either.
+   * Store the held events, oldest first, each at its own time. Each one's
+   * positions are written with it, so a failure on a later one cannot take
+   * them back. Stops at the first failure, which is returned; what was stored
+   * is released from the hold.
    */
-  private dispatch(
-    _carId: number,
-    _state: MachineState,
-    _read: Exclude<PassResult, { kind: "wait" }>,
-    _settings: unknown,
-    _pace: Pace,
-  ): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  private async drain(
+    carId: number,
+    repo: Repo,
+    state: MachineState,
+    settings: SleepSettings,
+  ): Promise<{ state: MachineState; nextMs: number | null; failure: unknown }> {
+    const held = await this.store.held();
+    let nextMs: number | null = null;
+    while (held.length > 0) {
+      const event = held[0]!;
+      try {
+        const handled = await this.apply(carId, repo, state, event, settings);
+        await this.flushBuffer(repo, true);
+        await this.store.markBuffer();
+        state = handled.state;
+        nextMs = handled.nextMs;
+      } catch (failure) {
+        await this.store.rollbackBuffer().catch(() => {});
+        await this.store.markBuffer().catch(() => {});
+        return { state: (await this.store.machine()) ?? state, nextMs, failure };
+      }
+      await this.store.release();
+    }
+    return { state, nextMs, failure: null };
+  }
+
+  /**
+   * Hand one event to the state machine at its own time and write the
+   * outcome; the caller arms the next poll.
+   */
+  private async apply(
+    carId: number,
+    repo: Repo,
+    state: MachineState,
+    event: HeldEvent,
+    settings: SleepSettings,
+  ): Promise<{ state: MachineState; nextMs: number }> {
+    const at = event.at;
+    const sink = this.liveSink(carId, repo);
+    // The last step's state is stored below, once, with the trail's clock and
+    // the poll's bookkeeping: one write of the record per poll (E2).
+    const handled = await handleEvent(state, event, { now: at, settings }, sink, this.machineStep, false);
+    let next = handled.state;
+
+    // A stale reading learns nothing: no trail position, no tyre row (M6 R8).
+    if (event.kind === "reading" && !handled.stale) {
+      const trail = trailCheck(next, at);
+      if (trail.write) await repo.insertPositions([{ driveId: null, attrs: createPosition(event.data) }]);
+      next = trail.state;
+      await this.maybeStoreTyreReading(repo, event.data);
+    } else {
+      next = trailAfterStatus(next);
+    }
+    await this.storeState(next);
+
+    // The kept buffer rule once the event's writes are done (M6 R5); all of it
+    // when handling stopped at the step bound (M6 R6).
+    await this.flushBuffer(repo, handled.bounded);
+    await this.store.persistBuffer();
+    return { state: next, nextMs: handled.nextMs };
   }
 
   // ---- position write buffer ----
 
-  private async pushBuffer(row: BufferedPosition): Promise<void> {
-    const buffer = (await this.storage.get<BufferedPosition[]>("buffer")) ?? [];
-    buffer.push(row);
-    await this.storage.put("buffer", buffer);
-    if (buffer.length === 1) await this.storage.put("bufferStartedAt", Date.now());
+  private pushBuffer(row: BufferedPosition): Promise<void> {
+    return this.store.push(row);
   }
 
   /** Writes buffered positions to D1. `force` bypasses the size/age check. */
   private async flushBuffer(repo: Repo, force: boolean): Promise<void> {
-    const buffer = (await this.storage.get<BufferedPosition[]>("buffer")) ?? [];
+    const buffer = await this.store.buffer();
     if (buffer.length === 0) return;
-    const startedAt = (await this.storage.get<number>("bufferStartedAt")) ?? 0;
+    const startedAt = this.store.bufferedSince() ?? 0;
     const due = force || buffer.length >= BUFFER_MAX_ROWS || Date.now() - startedAt >= BUFFER_MAX_AGE_MS;
-    if (!due) return;
+    if (!due) {
+      await this.store.persistBuffer();
+      return;
+    }
 
-    await repo.insertPositions(buffer);
-    await this.storage.delete("buffer");
-    await this.storage.delete("bufferStartedAt");
+    await repo.insertPositions([...buffer]);
+    await this.store.emptyBuffer();
   }
 
   /**
@@ -442,15 +897,17 @@ export class VehicleActor {
       reading.hard_warning_rl,
       reading.hard_warning_rr,
     ]);
-    const last = await this.storage.get<TyreMark>("tyreMark");
+    const last = this.store.rt.tyreMark;
+    const fingerprint = shortFingerprint(flags);
     const due =
       last == null ||
-      last.flags !== flags ||
+      last.flags !== fingerprint ||
       reading.date_at - last.at >= TYRE_READING_INTERVAL_MS ||
       // A car clock that went backwards (or a restored object) starts afresh.
       reading.date_at < last.at;
     if (!due) return;
     await repo.insertTyreReading(reading);
-    await this.storage.put("tyreMark", { at: reading.date_at, flags } satisfies TyreMark);
+    // Stored with the record at the end of the poll; the flags as a short fingerprint (E3).
+    this.store.rt.tyreMark = { at: reading.date_at, flags: shortFingerprint(flags) } satisfies TyreMark;
   }
 }

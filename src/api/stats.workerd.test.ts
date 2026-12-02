@@ -2024,7 +2024,9 @@ describe("CSV export", () => {
 
     /** A second car with a drive, a charge and an address of its own. */
     async function addOtherCar() {
-      await env.DB.prepare("INSERT INTO cars (id, vin, inserted_at, updated_at) VALUES (?, 'OTHER', 0, 0)").bind(OTHER).run();
+      await env.DB.prepare("INSERT INTO cars (id, vin, inserted_at, updated_at) VALUES (?, 'OTHER', 0, 0)")
+        .bind(OTHER)
+        .run();
       const address = await env.DB.prepare(
         "INSERT INTO addresses (display_name, latitude, longitude, inserted_at, updated_at) VALUES ('Elsewhere', 1, 2, 0, 0) RETURNING id",
       ).first<{ id: number }>();

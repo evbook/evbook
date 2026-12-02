@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { alarmOwnsLoop } from "./vehicle";
+import { alarmOwnsLoop, nextPollDelay } from "./vehicle";
 
 describe("alarmOwnsLoop", () => {
   const now = 1_700_000_000_000;
@@ -16,5 +16,17 @@ describe("alarmOwnsLoop", () => {
 
   it("heals an alarm long overdue: it was lost, and nothing else will poll the car", () => {
     expect(alarmOwnsLoop(now - 10 * 60_000, now)).toBe(false);
+  });
+});
+
+describe("nextPollDelay (clean-room-specs/M6 R6, R7)", () => {
+  it("E5: a pass paced 10 minutes ahead waits that long whatever the machine said, never under the poller's minimum", () => {
+    expect(nextPollDelay({ delayMs: 10 * 60_000, minDelayMs: 60_000 }, 2_500)).toBe(10 * 60_000);
+    expect(nextPollDelay({ delayMs: 5_000, minDelayMs: 60_000 }, 2_500)).toBe(60_000);
+  });
+
+  it("without a pace the machine's interval stands, floored by the minimum", () => {
+    expect(nextPollDelay({ minDelayMs: 0 }, 2_500)).toBe(2_500);
+    expect(nextPollDelay({ minDelayMs: 60_000 }, 15_000)).toBe(60_000);
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { POI_RADIUS_M, ownPoiCategory, poiLookup, reverseLookup } from "./nominatim";
+import { POI_RADIUS_M, ownPoiCategory, poiLookup, reverseLookup, toAddress } from "./nominatim";
 
 /**
  * The two questions asked of Nominatim, and the guards on the second one.
@@ -174,5 +174,145 @@ describe("poiLookup", () => {
     // POI that is merely nearby when a real street address is being displaced.
     expect(POI_RADIUS_M.tight).toBeLessThan(POI_RADIUS_M.loose);
     expect(POI_RADIUS_M.loose).toBeLessThan(81);
+  });
+});
+
+describe("toAddress", () => {
+  const AT = [34.704226, 33.003258] as const;
+  const map = (json: unknown) => toAddress(json, AT[0], AT[1]);
+
+  it("turns empty top-level names into NULL and keeps the city (E12)", () => {
+    const row = map({
+      osm_id: 5,
+      osm_type: "relation",
+      name: "",
+      display_name: "",
+      address: { city: "Pano Polemidia Community", country: "Cyprus" },
+    });
+    expect(row?.name).toBeNull();
+    expect(row?.display_name).toBeNull();
+    expect(row?.city).toBe("Pano Polemidia Community");
+    expect(row?.country).toBe("Cyprus");
+  });
+
+  it("fills road, house number, city and country from a street address (E13)", () => {
+    const row = map({
+      osm_id: 42,
+      osm_type: "way",
+      name: "Torstraße 1",
+      address: { road: "Torstraße", house_number: "1", city: "Berlin", country: "Germany" },
+    });
+    expect(row).toMatchObject({
+      osm_id: 42,
+      osm_type: "way",
+      name: "Torstraße 1",
+      road: "Torstraße",
+      house_number: "1",
+      city: "Berlin",
+      country: "Germany",
+      neighbourhood: null,
+      county: null,
+      postcode: null,
+      state: null,
+      state_district: null,
+    });
+  });
+
+  it("takes a town as the city when there is no city (E14)", () => {
+    expect(map({ osm_id: 1, osm_type: "node", address: { town: "Ely" } })?.city).toBe("Ely");
+  });
+
+  it("takes a village or a hamlet as the city too, and prefers the city when several are sent", () => {
+    expect(map({ osm_id: 1, osm_type: "node", address: { village: "Lyth" } })?.city).toBe("Lyth");
+    expect(map({ osm_id: 1, osm_type: "node", address: { hamlet: "Coll" } })?.city).toBe("Coll");
+    expect(map({ osm_id: 1, osm_type: "node", address: { town: "Ely", city: "Cambridge" } })?.city).toBe("Cambridge");
+  });
+
+  it("gives no row without an osm_type (E15)", () => {
+    expect(map({ osm_id: 1, address: { city: "Berlin" } })).toBeNull();
+    expect(map({ osm_id: 1, osm_type: "", address: { city: "Berlin" } })).toBeNull();
+  });
+
+  it("gives no row without an osm_id (R9)", () => {
+    expect(map({ osm_type: "way", address: { city: "Berlin" } })).toBeNull();
+  });
+
+  it("gives no row for an answer of the wrong shape (R9)", () => {
+    expect(map(null)).toBeNull();
+    expect(map("Torstraße")).toBeNull();
+    expect(map({ osm_id: "42", osm_type: "way" })).toBeNull();
+    expect(map({ osm_id: 42, osm_type: "way", address: { road: 7 } })).toBeNull();
+  });
+
+  it("falls back to the coordinates asked about when lat/lon are missing (E15)", () => {
+    const row = map({ osm_id: 1, osm_type: "node" });
+    expect(row?.latitude).toBe(AT[0]);
+    expect(row?.longitude).toBe(AT[1]);
+  });
+
+  it("falls back to the coordinates asked about when lat/lon are unreadable (R11)", () => {
+    const row = map({ osm_id: 1, osm_type: "node", lat: "north", lon: "" });
+    expect(row?.latitude).toBe(AT[0]);
+    expect(row?.longitude).toBe(AT[1]);
+  });
+
+  it("reads lat/lon sent as strings or numbers (E15)", () => {
+    expect(map({ osm_id: 1, osm_type: "node", lat: "52.5", lon: "13.4" })).toMatchObject({
+      latitude: 52.5,
+      longitude: 13.4,
+    });
+    expect(map({ osm_id: 1, osm_type: "node", lat: 52.5, lon: 13.4 })).toMatchObject({
+      latitude: 52.5,
+      longitude: 13.4,
+    });
+  });
+
+  it("turns a whitespace-only road into NULL (E16)", () => {
+    expect(map({ osm_id: 1, osm_type: "way", address: { road: "  " } })?.road).toBeNull();
+  });
+
+  it("trims every text value (R10)", () => {
+    const row = map({
+      osm_id: 1,
+      osm_type: "way",
+      name: " Esso ",
+      display_name: " Esso, Berlin ",
+      address: { road: " Torstraße ", postcode: " 10119 ", county: " X ", state_district: " Y " },
+    });
+    expect(row).toMatchObject({
+      name: "Esso",
+      display_name: "Esso, Berlin",
+      road: "Torstraße",
+      postcode: "10119",
+      county: "X",
+      state_district: "Y",
+    });
+  });
+
+  it("reads other way keys as the road when there is no road (R10)", () => {
+    expect(map({ osm_id: 1, osm_type: "way", address: { pedestrian: "Alexanderplatz" } })?.road).toBe("Alexanderplatz");
+    expect(map({ osm_id: 1, osm_type: "way", address: { footway: "Uferweg" } })?.road).toBe("Uferweg");
+    expect(map({ osm_id: 1, osm_type: "way", address: { cycleway: "Mauerweg" } })?.road).toBe("Mauerweg");
+    // A blank first choice does not hide the next one.
+    expect(map({ osm_id: 1, osm_type: "way", address: { road: " ", pedestrian: "Platz" } })?.road).toBe("Platz");
+  });
+
+  it("reads the district from neighbourhood first, then suburb or city_district (R10)", () => {
+    expect(
+      map({ osm_id: 1, osm_type: "way", address: { neighbourhood: "Kiez", suburb: "Mitte" } })?.neighbourhood,
+    ).toBe("Kiez");
+    expect(map({ osm_id: 1, osm_type: "way", address: { suburb: "Mitte" } })?.neighbourhood).toBe("Mitte");
+    expect(map({ osm_id: 1, osm_type: "way", address: { city_district: "Bezirk" } })?.neighbourhood).toBe("Bezirk");
+  });
+
+  it("reads the state from state, with province as a fallback (R10)", () => {
+    expect(map({ osm_id: 1, osm_type: "way", address: { province: "Limassol" } })?.state).toBe("Limassol");
+    expect(map({ osm_id: 1, osm_type: "way", address: { state: "Berlin", province: "X" } })?.state).toBe("Berlin");
+  });
+
+  it("keeps the whole answer as raw JSON, category and type included (R12)", () => {
+    const json = { osm_id: 1, osm_type: "node", name: "Esso", category: "amenity", type: "fuel", extra: { a: 1 } };
+    const row = map(json);
+    expect(JSON.parse(row!.raw)).toEqual(json);
   });
 });

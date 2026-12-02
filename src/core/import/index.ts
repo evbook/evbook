@@ -1,4 +1,5 @@
 import { detectSources, getSource, listSources } from "./sources";
+import { MILES_PER_KM } from "@shared/units";
 import type { DetectedSource } from "./registry";
 import { ImportRepo, type GeocodeOptions } from "./repo";
 import { replay } from "./replay";
@@ -393,7 +394,7 @@ async function previewSnapshots(
   }
 
   if (firstOdometer !== null && lastOdometer !== null) {
-    preview.distanceKm = Math.round(((lastOdometer - firstOdometer) / 0.62137119223733) * 100) / 100;
+    preview.distanceKm = Math.round(((lastOdometer - firstOdometer) / MILES_PER_KM) * 100) / 100;
   }
   return preview;
 }

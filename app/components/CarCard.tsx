@@ -396,7 +396,12 @@ export function CarCard({
           <div className="space-y-4 border-t pt-4">
             <Diagnostics summary={summary} settings={settings} />
 
-            {/* clean-room: the sleep blocker line goes here. */}
+            {summary.sleepBlocker && (
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Moon className="size-3.5 shrink-0" />
+                Can’t sleep — {summary.sleepBlocker}
+              </p>
+            )}
             {actionError && <p className="text-xs text-destructive">{actionError}</p>}
 
             <div className="flex flex-wrap items-center gap-2">
@@ -426,7 +431,7 @@ export function CarCard({
                   disabled={sleep.isPending}
                   onClick={() => sleep.mutate("resume")}
                 >
-                  <BatteryCharging /> {/* clean-room: label */}
+                  <BatteryCharging /> Keep reading it
                 </Button>
               ) : (
                 <Button
@@ -442,7 +447,7 @@ export function CarCard({
                   }
                   onClick={() => sleep.mutate("suspend")}
                 >
-                  <Moon /> {/* clean-room: label */}
+                  <Moon /> Let it rest
                 </Button>
               )}
               {canNavigate && (

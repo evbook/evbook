@@ -10,6 +10,8 @@ import { BUDGET_ON_EDIT, markStale, repriceStale } from "../db/pricing";
 import { DEMO_REFUSAL, isDemo } from "./demo";
 import type { SqlDatabase } from "../platform/ports";
 import { routeId } from "./query";
+import { Repo } from "../db/repo";
+import { IDLE_MINUTES_RANGE, SILENCE_MINUTES_RANGE } from "@shared/sleep";
 
 const GlobalPatch = z.object({
   unitOfLength: z.enum(["km", "mi"]).optional(),
@@ -32,8 +34,9 @@ const GlobalPatch = z.object({
 
 const CarPatch = z.object({
   enabled: z.boolean().optional(),
-  suspendMin: z.number().int().optional(),
-  suspendAfterIdleMin: z.number().int().optional(),
+  // Below about 12 minutes of silence a Tesla never gets to sleep (M5 R90).
+  suspendMin: z.number().int().min(SILENCE_MINUTES_RANGE.min).max(SILENCE_MINUTES_RANGE.max).optional(),
+  suspendAfterIdleMin: z.number().int().min(IDLE_MINUTES_RANGE.min).max(IDLE_MINUTES_RANGE.max).optional(),
   reqNotUnlocked: z.boolean().optional(),
   freeSupercharging: z.boolean().optional(),
   lfpBattery: z.boolean().optional(),
@@ -161,6 +164,13 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
       await c.env.DB.prepare(`UPDATE settings SET ${assignments.map(([col]) => `${col} = ?`).join(", ")} WHERE id = 1`)
         .bind(...assignments.map(([, value]) => value as string | number))
         .run();
+    }
+
+    // Every car's efficiency is a vote over the chosen range kind: a different
+    // kind is a different vote, settled before the answer goes back (M7 R19).
+    if (patch.preferredRange !== undefined && patch.preferredRange !== before.preferredRange) {
+      const cars = await c.env.DB.prepare("SELECT id FROM cars").all<{ id: number }>();
+      for (const car of cars.results) await new Repo(c.env.DB, car.id).recalculateEfficiency(patch.preferredRange);
     }
 
     // Turning telemetry on is the moment "this installation exists" may first

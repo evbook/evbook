@@ -180,6 +180,25 @@ export class ImportRepo extends Repo {
       .first<{ id: number; state: string; start_date_at: number }>();
   }
 
+  /** An efficiency vote asked for during this slice; run once at its end (`settleDeferred`). */
+  private efficiencyDue = false;
+
+  /**
+   * The vote reads every earlier session of the car: run after each imported
+   * session it would make an import's cost grow with the square of the
+   * history (_AMENDMENTS-5 E6). It runs once per slice instead, over the same
+   * sessions, so the result is the same.
+   */
+  override async recalculateEfficiency(): Promise<void> {
+    this.efficiencyDue = true;
+  }
+
+  override async settleDeferred(): Promise<void> {
+    if (!this.efficiencyDue) return;
+    this.efficiencyDue = false;
+    await super.recalculateEfficiency();
+  }
+
   /**
    * Imports do not enrich elevation. An upload is history, and one Tessie export
    * is tens of thousands of distinct coordinates — a bill and a wait nobody asked

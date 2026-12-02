@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { consumption, consumptionValue, DEFAULT_UNITS, type Units } from "./units";
+import { durationRangeText } from "./format";
+import { consumption, consumptionValue, DEFAULT_UNITS, duration, hours, since, type Units } from "./units";
 
 /**
  * The consumption pair, which is the one conversion in here with a history: four
@@ -52,5 +53,56 @@ describe("consumptionValue", () => {
     ] as const) {
       expect(consumptionValue(17.3, units)! * scale).toBeCloseTo(17.3, 5);
     }
+  });
+});
+
+describe("duration", () => {
+  it("has nothing to say about a missing or negative span (E6)", () => {
+    expect(duration(null)).toBe("–");
+    expect(duration(undefined)).toBe("–");
+    expect(duration(-1)).toBe("–");
+  });
+
+  it("reads zero, and less than a second, as 0 s (E7)", () => {
+    expect(duration(0)).toBe("0 s");
+    expect(duration(0.9)).toBe("0 s");
+  });
+
+  it("names a single unit when the rest is zero (E8)", () => {
+    expect(duration(45)).toBe("45 s");
+    expect(duration(60)).toBe("1 min");
+    expect(duration(3_600)).toBe("1 h");
+  });
+
+  it("names two units, coarsest first (E9)", () => {
+    expect(duration(4_500)).toBe("1 h 15 min");
+    expect(duration(11_100)).toBe("3 h 5 min");
+  });
+
+  it("skips a zero unit for the next non-zero one, and drops the rest unrounded (E10)", () => {
+    expect(duration(3_605)).toBe("1 h 5 s");
+    expect(duration(7_199)).toBe("1 h 59 min");
+  });
+
+  it("reaches days and weeks, weeks being the largest (E11)", () => {
+    expect(duration(90_061)).toBe("1 d 1 h");
+    expect(duration(1_209_600)).toBe("2 wk");
+    expect(duration(691_200)).toBe("1 wk 1 d");
+    expect(duration(52 * 604_800 + 3 * 86_400)).toBe("52 wk 3 d");
+  });
+
+  it("truncates fractional seconds rather than rounding", () => {
+    expect(duration(59.99)).toBe("59 s");
+  });
+
+  it("feeds the kept range formatter the shape it expects (E12)", () => {
+    expect(durationRangeText({ min: 38, max: 45 }, duration)).toBe("38–45 min");
+    expect(durationRangeText({ min: 50, max: 75 }, duration)).toBe("50 min – 1 h 15 min");
+  });
+
+  it("keeps the since and hours helpers working on top of it", () => {
+    expect(since(1_000_000 - 4_500_000, 1_000_000)).toBe("1 h 15 min");
+    expect(hours(1.25)).toBe("1 h 15 min");
+    expect(hours(null)).toBe("–");
   });
 });

@@ -4,7 +4,10 @@ import { estimateDriveOrigin, type ParkedPoint } from "../core/driveOrigin";
 import { findGeofence, type GeofenceLike } from "@shared/geofence";
 import { geocodeAddress } from "./geocode";
 import { enrichDriveElevations } from "./terrain";
-import type { SqlDatabase } from "../platform/ports";
+import { repriceCharge } from "./pricing";
+import { calculateEnergyAdded, calculateEnergyUsed } from "../core/derive/energy";
+import { DEFAULT_SLEEP_SETTINGS } from "../core/machine/rules";
+import type { SqlDatabase, SqlStatement } from "../platform/ports";
 
 /**
  * D1 write layer. Multi-statement writes use `batch()` (atomic in D1) since
@@ -66,6 +69,167 @@ function bind(value: unknown): string | number | null {
   return value as string | number | null;
 }
 
+const CHARGE_COLUMNS = [
+  "date_at",
+  "battery_level",
+  "usable_battery_level",
+  "charge_energy_added",
+  "charger_power",
+  "charger_voltage",
+  "charger_actual_current",
+  "charger_phases",
+  "charger_pilot_current",
+  "conn_charge_cable",
+  "fast_charger_present",
+  "fast_charger_brand",
+  "fast_charger_type",
+  "ideal_battery_range_km",
+  "rated_battery_range_km",
+  "not_enough_power_to_heat",
+  "battery_heater",
+  "battery_heater_on",
+  "battery_heater_no_power",
+  "outside_temp",
+  "battery_temp_min",
+  "battery_temp_max",
+] as const satisfies readonly (keyof ChargeAttrs)[];
+const CHARGE_COLUMNS_COUNT = CHARGE_COLUMNS.length;
+
+/** What a caller sees when the database answers a row-creating insert with no id. */
+const driveOpenFailedText = "the database returned no id for the new drive";
+const sessionOpenFailedText = "the database returned no id for the new charging session";
+const updateOpenFailedText = "the database returned no id for the new software update";
+
+/** Samples per statement: D1 binds at most 100 values, and a sample has 22 (review M7). */
+const SAMPLES_PER_STATEMENT = Math.floor(100 / CHARGE_COLUMNS_COUNT);
+
+/** A drive shorter than this (10 m), or going backwards, is not a drive (M7 R4). */
+const MIN_DRIVE_KM = 0.01;
+/** A first sample showing at least this much added: the session was under way before it was seen (M7 R12). */
+const UNDER_WAY_KWH = 0.1;
+/** The efficiency vote's levels, tried in order: decimals, and how many sessions must agree (M7 R18). */
+const efficiencyVoteLevels: readonly (readonly [decimals: number, votes: number])[] = [
+  [5, 8],
+  [4, 5],
+  [3, 3],
+  [2, 2],
+];
+
+interface DrivePositionRow {
+  id: number;
+  date_at: number;
+  odometer: number | null;
+  speed: number | null;
+  power: number | null;
+  outside_temp: number | null;
+  inside_temp: number | null;
+  ideal_battery_range_km: number | null;
+  rated_battery_range_km: number | null;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+interface SampleRow {
+  date_at: number;
+  charge_energy_added: number | null;
+  charger_power: number | null;
+  charger_voltage: number | null;
+  charger_actual_current: number | null;
+  charger_phases: number | null;
+  fast_charger_type: string | null;
+  battery_level: number | null;
+  ideal_battery_range_km: number | null;
+  rated_battery_range_km: number | null;
+  outside_temp: number | null;
+}
+
+/** A parked position's identity: the same time at the same place is the same reading. */
+function positionKey(p: { date_at: number; latitude: number | null; longitude: number | null }): string {
+  return `${p.date_at}|${p.latitude ?? ""}|${p.longitude ?? ""}`;
+}
+
+/** Milliseconds to whole minutes, halves up. */
+function minutesHalfUp(ms: number): number {
+  return Math.round(ms / 60_000);
+}
+
+function knownValues(values: (number | null)[]): number[] {
+  return values.filter((v): v is number => v != null);
+}
+
+function largestKnown(values: (number | null)[]): number | null {
+  const known = knownValues(values);
+  return known.length > 0 ? known.reduce((a, b) => (b > a ? b : a)) : null;
+}
+
+function smallestKnown(values: (number | null)[]): number | null {
+  const known = knownValues(values);
+  return known.length > 0 ? known.reduce((a, b) => (b < a ? b : a)) : null;
+}
+
+function meanOfKnown(values: (number | null)[]): number | null {
+  const known = knownValues(values);
+  return known.length > 0 ? known.reduce((sum, v) => sum + v, 0) / known.length : null;
+}
+
+/**
+ * A drive's range at its first and last position that carry both that range
+ * and an odometer (M7 R5); ideal and rated are worked out separately.
+ */
+function rangeEnds(
+  positions: readonly DrivePositionRow[],
+  column: "ideal_battery_range_km" | "rated_battery_range_km",
+): { start: number | null; end: number | null } {
+  const usable = positions.filter((p) => p[column] != null && p.odometer != null);
+  return { start: usable[0]?.[column] ?? null, end: usable[usable.length - 1]?.[column] ?? null };
+}
+
+/** Energy (M2) and the mean outside temperature over a session's samples, in time order. */
+function sessionTotals(samples: readonly (Pick<SampleRow, keyof SampleRow> | ChargeAttrs)[]): {
+  energyAdded: number | null;
+  energyUsed: number | null;
+  outsideTempAvg: number | null;
+} {
+  const rows = samples.map((s) => ({
+    date_at: s.date_at,
+    charger_power: s.charger_power ?? null,
+    charger_voltage: s.charger_voltage ?? null,
+    charger_actual_current: s.charger_actual_current ?? null,
+    charger_phases: s.charger_phases ?? null,
+    charge_energy_added: s.charge_energy_added ?? null,
+    fast_charger_type: s.fast_charger_type ?? null,
+  }));
+  return {
+    energyAdded: calculateEnergyAdded(rows),
+    energyUsed: calculateEnergyUsed(rows),
+    outsideTempAvg: meanOfKnown(samples.map((s) => s.outside_temp ?? null)),
+  };
+}
+
+/**
+ * The efficiency vote (M7 R18): at each level, the most common ratio rounded
+ * to that many decimals (halves away from zero; ratios here are positive), if
+ * enough sessions share it. A tie between equally common values goes to the
+ * smaller one. Null when no level qualifies.
+ */
+export function modalEfficiency(ratios: readonly number[]): number | null {
+  const usable = ratios.filter((r) => Number.isFinite(r) && r > 0);
+  for (const [decimals, votes] of efficiencyVoteLevels) {
+    const factor = 10 ** decimals;
+    const votesByRoundedRatio = new Map<number, number>();
+    for (const ratio of usable) {
+      const key = Math.round(ratio * factor);
+      votesByRoundedRatio.set(key, (votesByRoundedRatio.get(key) ?? 0) + 1);
+    }
+    let best: [key: number, count: number] | null = null;
+    for (const [key, count] of votesByRoundedRatio) {
+      if (!best || count > best[1] || (count === best[1] && key < best[0])) best = [key, count];
+    }
+    if (best && best[1] >= votes) return best[0] / factor;
+  }
+  return null;
+}
+
 export class Repo {
   constructor(
     /** Protected so the import's subclass can reuse the same connection. */
@@ -81,15 +245,48 @@ export class Repo {
   // ---- states ----
 
   /** Make `state` the car's current `states` row from `at`. */
-  async startState(_state: "online" | "asleep" | "offline", _at: number): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  async startState(state: "online" | "asleep" | "offline", at: number): Promise<void> {
+    // One batch, so the close and the insert land together or not at all (M7
+    // R1): an open row of the same state is left alone, a different one is
+    // closed (never before its own start), and the new row goes in only when
+    // no row is open any more.
+    await this.db.batch([
+      this.db
+        .prepare(
+          "UPDATE states SET end_date_at = MAX(?, start_date_at) WHERE car_id = ? AND end_date_at IS NULL AND state <> ?",
+        )
+        .bind(at, this.carId, state),
+      this.db
+        .prepare(
+          "INSERT INTO states (car_id, state, start_date_at) SELECT ?, ?, ? " +
+            "WHERE NOT EXISTS (SELECT 1 FROM states WHERE car_id = ? AND end_date_at IS NULL)",
+        )
+        .bind(this.carId, state, at, this.carId),
+    ]);
   }
 
   // ---- car ----
 
   /** Fill in the descriptive `cars` columns a reading carries. */
-  async updateCar(_attrs: CarAttrs): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  async updateCar(attrs: CarAttrs): Promise<void> {
+    // A null keeps what is stored (M7 R2); `updated_at` moves on every call.
+    await this.db
+      .prepare(
+        "UPDATE cars SET model = COALESCE(?, model), trim_badging = COALESCE(?, trim_badging), " +
+          "exterior_color = COALESCE(?, exterior_color), wheel_type = COALESCE(?, wheel_type), " +
+          "spoiler_type = COALESCE(?, spoiler_type), name = COALESCE(?, name), updated_at = ? WHERE id = ?",
+      )
+      .bind(
+        bind(attrs.model),
+        bind(attrs.trim_badging),
+        bind(attrs.exterior_color),
+        bind(attrs.wheel_type),
+        bind(attrs.spoiler_type),
+        bind(attrs.name),
+        Date.now(),
+        this.carId,
+      )
+      .run();
   }
 
   /** The car's `car_settings` row. */
@@ -100,14 +297,84 @@ export class Repo {
     req_not_unlocked: boolean;
     free_supercharging: boolean;
   }> {
-    throw new Error("clean-room: not implemented");
+    const row = await this.db
+      .prepare(
+        "SELECT enabled, suspend_min, suspend_after_idle_min, req_not_unlocked, free_supercharging " +
+          "FROM car_settings WHERE car_id = ?",
+      )
+      .bind(this.carId)
+      .first<{
+        enabled: number;
+        suspend_min: number;
+        suspend_after_idle_min: number;
+        req_not_unlocked: number;
+        free_supercharging: number;
+      }>();
+    // A car with no row behaves as the column defaults (M5 R91).
+    return {
+      enabled: row ? row.enabled !== 0 : true,
+      suspend_min: row?.suspend_min ?? DEFAULT_SLEEP_SETTINGS.suspend_min,
+      suspend_after_idle_min: row?.suspend_after_idle_min ?? DEFAULT_SLEEP_SETTINGS.suspend_after_idle_min,
+      req_not_unlocked: row ? row.req_not_unlocked !== 0 : false,
+      free_supercharging: row ? row.free_supercharging !== 0 : false,
+    };
+  }
+
+  /** Whether the car has any `states` row: a timeline, so a past (M5 R81). */
+  async hasStates(): Promise<boolean> {
+    const row = await this.db
+      .prepare("SELECT 1 AS found FROM states WHERE car_id = ? LIMIT 1")
+      .bind(this.carId)
+      .first<{ found: number }>();
+    return row !== null;
+  }
+
+  /** The car's drives, sessions and installs with no end. */
+  async openRows(): Promise<
+    { kind: "drive" | "charge" | "update"; id: number; version: string | null; start_date_at: number }[]
+  > {
+    const rows = await this.db
+      .prepare(
+        "SELECT 'drive' AS kind, id, NULL AS version, start_date_at FROM drives WHERE car_id = ?1 AND end_date_at IS NULL " +
+          "UNION ALL SELECT 'charge', id, NULL, start_date_at FROM charging_processes WHERE car_id = ?1 AND end_date_at IS NULL " +
+          "UNION ALL SELECT 'update', id, version, start_date_at FROM updates WHERE car_id = ?1 AND end_date_at IS NULL",
+      )
+      .bind(this.carId)
+      .all<{ kind: "drive" | "charge" | "update"; id: number; version: string | null; start_date_at: number }>();
+    return rows.results;
+  }
+
+  /**
+   * Rewrite the car's own row: a write that changes one row and needs no
+   * reading of the car. The write-error probe when no reading is held
+   * (amendments-7 W3).
+   */
+  async touchCar(): Promise<void> {
+    await this.db.prepare("UPDATE cars SET updated_at = ? WHERE id = ?").bind(Date.now(), this.carId).run();
   }
 
   // ---- positions ----
 
   /** Insert one or many positions. Returns the last inserted row id. */
   async insertPositions(rows: { driveId: number | null; attrs: PositionAttrs }[]): Promise<number | null> {
-    if (rows.length === 0) return null;
+    return (await this.writePositions(rows)).lastId;
+  }
+
+  /**
+   * Insert positions and say how many were stored: rows refused as a
+   * duplicate (below) are not, and a caller that counts what it wrote (the
+   * import) must not count them (amendment F3).
+   */
+  async writePositions(
+    rows: { driveId: number | null; attrs: PositionAttrs }[],
+  ): Promise<{ lastId: number | null; written: number }> {
+    if (rows.length === 0) return { lastId: null, written: 0 };
+    // An open session's start position is never stored a second time: a
+    // parked row at the same time and place is that same reading (amendment
+    // C3, M7 E43).
+    const known = await this.openSessionStarts(rows.filter((r) => r.driveId === null).map((r) => r.attrs.date_at));
+    rows = rows.filter((row) => row.driveId !== null || !known.has(positionKey(row.attrs)));
+    if (rows.length === 0) return { lastId: null, written: 0 };
     const columns = ["car_id", "drive_id", ...POSITION_COLUMNS];
     const placeholders = columns.map(() => "?").join(", ");
     const sql = `INSERT INTO positions (${columns.join(", ")}) VALUES (${placeholders}) RETURNING id`;
@@ -117,7 +384,31 @@ export class Repo {
     );
     const results = await this.db.batch<{ id: number }>(statements);
     const last = results[results.length - 1]?.results?.[0];
-    return last?.id ?? null;
+    return { lastId: last?.id ?? null, written: rows.length };
+  }
+
+  /**
+   * Work a writer may hold back until a batch of writes is done: nothing for
+   * live logging. The import's writer defers the efficiency vote to here
+   * (clean-room-specs/_AMENDMENTS-5 E6).
+   */
+  async settleDeferred(): Promise<void> {}
+
+  /** The start positions of the car's open sessions at these times, by time and place. */
+  private async openSessionStarts(times: number[]): Promise<Map<string, number>> {
+    const keys = new Map<string, number>();
+    const distinct = [...new Set(times.filter((t) => typeof t === "number"))];
+    if (distinct.length === 0) return keys;
+    const rows = await this.db
+      .prepare(
+        "SELECT p.id, p.date_at, p.latitude, p.longitude FROM charging_processes cp " +
+          "JOIN positions p ON p.id = cp.position_id WHERE cp.car_id = ? AND cp.end_date_at IS NULL " +
+          `AND p.date_at IN (${distinct.map(() => "?").join(", ")})`,
+      )
+      .bind(this.carId, ...distinct)
+      .all<{ id: number; date_at: number; latitude: number | null; longitude: number | null }>();
+    for (const row of rows.results) keys.set(positionKey(row), row.id);
+    return keys;
   }
 
   // ---- tyres ----
@@ -153,16 +444,20 @@ export class Repo {
     // and it. A car that had not moved yet began moving at the first sample,
     // and the start stands as seen.
     const startAfter = origin?.startAfter ?? null;
-    const row = await this.db
+    const drive = this.db
       .prepare(
         "INSERT INTO drives (car_id, start_date_at, start_after_at, start_before_at, origin_reconstructed) " +
           "VALUES (?, ?, ?, ?, ?) RETURNING id",
       )
-      .bind(this.carId, origin?.position.date_at ?? at, startAfter, startAfter != null ? at : null, origin ? 1 : 0)
-      .first<{ id: number }>();
-    if (!row) throw new Error("failed to open drive");
-    if (origin) await this.insertPositions([{ driveId: row.id, attrs: origin.position }]);
-    return row.id;
+      .bind(this.carId, origin?.position.date_at ?? at, startAfter, startAfter != null ? at : null, origin ? 1 : 0);
+    // The drive and its reconstructed origin in one batch: a failed origin
+    // must not leave an open drive whose id nobody learns (review M1).
+    const results = await this.db.batch<{ id: number }>(
+      origin ? [drive, this.newDriveOrigin(origin.position)] : [drive],
+    );
+    const id = results[0]?.results?.[0]?.id;
+    if (id == null) throw new Error(driveOpenFailedText);
+    return id;
   }
 
   /**
@@ -187,14 +482,133 @@ export class Repo {
   }
 
   /**
-   * Close a drive and fill in its totals, or delete it when it is not a real
-   * drive. `seenAt` is the last reading that still showed it driving.
+   * Close a drive and fill in its totals from its positions, or delete it when
+   * it is not a real drive (M7 R3–R9). `seenAt` is the time of the reading that
+   * showed the drive was over: it bounds the end when it is later than the last
+   * position. Closing again recomputes everything, and may discard a drive that
+   * was kept before.
    */
   async closeDrive(
-    _driveId: number,
-    _seenAt?: number,
+    driveId: number,
+    seenAt?: number,
   ): Promise<{ deleted: boolean; distance: number | null; durationMin: number | null }> {
-    throw new Error("clean-room: not implemented");
+    const rows = await this.db
+      .prepare(
+        "SELECT id, date_at, odometer, speed, power, outside_temp, inside_temp, ideal_battery_range_km, " +
+          "rated_battery_range_km, latitude, longitude FROM positions WHERE drive_id = ? ORDER BY date_at, id",
+      )
+      .bind(driveId)
+      .all<DrivePositionRow>();
+    const positions = rows.results;
+    const withOdometer = positions.filter((p) => p.odometer != null);
+    const startKm = withOdometer[0]?.odometer ?? null;
+    const endKm = withOdometer[withOdometer.length - 1]?.odometer ?? null;
+    const distance = startKm != null && endKm != null ? endKm - startKm : null;
+
+    // The discard rule (R4): too few positions, no odometer, or under 10 m.
+    if (positions.length < 2 || distance == null || distance < MIN_DRIVE_KM) {
+      await this.db.batch([
+        this.db.prepare("UPDATE positions SET drive_id = NULL WHERE drive_id = ?").bind(driveId),
+        this.db.prepare("DELETE FROM drives WHERE id = ?").bind(driveId),
+      ]);
+      return { deleted: true, distance: null, durationMin: null };
+    }
+
+    const first = positions[0]!;
+    const last = positions[positions.length - 1]!;
+    const durationMin = minutesHalfUp(last.date_at - first.date_at);
+    const ideal = rangeEnds(positions, "ideal_battery_range_km");
+    const rated = rangeEnds(positions, "rated_battery_range_km");
+
+    const before = await this.db
+      .prepare("SELECT start_position_id, end_position_id, start_address_id, end_address_id FROM drives WHERE id = ?")
+      .bind(driveId)
+      .first<{
+        start_position_id: number | null;
+        end_position_id: number | null;
+        start_address_id: number | null;
+        end_address_id: number | null;
+      }>();
+
+    // R6: an end that still points at the same position keeps its address with
+    // no request; otherwise it is looked up, the two ends one after the other.
+    const startAddress =
+      before?.start_position_id === first.id && before.start_address_id != null
+        ? before.start_address_id
+        : await this.addressOrNull(first.latitude, first.longitude);
+    const endAddress =
+      before?.end_position_id === last.id && before.end_address_id != null
+        ? before.end_address_id
+        : await this.addressOrNull(last.latitude, last.longitude);
+
+    await this.db
+      .prepare(
+        "UPDATE drives SET start_date_at = ?, end_date_at = ?, distance = ?, duration_min = ?, speed_max = ?, " +
+          "power_max = ?, power_min = ?, start_km = ?, end_km = ?, outside_temp_avg = ?, inside_temp_avg = ?, " +
+          "start_ideal_range_km = ?, end_ideal_range_km = ?, start_rated_range_km = ?, end_rated_range_km = ?, " +
+          "start_position_id = ?, end_position_id = ?, start_geofence_id = ?, end_geofence_id = ?, " +
+          "start_address_id = ?, end_address_id = ?, " +
+          "end_before_at = CASE WHEN ? IS NOT NULL AND ? > ? THEN ? ELSE end_before_at END WHERE id = ?",
+      )
+      .bind(
+        first.date_at,
+        last.date_at,
+        distance,
+        durationMin,
+        largestKnown(positions.map((p) => p.speed)),
+        largestKnown(positions.map((p) => p.power)),
+        smallestKnown(positions.map((p) => p.power)),
+        startKm,
+        endKm,
+        meanOfKnown(positions.map((p) => p.outside_temp)),
+        meanOfKnown(positions.map((p) => p.inside_temp)),
+        ideal.start,
+        ideal.end,
+        rated.start,
+        rated.end,
+        first.id,
+        last.id,
+        ...(await this.geofencesForPoints([first, last])),
+        startAddress,
+        endAddress,
+        // R5: the seen-over time bounds the end only when it is later than it.
+        seenAt ?? null,
+        seenAt ?? null,
+        last.date_at,
+        seenAt ?? null,
+        driveId,
+      )
+      .run();
+
+    // R7: best effort; a failed request never undoes the close.
+    try {
+      await this.enrichElevations(driveId);
+    } catch {
+      // Elevations stay null; the drive simply has no elevation chart.
+    }
+    return { deleted: false, distance, durationMin };
+  }
+
+  /**
+   * Work that follows a committed write and can be recomputed later: logged
+   * and dropped on failure, never thrown to the caller, whose row exists.
+   */
+  private async followUp(what: string, work: () => Promise<unknown>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      console.warn(`repo: ${what} after a committed write failed (${error instanceof Error ? error.name : "error"})`);
+    }
+  }
+
+  /** The writer's address resolution, best effort: null when it fails (M8 fills it in later). */
+  private async addressOrNull(latitude: number | null, longitude: number | null): Promise<number | null> {
+    if (latitude == null || longitude == null) return null;
+    try {
+      return await this.resolveAddress(latitude, longitude);
+    } catch {
+      return null;
+    }
   }
 
   // ---- charging ----
@@ -202,59 +616,297 @@ export class Repo {
   /**
    * Open a `charging_processes` row at `at`, with its own position row and,
    * when given, its first `charges` row; returns its id. `quietAt` is the last
-   * reading that showed the car not charging.
+   * reading that showed the car not charging. The three rows are one atomic
+   * batch (M7 R10): if any is refused, none remains.
    */
   async openChargingProcess(
-    _at: number,
-    _position: PositionAttrs,
-    _quietAt: number | null = null,
-    _firstCharge?: ChargeAttrs,
+    at: number,
+    position: PositionAttrs,
+    quietAt: number | null = null,
+    firstCharge?: ChargeAttrs,
   ): Promise<number> {
-    throw new Error("clean-room: not implemented");
+    const geofenceId = await this.geofenceForPoint(position);
+    const addressId = await this.addressOrNull(position.latitude, position.longitude);
+    const startAfter = quietAt != null && quietAt < at ? quietAt : null;
+    const statements: SqlStatement[] = [
+      this.positionInsert(null, position),
+      // `last_insert_rowid()` is the position just inserted, in the same batch.
+      this.db
+        .prepare(
+          "INSERT INTO charging_processes (car_id, start_date_at, position_id, geofence_id, address_id, " +
+            "start_after_at, start_before_at) VALUES (?, ?, last_insert_rowid(), ?, ?, ?, ?) RETURNING id",
+        )
+        .bind(this.carId, at, geofenceId, addressId, startAfter, startAfter != null ? at : null),
+    ];
+    if (firstCharge) statements.push(...this.newSessionSamples([firstCharge]));
+    const results = await this.db.batch<{ id: number }>(statements);
+    const id = results[1]?.results?.[0]?.id;
+    if (id == null) throw new Error(sessionOpenFailedText);
+    return id;
   }
 
-  /** Add `charges` rows to a session. */
-  async insertCharges(_sessionId: number, _rows: ChargeAttrs[]): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  /** Add `charges` rows to a session, all in one batch (M7 R11). */
+  async insertCharges(sessionId: number, rows: ChargeAttrs[]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.db.batch(rows.map((row) => this.chargeInsert(sessionId, row)));
   }
 
   /**
-   * Close a session and fill in its totals; `seenAt` is the last reading that
-   * still showed it charging. `price` false leaves the pricing to the caller.
+   * Close a session and fill in its totals from its samples (M7 R12);
+   * `seenAt` is the time of the reading that showed it was over. `price` false
+   * leaves the pricing to the caller. The car's efficiency is worked out again
+   * whenever the session had samples.
    */
   async completeChargingProcess(
-    _sessionId: number,
-    _seenAt?: number,
-    _price = true,
+    sessionId: number,
+    seenAt?: number,
+    price = true,
   ): Promise<{ energyAdded: number | null; durationMin: number | null }> {
-    throw new Error("clean-room: not implemented");
+    const samples = await this.samplesOf(sessionId);
+    if (samples.length === 0) {
+      // Nothing to date it by but its own start: never the wall clock, which in
+      // a replay is long after the session.
+      await this.db
+        .prepare("UPDATE charging_processes SET end_date_at = start_date_at WHERE id = ?")
+        .bind(sessionId)
+        .run();
+      return { energyAdded: null, durationMin: null };
+    }
+
+    const totals = sessionTotals(samples);
+    const first = samples[0]!;
+    const last = samples[samples.length - 1]!;
+    const durationMin = minutesHalfUp(last.date_at - first.date_at);
+    // Under way before it was seen when the first sample already shows energy:
+    // then the start span stands; otherwise the session began as seen.
+    const underWay = (first.charge_energy_added ?? 0) >= UNDER_WAY_KWH;
+    await this.db
+      .prepare(
+        "UPDATE charging_processes SET end_date_at = ?, charge_energy_added = ?, charge_energy_used = ?, " +
+          "duration_min = ?, start_battery_level = ?, end_battery_level = ?, start_ideal_range_km = ?, " +
+          "end_ideal_range_km = ?, start_rated_range_km = ?, end_rated_range_km = ?, outside_temp_avg = ?, " +
+          "end_before_at = CASE WHEN ? IS NOT NULL AND ? > ? THEN ? ELSE end_before_at END, " +
+          "start_after_at = CASE WHEN ? THEN start_after_at ELSE NULL END, " +
+          "start_before_at = CASE WHEN ? THEN start_before_at ELSE NULL END, " +
+          // Priced below, best effort; until then the stale-cost sweep owns it (review H1).
+          "cost_stale = CASE WHEN ? AND (cost_source IS NULL OR cost_source <> 'manual') THEN 1 ELSE cost_stale END " +
+          "WHERE id = ?",
+      )
+      .bind(
+        last.date_at,
+        totals.energyAdded,
+        totals.energyUsed,
+        durationMin,
+        first.battery_level,
+        last.battery_level,
+        first.ideal_battery_range_km,
+        last.ideal_battery_range_km,
+        first.rated_battery_range_km,
+        last.rated_battery_range_km,
+        totals.outsideTempAvg,
+        seenAt ?? null,
+        seenAt ?? null,
+        last.date_at,
+        seenAt ?? null,
+        underWay ? 1 : 0,
+        underWay ? 1 : 0,
+        price ? 1 : 0,
+        sessionId,
+      )
+      .run();
+
+    // Recomputable follow-ups: the session is complete once the update above is
+    // in, and a failure here must not make the caller treat it as still open.
+    if (price) await this.followUp("pricing", () => repriceCharge(this.db, sessionId));
+    await this.followUp("efficiency", () => this.recalculateEfficiency());
+    return { energyAdded: totals.energyAdded, durationMin };
   }
 
-  /** Write a whole session after the fact, at `at`, from a position and its `charges` rows. */
-  async synthesizeChargingProcess(_position: PositionAttrs, _charges: ChargeAttrs[], _at: number): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  /**
+   * Write a whole session nobody saw, after the fact (M7 R13): the car's range
+   * rose while it could not be reached. `at` is the time of the car's last
+   * reading before; the span runs from the earliest of it and the samples to the
+   * latest. Written whole, flagged reconstructed, in one batch, so it is never
+   * counted in efficiency, then priced over its final span.
+   */
+  async synthesizeChargingProcess(position: PositionAttrs, charges: ChargeAttrs[], at: number): Promise<void> {
+    const times = [at, ...charges.map((c) => c.date_at)];
+    const start = Math.min(...times);
+    const end = Math.max(...times);
+    const sorted = [...charges].sort((a, b) => a.date_at - b.date_at);
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const totals = sessionTotals(sorted);
+    const geofenceId = await this.geofenceForPoint(position);
+    const addressId = await this.addressOrNull(position.latitude, position.longitude);
+
+    const statements: SqlStatement[] = [
+      this.positionInsert(null, position),
+      this.db
+        .prepare(
+          "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, position_id, geofence_id, address_id, " +
+            "charge_energy_added, charge_energy_used, duration_min, start_battery_level, end_battery_level, " +
+            "start_ideal_range_km, end_ideal_range_km, start_rated_range_km, end_rated_range_km, outside_temp_avg, " +
+            "start_after_at, start_before_at, end_after_at, end_before_at, reconstructed, cost_stale) " +
+            "VALUES (?, ?, ?, last_insert_rowid(), ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1) RETURNING id",
+        )
+        .bind(
+          this.carId,
+          start,
+          end,
+          geofenceId,
+          addressId,
+          totals.energyAdded,
+          totals.energyUsed,
+          bind(first?.battery_level),
+          bind(last?.battery_level),
+          bind(first?.ideal_battery_range_km),
+          bind(last?.ideal_battery_range_km),
+          bind(first?.rated_battery_range_km),
+          bind(last?.rated_battery_range_km),
+          totals.outsideTempAvg,
+          start,
+          end,
+          start,
+          end,
+        ),
+    ];
+    statements.push(...this.newSessionSamples(sorted));
+    const results = await this.db.batch<{ id: number }>(statements);
+    const id = results[1]?.results?.[0]?.id;
+    // Priced once the rows exist; a failure leaves it to the stale-cost sweep (review H1).
+    if (id != null) await this.followUp("pricing", () => repriceCharge(this.db, id));
   }
 
-  /** Recompute the car's `cars.efficiency` from its sessions. */
-  async recalculateEfficiency(): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  /**
+   * Recompute the car's `cars.efficiency` (kWh per km of range) from its
+   * sessions (M7 R17, R18): the most common ratio of energy added to range
+   * gained, at the first precision enough sessions agree on. With no level
+   * qualifying, the stored value stays as it was.
+   */
+  async recalculateEfficiency(preferredRange?: "ideal" | "rated"): Promise<void> {
+    // The caller may already know it (the settings route, per car; review L6).
+    const preferred =
+      preferredRange ??
+      (
+        await this.db
+          .prepare("SELECT preferred_range FROM settings WHERE id = 1")
+          .first<{ preferred_range: string | null }>()
+      )?.preferred_range;
+    const kind = preferred === "ideal" ? "ideal" : "rated";
+    const rows = await this.db
+      .prepare(
+        `SELECT charge_energy_added AS kwh, start_${kind}_range_km AS start_km, end_${kind}_range_km AS end_km ` +
+          "FROM charging_processes WHERE car_id = ? AND duration_min > 10 AND end_battery_level <= 95 " +
+          `AND reconstructed = 0 AND end_${kind}_range_km > start_${kind}_range_km AND charge_energy_added > 0`,
+      )
+      .bind(this.carId)
+      .all<{ kwh: number; start_km: number; end_km: number }>();
+    const ratios = rows.results.map((r) => r.kwh / (r.end_km - r.start_km));
+    const efficiency = modalEfficiency(ratios);
+    if (efficiency === null) return;
+    await this.db
+      .prepare("UPDATE cars SET efficiency = ?, updated_at = ? WHERE id = ?")
+      .bind(efficiency, Date.now(), this.carId)
+      .run();
+  }
+
+  private async samplesOf(sessionId: number): Promise<SampleRow[]> {
+    const rows = await this.db
+      .prepare(
+        "SELECT date_at, charge_energy_added, charger_power, charger_voltage, charger_actual_current, " +
+          "charger_phases, fast_charger_type, battery_level, ideal_battery_range_km, rated_battery_range_km, " +
+          "outside_temp FROM charges WHERE charging_process_id = ? ORDER BY date_at, id",
+      )
+      .bind(sessionId)
+      .all<SampleRow>();
+    return rows.results;
+  }
+
+  private positionInsert(driveId: number | null, attrs: PositionAttrs): SqlStatement {
+    const columns = ["car_id", "drive_id", ...POSITION_COLUMNS];
+    return this.db
+      .prepare(`INSERT INTO positions (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`)
+      .bind(this.carId, driveId, ...POSITION_COLUMNS.map((c) => bind(attrs[c])));
+  }
+
+  /** A position of the drive inserted by the statement just before this one, in the same batch. */
+  private newDriveOrigin(attrs: PositionAttrs): SqlStatement {
+    return this.db
+      .prepare(
+        `WITH drive(id) AS MATERIALIZED (SELECT last_insert_rowid()) ` +
+          `INSERT INTO positions (car_id, drive_id, ${POSITION_COLUMNS.join(", ")}) ` +
+          `SELECT ?, drive.id, ${POSITION_COLUMNS.map(() => "?").join(", ")} FROM drive`,
+      )
+      .bind(this.carId, ...POSITION_COLUMNS.map((c) => bind(attrs[c])));
+  }
+
+  /** A `charges` row of session `sessionId`. */
+  private chargeInsert(sessionId: number, attrs: ChargeAttrs): SqlStatement {
+    const columns = CHARGE_COLUMNS.join(", ");
+    const values = CHARGE_COLUMNS.map(() => "?").join(", ");
+    return this.db
+      .prepare(`INSERT INTO charges (charging_process_id, ${columns}) VALUES (?, ${values})`)
+      .bind(sessionId, ...CHARGE_COLUMNS.map((c) => bind(attrs[c])));
+  }
+
+  /**
+   * The samples of the session inserted by the statement just before this one
+   * in the same batch (M7 R13 as amended, A1). The session's id is taken once,
+   * from `last_insert_rowid()`, into a materialised CTE before any sample of
+   * the statement is inserted: one statement per sample would read it again
+   * after the previous sample went in, and get that sample's id instead.
+   * Nothing depends on the ids rows already in the database happen to have.
+   *
+   * D1 binds at most 100 values per statement, 22 per sample here, so the
+   * samples go four to a statement (review M7). Each statement after the first
+   * takes the session from the sample inserted just before it.
+   */
+  private newSessionSamples(rows: readonly ChargeAttrs[]): SqlStatement[] {
+    const columns = CHARGE_COLUMNS.join(", ");
+    const select = `SELECT session.id, ${CHARGE_COLUMNS.map(() => "?").join(", ")} FROM session`;
+    const statements: SqlStatement[] = [];
+    for (let start = 0; start < rows.length; start += SAMPLES_PER_STATEMENT) {
+      const chunk = rows.slice(start, start + SAMPLES_PER_STATEMENT);
+      const session =
+        start === 0
+          ? "SELECT last_insert_rowid()"
+          : "SELECT charging_process_id FROM charges WHERE id = last_insert_rowid()";
+      statements.push(
+        this.db
+          .prepare(
+            `WITH session(id) AS MATERIALIZED (${session}) ` +
+              `INSERT INTO charges (charging_process_id, ${columns}) ${chunk.map(() => select).join(" UNION ALL ")}`,
+          )
+          .bind(...chunk.flatMap((row) => CHARGE_COLUMNS.map((c) => bind(row[c])))),
+      );
+    }
+    return statements;
   }
 
   // ---- updates ----
 
-  /** Open an `updates` row starting at `at`; returns its id. */
-  async openUpdate(_at: number): Promise<number> {
-    throw new Error("clean-room: not implemented");
+  /** Open an `updates` row starting at `at`; returns its id (M7 R14). */
+  async openUpdate(at: number): Promise<number> {
+    const row = await this.db
+      .prepare("INSERT INTO updates (car_id, start_date_at) VALUES (?, ?) RETURNING id")
+      .bind(this.carId, at)
+      .first<{ id: number }>();
+    if (!row) throw new Error(updateOpenFailedText);
+    return row.id;
   }
 
-  /** Close an `updates` row at `at` with the version installed. */
-  async finishUpdate(_updateId: number, _version: string | null, _at: number): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  /** Close an `updates` row at `at` (never before its start) with the version installed (M7 R15). */
+  async finishUpdate(updateId: number, version: string | null, at: number): Promise<void> {
+    await this.db
+      .prepare("UPDATE updates SET end_date_at = MAX(?, start_date_at), version = ? WHERE id = ?")
+      .bind(at, version, updateId)
+      .run();
   }
 
-  /** Remove an `updates` row for an update that did not happen. */
-  async cancelUpdate(_updateId: number): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  /** Remove an `updates` row for an update that did not happen (M7 R16). */
+  async cancelUpdate(updateId: number): Promise<void> {
+    await this.db.prepare("DELETE FROM updates WHERE id = ?").bind(updateId).run();
   }
 
   // ---- addresses ----
@@ -302,6 +954,19 @@ export class Repo {
   private async geofences(): Promise<GeofenceLike[]> {
     const rows = await this.db.prepare("SELECT id, latitude, longitude, radius FROM geofences").all<GeofenceLike>();
     return rows.results;
+  }
+
+  /** The places containing each point, with the places loaded once (review L5). */
+  private async geofencesForPoints(
+    points: { latitude: number | null; longitude: number | null }[],
+  ): Promise<(number | null)[]> {
+    const located = points.some((p) => p.latitude != null && p.longitude != null);
+    const all = located ? await this.geofences() : [];
+    return points.map((point) =>
+      point.latitude == null || point.longitude == null || all.length === 0
+        ? null
+        : (findGeofence(point, all)?.id ?? null),
+    );
   }
 
   private async geofenceForPoint(point: { latitude: number | null; longitude: number | null }): Promise<number | null> {

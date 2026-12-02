@@ -94,6 +94,9 @@ src/do/vehicle.ts          → src/do/vehicle.test.ts
 | `seed.ts` | drive and charge row builders — what the logger would have written |
 | `zipfile.ts` | builds a zip in memory, for the import's zip reader and bundle |
 | `tessie-export.ts` | a small Tessie-shaped export, as CSV files or a zip |
+| `fake-tesla.ts` | a fake Tesla behind one `fetch`: the Owner API's five requests and the token endpoint (rotation, spent tokens), with forced statuses, hangs and held requests |
+| `local-db.ts` | `localDb()`: an in-memory SQLite with every migration and one car, for bun specs that run the real SQL |
+| `machine-rig.ts` | `MachineRig`: the car state machine, its executor and the real `Repo` over `localDb()`, every write recorded and any one failable |
 | `fake-volvo.ts` | a fake Volvo behind one `fetch`: the API (all three, quota per API, command paths refused), Volvo ID's token endpoint (Basic auth, PKCE, single-use codes, rotation with reuse detection) and the account-linking relay |
 
 A helper moves into `test/` when a **second** spec needs it. Until then it stays

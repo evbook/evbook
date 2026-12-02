@@ -8,6 +8,9 @@ import { isTimeout, withDeadline } from "../deadline";
  * `Retry-After` in milliseconds from `now`: seconds, or an HTTP date. Null when
  * absent or unreadable.
  */
+/** The message of a failed fetch whose deadline fired; callers compare against it, not the text. */
+export const TIMED_OUT = "timed out";
+
 export function retryAfterMs(value: string | null, now: number = Date.now()): number | null {
   if (!value) return null;
   const v = value.trim();
@@ -55,7 +58,7 @@ export async function fetchJson(
       }
     });
   } catch (error) {
-    const message = isTimeout(error) ? "timed out" : error instanceof Error ? error.message : String(error);
+    const message = isTimeout(error) ? TIMED_OUT : error instanceof Error ? error.message : String(error);
     return { kind: "failed", status: 0, headers: null, message };
   }
 }

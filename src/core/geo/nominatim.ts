@@ -46,7 +46,7 @@ export interface AddressAttrs {
   raw: string;
 }
 
-function toNumber(value: string | number | null | undefined): number | null {
+function coordinateOrNull(value: string | number | null | undefined): number | null {
   if (value == null) return null;
   const n = typeof value === "number" ? value : Number.parseFloat(value);
   return Number.isFinite(n) ? n : null;
@@ -57,7 +57,7 @@ function toNumber(value: string | number | null | undefined): number | null {
  * `?? null` lets that through — which then defeats every `COALESCE` downstream,
  * because an empty string is not NULL. "No name" has one representation here.
  */
-function blank(value: string | null | undefined): string | null {
+function nonBlankOrNull(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;
 }
@@ -102,9 +102,62 @@ async function fetchJson(url: string, language: string, timeoutMs: number): Prom
  * One Nominatim answer as an address row, or null when it names no place.
  * Shared by both lookups: a POI is the same shape of object.
  */
-function toAddress(_json: unknown, _latitude: number, _longitude: number): AddressAttrs | null {
-  throw new Error("clean-room: not implemented");
+export function toAddress(json: unknown, latitude: number, longitude: number): AddressAttrs | null {
+  const parsed = ReverseResponse.safeParse(json);
+  if (!parsed.success) return null;
+  const answer = parsed.data;
+  // The OSM identity is what rows deduplicate on; without both halves there is
+  // nothing to store or reuse — typically Nominatim's `{error: …}` answer.
+  const osmType = nonBlankOrNull(answer.osm_type);
+  if (answer.osm_id == null || osmType == null) return null;
+
+  const details = answer.address ?? {};
+  const firstFilledField = (keys: readonly string[]): string | null => {
+    for (const key of keys) {
+      const value = nonBlankOrNull(details[key]);
+      if (value) return value;
+    }
+    return null;
+  };
+
+  return {
+    osm_id: answer.osm_id,
+    osm_type: osmType,
+    display_name: nonBlankOrNull(answer.display_name),
+    name: nonBlankOrNull(answer.name),
+    house_number: firstFilledField(["house_number"]),
+    road: firstFilledField(roadAddressKeys),
+    neighbourhood: firstFilledField(districtAddressKeys),
+    city: firstFilledField(settlementAddressKeys),
+    county: firstFilledField(["county"]),
+    postcode: firstFilledField(["postcode"]),
+    state: firstFilledField(regionAddressKeys),
+    state_district: firstFilledField(["state_district"]),
+    country: firstFilledField(["country"]),
+    latitude: coordinateOrNull(answer.lat) ?? latitude,
+    longitude: coordinateOrNull(answer.lon) ?? longitude,
+    raw: JSON.stringify(json),
+  };
 }
+
+/**
+ * The `address` keys OSM files one idea under, in the order they are preferred.
+ * Nominatim sends one key per idea in practice; when several are present the
+ * first non-blank one wins.
+ *
+ * Roads: a carriageway first, then the ways a car only ends up beside.
+ */
+const roadAddressKeys = ["road", "pedestrian", "footway", "cycleway", "path"] as const;
+/** Districts, finest first: the neighbourhood is what tells two stops in one town apart. */
+const districtAddressKeys = ["neighbourhood", "quarter", "suburb", "city_district", "borough"] as const;
+/**
+ * Settlements, largest kind first. A rural stop has only a village or a hamlet,
+ * and place labels and statistics count cities, so it must still have one.
+ * `municipality` is the last resort for a point outside any settlement.
+ */
+const settlementAddressKeys = ["city", "town", "village", "hamlet", "municipality"] as const;
+/** The first-level region. */
+const regionAddressKeys = ["state", "province"] as const;
 
 /**
  * OSM classifications the address layer may answer with that describe a thing
@@ -158,8 +211,8 @@ export function ownPoiCategory(address: AddressAttrs): string | null {
   }
   const parsed = ReverseResponse.safeParse(json);
   if (!parsed.success) return null;
-  const category = blank(parsed.data.category);
-  const type = blank(parsed.data.type);
+  const category = nonBlankOrNull(parsed.data.category);
+  const type = nonBlankOrNull(parsed.data.type);
   if (!category || !type || !OWN_POI_CATEGORIES.has(category)) return null;
   return `${category}/${type}`;
 }
@@ -233,8 +286,8 @@ export async function poiLookup(
     const parsed = ReverseResponse.safeParse(json);
     if (!parsed.success) return UNREACHABLE;
 
-    const category = blank(parsed.data.category);
-    const type = blank(parsed.data.type);
+    const category = nonBlankOrNull(parsed.data.category);
+    const type = nonBlankOrNull(parsed.data.type);
     const poiCategory = category && type ? `${category}/${type}` : (category ?? type);
 
     const address = toAddress(json, latitude, longitude);
@@ -250,8 +303,8 @@ export async function poiLookup(
     // back to the ones asked about when Nominatim sends none. That fallback is
     // right for recording where a place is and fatal here: it would measure an
     // unlocated POI as nought metres away and wave it through.
-    const lat = toNumber(parsed.data.lat);
-    const lon = toNumber(parsed.data.lon);
+    const lat = coordinateOrNull(parsed.data.lat);
+    const lon = coordinateOrNull(parsed.data.lon);
     if (lat == null || lon == null) return { asked: true, poi: null };
 
     // `layer=poi` answers with the nearest one at any distance, and the whole

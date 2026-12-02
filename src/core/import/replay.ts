@@ -1,4 +1,9 @@
 import type { BufferedPosition } from "../bufferedPosition";
+import { handleEvent, type ExecutorSink, type WriteReport } from "../machine/executor";
+import { sleepSettings } from "../machine/rules";
+import { freshState, parseMachineState, situationOf, type MachineState } from "../machine/state";
+import { trailAfterStatus, trailCheck } from "../machine/trail";
+import { createPosition } from "../tesla/payload";
 import type { VehicleData } from "../tesla/wire";
 import type { Repo } from "../../db/repo";
 import type { ImportProgress, ImportSnapshot } from "./types";
@@ -63,8 +68,14 @@ interface ReplayOptions {
  * survives that way for live logging.
  */
 export interface ReplayState {
-  /** The state machine's own state; null before the first snapshot. */
-  fsm: unknown;
+  /**
+   * The state machine's own state (core/machine/state.ts, versioned); null
+   * before the first snapshot. A carried state from before the machine's
+   * rewrite has no such field, and one that fails validation is not used:
+   * the import then continues from its cursor with a machine started cold at
+   * the next snapshot (M5 R83).
+   */
+  machine: unknown;
   counters: ReplayCounters;
   /** When the state machine next wants a reading. */
   nextDueAt: number;
@@ -114,8 +125,10 @@ export async function replay(
         lastAt: null,
       };
 
-  let machine: unknown = options.resume?.fsm ?? null;
+  let machine: MachineState | null = parseMachineState(options.resume?.machine);
   let buffer: BufferedPosition[] = [];
+  const settings = sleepSettings(options.settings);
+  const batchSize = options.batchSize ?? 200;
   /** When the state machine asked for the next reading — see the note at the top. */
   let nextDueAt = options.resume?.nextDueAt ?? 0;
 
@@ -123,9 +136,24 @@ export async function replay(
     if (buffer.length === 0) return;
     const rows = buffer;
     buffer = [];
-    await sink.insertPositions(rows);
-    counters.positions += rows.length;
+    // What was stored, not what was handed over: a duplicate is refused (F3).
+    counters.positions += (await sink.writePositions(rows)).written;
   }
+
+  /** The replay's writes: no span bounds and no first drive reading (M5 R70), positions in memory. */
+  const executor: ExecutorSink = {
+    repo: sink,
+    live: false,
+    bufferPosition: async (row) => {
+      buffer.push(row);
+      if (buffer.length >= batchSize) await flush();
+    },
+    flushPositions: flush,
+    checkpoint: async (state) => {
+      machine = state;
+    },
+    report: count,
+  };
 
   /**
    * Hand one reading to the state machine at data time `now`, under
@@ -134,23 +162,80 @@ export async function replay(
    * writes in `counters`; move `machine` on. Returns when the state machine next
    * wants a reading.
    */
-  async function dispatch(_reading: VehicleData, _now: number): Promise<number> {
-    throw new Error("clean-room: not implemented");
+  async function dispatch(reading: VehicleData, now: number): Promise<number> {
+    const handled = await handleEvent(machine!, { kind: "reading", data: reading }, { now, settings }, executor);
+    machine = handled.state;
+    if (!handled.stale) {
+      // The same location trail as live, in snapshot time (M6 R46).
+      const trail = trailCheck(machine, now);
+      if (trail.write) await executor.bufferPosition({ driveId: null, attrs: createPosition(reading) });
+      machine = trail.state;
+    }
+    return now + handled.nextMs;
   }
 
-  /** Replay "the vendor could not reach the car" at `now`, as `options.gapState` (default asleep). */
-  async function dispatchUnreachable(_now: number): Promise<void> {
-    throw new Error("clean-room: not implemented");
+  /**
+   * Replay "the vendor could not reach the car" at `now`, as `options.gapState`
+   * (default asleep): status reads until the car is recorded in that state. An
+   * install in progress, or a session read offline, is not ended by a status
+   * read (M5 R45, R46), so the attempts are bounded and those stay open for the
+   * next reading or the abandoned-session sweep.
+   */
+  async function dispatchUnreachable(now: number): Promise<void> {
+    const status = options.gapState ?? "asleep";
+    for (let attempt = 0; attempt < 3 && machine && situationOf(machine) !== status; attempt++) {
+      const before = machine;
+      const handled = await handleEvent(machine, { kind: "status", status }, { now, settings }, executor);
+      machine = trailAfterStatus(handled.state);
+      // The machine wants to look again soon: the next snapshot is read whatever the old cadence said.
+      nextDueAt = now + handled.nextMs;
+      if (machine.phase === before.phase) break;
+    }
   }
 
   /** The state machine's state for a car first seen at `at`. */
-  function coldStart(_at: number): unknown {
-    throw new Error("clean-room: not implemented");
+  function coldStart(at: number): MachineState {
+    // Never the live cold start's leftovers rule: while an import runs, the
+    // car's open rows are left alone (M5 R81).
+    return freshState(at);
   }
 
   /** The reading the state machine last took, or null. */
   function lastReading(): VehicleData | null {
-    throw new Error("clean-room: not implemented");
+    return machine?.last ?? null;
+  }
+
+  /** Counts every write the machine makes (M5 Callers). */
+  function count(write: WriteReport): void {
+    switch (write.kind) {
+      case "state":
+        counters.states++;
+        break;
+      case "driveClosed":
+        if (write.deleted) counters.drivesDiscarded++;
+        else {
+          counters.drives++;
+          counters.distanceKm += write.distance ?? 0;
+        }
+        break;
+      case "chargeOpened":
+        // Written with it: one position and the first sample.
+        counters.chargingProcesses++;
+        counters.charges++;
+        counters.positions++;
+        break;
+      case "chargeSample":
+        counters.charges++;
+        break;
+      case "chargeCompleted":
+        counters.energyAddedKwh += write.energyAdded ?? 0;
+        break;
+      case "chargeReconstructed":
+        counters.chargingProcesses++;
+        counters.charges += write.samples;
+        counters.positions++;
+        break;
+    }
   }
 
   /** Does this sample carry something the state machine branches on? */
@@ -189,6 +274,7 @@ export async function replay(
       // Out of budget. Flushing here is what makes the state resumable: the
       // next slice starts from `counters.lastAt` with nothing in flight.
       await flush();
+      await sink.settleDeferred();
       options.onProgress?.(progressOf(counters));
       return { done: false, state: snapshotState() };
     }
@@ -199,6 +285,7 @@ export async function replay(
     await dispatchUnreachable(counters.lastAt + 1_000);
   }
   await flush();
+  await sink.settleDeferred();
   options.onProgress?.(progressOf(counters));
 
   counters.distanceKm = round(counters.distanceKm, 2);
@@ -206,7 +293,7 @@ export async function replay(
   return { done: true, state: snapshotState() };
 
   function snapshotState(): ReplayState {
-    return { fsm: machine, counters, nextDueAt };
+    return { machine, counters, nextDueAt };
   }
 }
 

@@ -7,6 +7,8 @@
  * nothing here ever holds a whole file in memory.
  */
 
+import { MILES_PER_KM } from "@shared/units";
+
 /** Decodes a byte stream into lines, without line terminators. */
 export async function* linesFromChunks(chunks: AsyncIterable<Uint8Array>): AsyncIterable<string> {
   const decoder = new TextDecoder();
@@ -242,7 +244,7 @@ export function parseTimestamp(field: string | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-const MI_PER_KM = 0.62137119223733;
+const MI_PER_KM = MILES_PER_KM;
 
 /** Tesla's API reports distances in miles; normalise whatever the export used. */
 export function toMiles(value: number | null, unit: string | null): number | null {

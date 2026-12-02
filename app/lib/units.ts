@@ -1,13 +1,14 @@
 import type { GlobalSettingsDto } from "@shared/api-types";
 import { DEFAULT_CURRENCY } from "@shared/currency";
+import { MILES_PER_KM } from "@shared/units";
 
 /**
  * Everything is stored in SI (km, °C, bar, kW). Display conversion happens here,
  * driven by the user's unit settings.
  */
 
-/** Miles in a kilometre: the one copy of the factor. */
-export const MILES_PER_KM = 0.62137119223733;
+/** Miles in a kilometre: the one copy of the factor lives in `shared/units.ts`. */
+export { MILES_PER_KM };
 
 /**
  * Currency rides along with the units: it is the unit money is counted in, and a
@@ -108,9 +109,33 @@ export function energy(kwh: number | null | undefined): string {
   return kwh == null ? "–" : `${fmt(kwh, 1)} kWh`;
 }
 
-/** A length of time in seconds, as short text. */
-export function duration(_seconds: number | null | undefined): string {
-  throw new Error("clean-room: not implemented");
+/** Duration units, coarsest first: seconds in one, and the label shown. */
+const DURATION_UNITS: readonly (readonly [seconds: number, label: string])[] = [
+  [604_800, "wk"],
+  [86_400, "d"],
+  [3_600, "h"],
+  [60, "min"],
+  [1, "s"],
+];
+
+/**
+ * A length of time in seconds, as short text: at most two units, the coarsest
+ * with a non-zero count and the next finer one that also has one, however far
+ * down ("1 h 5 s"). Fractions of a second and whatever is finer than the second
+ * unit shown are dropped, not rounded. Zero is "0 s"; missing or negative is "–".
+ */
+export function duration(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "–";
+  let rest = Math.trunc(seconds);
+  if (rest === 0) return "0 s";
+  const parts: string[] = [];
+  for (const [size, label] of DURATION_UNITS) {
+    const count = Math.floor(rest / size);
+    rest -= count * size;
+    if (count > 0) parts.push(`${count} ${label}`);
+    if (parts.length === 2) break;
+  }
+  return parts.join(" ");
 }
 
 /** Humanized time since a timestamp, e.g. "for 12 min". */

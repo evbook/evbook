@@ -13,6 +13,31 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Field, ToggleField, FIELD_GRID } from "./fields";
+import {
+  IDLE_MINUTES_RANGE,
+  IDLE_MINUTE_CHOICES,
+  SILENCE_MINUTES_RANGE,
+  SILENCE_MINUTE_CHOICES,
+  withinMinutes,
+} from "@shared/sleep";
+
+/**
+ * The sleep timings offered, in minutes, within what the API accepts (idle
+ * 3–60, silent 12–90) and with the defaults (15 and 21) among them.
+ */
+/**
+ * The options, with a stored value the list does not offer added in its place,
+ * so the select never lies. One outside what the API accepts (an older
+ * setting) is shown but cannot be chosen again (review L9).
+ */
+function choicesWithStored(
+  choices: readonly number[],
+  stored: number,
+  range: { min: number; max: number },
+): { minutes: number; allowed: boolean }[] {
+  const all = choices.includes(stored) ? [...choices] : [...choices, stored].sort((a, b) => a - b);
+  return all.map((minutes) => ({ minutes, allowed: withinMinutes(range, minutes) }));
+}
 
 /**
  * What the VIN says about the car, beside the settings it also decides.
@@ -127,7 +152,56 @@ export function CarSettingsCard({ car }: { car: CarDto }) {
             onCheckedChange={(enabled) => save.mutate({ enabled })}
             className="sm:col-span-2"
           />
-          {/* clean-room: the sleep settings go here, for a car that `sleeps`. */}
+          {sleeps && (
+            <>
+              <Field
+                label="Idle time before sleeping"
+                hint="How long the car must sit idle, with nothing keeping it awake, before EVBook stops polling it."
+                htmlFor={`idle-${car.id}`}
+              >
+                <Select
+                  id={`idle-${car.id}`}
+                  value={String(data.suspendAfterIdleMin)}
+                  onChange={(e) => save.mutate({ suspendAfterIdleMin: Number(e.target.value) })}
+                >
+                  {choicesWithStored(IDLE_MINUTE_CHOICES, data.suspendAfterIdleMin, IDLE_MINUTES_RANGE).map(
+                    ({ minutes, allowed }) => (
+                      <option key={minutes} value={minutes} disabled={!allowed}>
+                        {minutes} min
+                      </option>
+                    ),
+                  )}
+                </Select>
+              </Field>
+              <Field
+                label="Time to stay silent"
+                hint="How long EVBook leaves the car alone so it can fall asleep. Under 12 minutes a Tesla never does."
+                htmlFor={`silent-${car.id}`}
+              >
+                <Select
+                  id={`silent-${car.id}`}
+                  value={String(data.suspendMin)}
+                  onChange={(e) => save.mutate({ suspendMin: Number(e.target.value) })}
+                >
+                  {choicesWithStored(SILENCE_MINUTE_CHOICES, data.suspendMin, SILENCE_MINUTES_RANGE).map(
+                    ({ minutes, allowed }) => (
+                      <option key={minutes} value={minutes} disabled={!allowed}>
+                        {minutes} min
+                      </option>
+                    ),
+                  )}
+                </Select>
+              </Field>
+              <ToggleField
+                label="Must be locked to sleep"
+                hint="An unlocked car is kept awake, and read, until it is locked."
+                id={`locked-${car.id}`}
+                checked={data.reqNotUnlocked}
+                onCheckedChange={(reqNotUnlocked) => save.mutate({ reqNotUnlocked })}
+                className="sm:col-span-2"
+              />
+            </>
+          )}
           {freeSupercharging && (
             <ToggleField
               label="Free supercharging"

@@ -1,6 +1,11 @@
 import { env } from "cloudflare:test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ADDRESS_RETRY_MS, repairMissingAddresses } from "./addressRepair";
+import {
+  ADDRESS_RETRY_MS,
+  DRIVES_TO_REPAIR_SQL,
+  SESSIONS_TO_REPAIR_SQL,
+  repairMissingAddresses,
+} from "./addressRepair";
 import { geocodePacing } from "./repair";
 
 const CAR_ID = 31;
@@ -221,5 +226,204 @@ describe("address repair", () => {
 
     expect(at.length).toBeGreaterThanOrEqual(2);
     for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(250);
+  });
+
+  /** A position at `latitude` (or none at all for null), returning its id. */
+  async function position(latitude: number | null, at = NOW - HOUR): Promise<number> {
+    const row = await env.DB.prepare(
+      "INSERT INTO positions (car_id, date_at, latitude, longitude) VALUES (?, ?, ?, 13.4) RETURNING id",
+    )
+      .bind(CAR_ID, at, latitude)
+      .first<{ id: number }>();
+    return row!.id;
+  }
+
+  /** An address row of its own, standing for one another writer already set. */
+  async function knownAddress(osmId: number): Promise<number> {
+    const row = await env.DB.prepare(
+      "INSERT INTO addresses (osm_id, osm_type, raw, inserted_at, updated_at) VALUES (?, 'node', '{}', ?, ?) RETURNING id",
+    )
+      .bind(osmId, NOW, NOW)
+      .first<{ id: number }>();
+    return row!.id;
+  }
+
+  async function drive(attrs: {
+    start: number | null;
+    end: number | null;
+    startAddress?: number | null;
+    endAddress?: number | null;
+    finished?: boolean;
+  }): Promise<number> {
+    const at = NOW - 2 * HOUR;
+    const row = await env.DB.prepare(
+      "INSERT INTO drives (car_id, start_date_at, end_date_at, start_position_id, end_position_id, " +
+        "start_address_id, end_address_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+      .bind(
+        CAR_ID,
+        at,
+        attrs.finished === false ? null : at + 600_000,
+        attrs.start,
+        attrs.end,
+        attrs.startAddress ?? null,
+        attrs.endAddress ?? null,
+      )
+      .first<{ id: number }>();
+    return row!.id;
+  }
+
+  const triedAt = (table: "drives" | "charging_processes", id: number) =>
+    env.DB.prepare(`SELECT address_tried_at FROM ${table} WHERE id = ?`)
+      .bind(id)
+      .first<{ address_tried_at: number | null }>()
+      .then((r) => r?.address_tried_at ?? null);
+
+  /** The latitudes asked about by address lookups, the POI layer's requests left out. */
+  const addressQuestions = (asked: string[], urls: string[]) => asked.filter((_, i) => !urls[i]!.includes("layer=poi"));
+
+  function recordingGeocoder(): { lats: string[]; urls: string[] } {
+    const lats = geocoderWithoutTheSea();
+    const urls: string[] = [];
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return inner(input);
+    });
+    return { lats, urls };
+  }
+
+  it("uses the missing-address indexes for its own two selections, with no sort step (E4)", async () => {
+    const plan = async (sql: string) =>
+      (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(0, 8).all<{ detail: string }>()).results
+        .map((r) => r.detail)
+        .join("\n");
+    const drives = await plan(DRIVES_TO_REPAIR_SQL);
+    expect(drives).toContain("drives_missing_address");
+    expect(drives).not.toContain("TEMP B-TREE");
+    const sessions = await plan(SESSIONS_TO_REPAIR_SQL);
+    expect(sessions).toContain("charging_processes_missing_address");
+    expect(sessions).not.toContain("TEMP B-TREE");
+  });
+
+  it("asks only about the end that has no address (E7)", async () => {
+    const { lats, urls } = recordingGeocoder();
+    const home = await knownAddress(1);
+    const id = await drive({ start: await position(40), end: await position(52.5), startAddress: home });
+
+    const result = await repairMissingAddresses(env.DB, "http://geocoder.test", NOW);
+
+    expect(addressQuestions(lats, urls)).toEqual(["52.5"]);
+    expect(result.repaired).toBe(1);
+    const row = await driveAddress(id);
+    expect(row?.start_address_id).toBe(home);
+    expect(row?.end_address_id).not.toBeNull();
+  });
+
+  it("does not pick a drive whose only missing end has nothing to ask about (E8)", async () => {
+    const { lats } = recordingGeocoder();
+    const home = await knownAddress(1);
+    const noPosition = await drive({ start: await position(52.5), end: null, startAddress: home });
+    const noLatitude = await drive({ start: await position(52.5), end: await position(null), startAddress: home });
+
+    expect(await repairMissingAddresses(env.DB, "http://geocoder.test", NOW)).toEqual({ repaired: 0 });
+    expect(lats).toEqual([]);
+    expect(await triedAt("drives", noPosition)).toBeNull();
+    expect(await triedAt("drives", noLatitude)).toBeNull();
+  });
+
+  it("asks about the other end alone when one missing end has nothing to ask about, and stamps it (E8)", async () => {
+    const { lats, urls } = recordingGeocoder();
+    const id = await drive({ start: await position(52.5), end: await position(null) });
+
+    await repairMissingAddresses(env.DB, "http://geocoder.test", NOW);
+
+    expect(addressQuestions(lats, urls)).toEqual(["52.5"]);
+    const row = await driveAddress(id);
+    expect(row?.start_address_id).not.toBeNull();
+    expect(row?.end_address_id).toBeNull();
+    expect(await triedAt("drives", id)).toBe(NOW);
+  });
+
+  it("never picks an unfinished drive, but does pick an unfinished charging session (E9)", async () => {
+    const { lats } = recordingGeocoder();
+    const open = await drive({ start: await position(52.5), end: await position(52.6), finished: false });
+
+    expect(await repairMissingAddresses(env.DB, "http://geocoder.test", NOW)).toEqual({ repaired: 0 });
+    expect(lats).toEqual([]);
+    expect(await triedAt("drives", open)).toBeNull();
+
+    const session = await env.DB.prepare(
+      "INSERT INTO charging_processes (car_id, start_date_at, position_id) VALUES (?, ?, ?) RETURNING id",
+    )
+      .bind(CAR_ID, NOW - HOUR, await position(52.7))
+      .first<{ id: number }>();
+    expect(await repairMissingAddresses(env.DB, "http://geocoder.test", NOW)).toEqual({ repaired: 1 });
+    const row = await env.DB.prepare("SELECT address_id, address_tried_at FROM charging_processes WHERE id = ?")
+      .bind(session!.id)
+      .first<{ address_id: number | null; address_tried_at: number | null }>();
+    expect(row?.address_id).not.toBeNull();
+    expect(row?.address_tried_at).toBe(NOW);
+  });
+
+  it("leaves an address another writer set while it was asking (E10)", async () => {
+    geocoderWithoutTheSea();
+    const answered = globalThis.fetch;
+    const closedWith = await knownAddress(2);
+    const id = await drive({ start: await position(52.5), end: await position(52.6) });
+    let closed = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      // The drive is closed again mid-request, and that close finds the end's address.
+      if (!closed) {
+        closed = true;
+        await env.DB.prepare("UPDATE drives SET end_address_id = ? WHERE id = ?").bind(closedWith, id).run();
+      }
+      return answered(input);
+    });
+
+    await repairMissingAddresses(env.DB, "http://geocoder.test", NOW);
+
+    const row = await driveAddress(id);
+    expect(row?.end_address_id).toBe(closedWith);
+    expect(row?.start_address_id).not.toBeNull();
+    expect(row?.start_address_id).not.toBe(closedWith);
+  });
+
+  it("stamps a row it found an address for too, so a cleared address is not asked again at once (R4)", async () => {
+    geocoderWithoutTheSea();
+    const id = await drive({ start: await position(52.5), end: await position(52.6) });
+    await repairMissingAddresses(env.DB, "http://geocoder.test", NOW);
+    expect(await triedAt("drives", id)).toBe(NOW);
+  });
+
+  it("counts a drive once however many ends it repaired, and every session (R7)", async () => {
+    geocoderWithoutTheSea();
+    await drive({ start: await position(52.5), end: await position(52.6) });
+    await drive({ start: await position(0), end: await position(0) });
+    await env.DB.prepare(
+      "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, position_id) VALUES (?, ?, ?, ?)",
+    )
+      .bind(CAR_ID, NOW - HOUR, NOW, await position(52.8))
+      .run();
+    expect(await repairMissingAddresses(env.DB, "http://geocoder.test", NOW)).toEqual({ repaired: 2 });
+  });
+
+  it("asks about one point once per run (free choice)", async () => {
+    const { lats, urls } = recordingGeocoder();
+    const here = await position(52.5);
+    await drive({ start: here, end: here });
+    await env.DB.prepare("INSERT INTO charging_processes (car_id, start_date_at, position_id) VALUES (?, ?, ?)")
+      .bind(CAR_ID, NOW - HOUR, await position(52.5))
+      .run();
+    await repairMissingAddresses(env.DB, "http://geocoder.test", NOW);
+    expect(addressQuestions(lats, urls)).toEqual(["52.5"]);
+  });
+
+  it("makes no request and returns 0 when there is nothing to repair (E11)", async () => {
+    const { lats } = recordingGeocoder();
+    const home = await knownAddress(1);
+    await drive({ start: await position(52.5), end: await position(52.6), startAddress: home, endAddress: home });
+    expect(await repairMissingAddresses(env.DB, "http://geocoder.test", NOW)).toEqual({ repaired: 0 });
+    expect(lats).toEqual([]);
   });
 });

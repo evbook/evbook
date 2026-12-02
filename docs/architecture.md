@@ -101,7 +101,7 @@ to keep a car or two inside its allowances.
   proxies live-state requests and commands to the car's actor.
 - **VehicleActor (stateful)**: one per car, running its state machine.
   Holds its working state (the state machine's, the write buffer, a cached
-  access token) in its own storage so eviction is harmless, and writes rows to
+  access token; the keys are listed in §5) in its own storage so eviction is harmless, and writes rows to
   the database. It polls on one of two clocks — its own
   alarm while a short cadence is needed, the cron otherwise (§3.9).
 - **AuthActor (one per account)**: the original Tesla account is the
@@ -630,7 +630,27 @@ refused token asks the auth actor for a fresh one; after repeated refusals the
 tokens are dropped and the UI asks for a new sign-in. Disabling a car in
 settings takes it off both clocks.
 
-The rules themselves live in the state machine module and its tests.
+The rules themselves live in `src/core/machine/` and its tests: `machine.ts`
+(the pure step function, read policy, suspend, resume and wake credit),
+`rules.ts` (cadences, blockers, settings), `state.ts` (the stored format) and
+`executor.ts` (carrying a step's writes out through `Repo`, storing the state
+after each step and each row it creates). The live runtime
+(`src/actors/vehicle.ts`) and the history import's replay share them.
+
+The vehicle actor's own storage is kept within the free tier's daily write
+budget (`src/actors/vehicleStore.ts`): a sleeping car's poll writes one entry,
+a driving car's at most three. It holds, besides the kept `carId`, `nextDueAt`,
+`lastError` and `buffer`:
+
+| Key | What |
+|---|---|
+| `machine` | one small record: the state machine's state without its last reading, and the runtime's bookkeeping (last fetch, whether an error is shown, the tyre mark, the write-error record). An old `fsm` key forces a cold start and is deleted |
+| `reading` | the last reading the state machine accepted, written only when a new one is |
+| `tesla:token` | the account's access token and API host, encrypted |
+| `tesla:flags` | the pending-refusal mark and the two circuit breakers' counts |
+
+A sleeping car on the cron's one-minute cadence leaves its already-due
+deadline alone, so it writes no database row while nothing changes.
 
 ### User commands
 
