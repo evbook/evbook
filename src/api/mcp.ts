@@ -14,7 +14,7 @@ import { mcpUnauthorized } from "./oauth";
 /**
  * The MCP server at `/mcp` (docs/mcp.md): stateless Streamable HTTP, one fresh
  * server per request, read-only tools. Behind `requireMcp` (src/app.ts), so it
- * exists only with `MCP=true`; signed in with OAuth (src/api/oauth.ts), except
+ * exists only while the `mcp` setting is on; signed in with OAuth (src/api/oauth.ts), except
  * on the demo, which has nothing private to protect.
  */
 

@@ -22,8 +22,9 @@ export function SettingsPage() {
     queryKey: ["settings"],
     queryFn: () => api<GlobalSettingsDto>("/api/v1/settings"),
   }).data!;
-  // The MCP server is on (`MCP=true`): the session, which App has loaded before any page, says so.
-  const mcp = useQueryClient().getQueryData<SessionInfo>(["session"])?.mcp === true;
+  // The MCP server is on (Features): its apps are listed below. The demo has no OAuth, so no apps.
+  const demo = useQueryClient().getQueryData<SessionInfo>(["session"])?.demo === true;
+  const mcp = settings.mcp && !demo;
   // Asked again while switched on, so the badge follows the broker: often while it
   // is not connected yet, then every 30 s, the publisher's own pace, to notice a drop.
   const mqtt = useQuery({

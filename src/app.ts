@@ -66,7 +66,7 @@ async function isAuthenticated(env: AppEnv, req: Request): Promise<boolean> {
 
 app.get("/health_check", (c) => c.json({ ok: true }));
 
-// The MCP server and its OAuth (docs/mcp.md), all behind the `MCP` flag: with
+// The MCP server and its OAuth (docs/mcp.md), all behind the `mcp` setting: with
 // it off, every path below answers 404. The gates come first, so an instance
 // that has not turned the feature on does not even say whether it would want a
 // session. The endpoints apps call themselves take no cookie and answer any
@@ -135,7 +135,7 @@ app.get("/api/v1/session", async (c) => {
     connected: accounts?.connected ?? false,
     notices: accounts?.notices ?? [],
     ...(authenticated && ownTiles(c.env)),
-    ...(isOAuthEnabled(c.env) && { mcp: true }),
+    ...((await isOAuthEnabled(c.env)) && { mcp: true }),
     // Names only, and only while there is nothing to protect yet: the screen
     // can then give the one command for this runtime instead of both.
     ...(setupRequired && {
@@ -331,12 +331,11 @@ export async function runSweeps(env: AppEnv): Promise<void> {
   // rather than on every wrong password (core/loginThrottle.ts).
   await isolated("forgetLoginFailures", () => forgetLoginFailures(env.DB, now));
   // Expired OAuth codes and tokens, grants from an old password, and what nothing points at any more (db/oauth.ts).
-  if (isOAuthEnabled(env)) {
-    await isolated("sweepOAuth", async () => {
-      const fp = env.APP_PASSWORD && env.ENCRYPTION_KEY ? await currentFingerprint(env) : undefined;
-      await sweepOAuth(env.DB, now, fp);
-    });
-  }
+  await isolated("sweepOAuth", async () => {
+    if (!(await isOAuthEnabled(env))) return;
+    const fp = env.APP_PASSWORD && env.ENCRYPTION_KEY ? await currentFingerprint(env) : undefined;
+    await sweepOAuth(env.DB, now, fp);
+  });
 
   // And, at most once a day — the interval is a stamp in the database, not a
   // clause here — whether there is a newer EVBook to install. It swallows

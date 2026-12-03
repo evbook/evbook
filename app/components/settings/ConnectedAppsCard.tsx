@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 /**
  * The AI assistants connected to the MCP server (docs/mcp.md), and the URL to
- * give a new one. Rendered only while `MCP=true`: the session says so.
+ * give a new one. Rendered only while the MCP switch in Features is on.
  */
 export function ConnectedAppsCard() {
   const queryClient = useQueryClient();

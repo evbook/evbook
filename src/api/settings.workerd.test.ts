@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { CarSettingsDto, GlobalSettingsDto } from "@shared/api-types";
+import type { CarSettingsDto, GlobalSettingsDto, SessionInfo } from "@shared/api-types";
 import { resetCar } from "../../test/db";
 import { authed, login } from "../../test/http";
 
@@ -22,7 +22,23 @@ describe("global settings", () => {
       // The test pool binds an R2 bucket; storing in it is still opt-in.
       documentStorage: "database",
       documentBucket: "r2",
+      mcp: false,
     });
+  });
+
+  it("turns the MCP server on and off, and the session follows", async () => {
+    const cookie = await login();
+    const session = async () => ((await (await authed(cookie, "/api/v1/session")).json()) as SessionInfo).mcp;
+    try {
+      const on = await authed(cookie, "/api/v1/settings", { method: "PUT", body: JSON.stringify({ mcp: true }) });
+      expect(((await on.json()) as GlobalSettingsDto).mcp).toBe(true);
+      expect(await session()).toBe(true);
+      const off = await authed(cookie, "/api/v1/settings", { method: "PUT", body: JSON.stringify({ mcp: false }) });
+      expect(((await off.json()) as GlobalSettingsDto).mcp).toBe(false);
+      expect(await session()).toBeUndefined();
+    } finally {
+      await env.DB.prepare("UPDATE settings SET mcp_enabled = 0 WHERE id = 1").run();
+    }
   });
 
   it("round-trips the currency", async () => {

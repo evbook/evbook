@@ -30,6 +30,7 @@ const GlobalPatch = z.object({
     .optional(),
   telemetryLevel: z.enum(TELEMETRY_LEVELS).optional(),
   documentStorage: z.enum(["database", "bucket"]).optional(),
+  mcp: z.boolean().optional(),
 });
 
 const CarPatch = z.object({
@@ -55,6 +56,7 @@ interface GlobalRow {
   geocode_language: string;
   telemetry_level: string;
   document_storage: string;
+  mcp_enabled: number;
 }
 
 /** Everything but `documentBucket`, which is the deployment's, not the database's. */
@@ -64,7 +66,7 @@ export async function readGlobalSettings(db: SqlDatabase): Promise<StoredGlobalS
   const row = await db
     .prepare(
       "SELECT unit_of_length, unit_of_temperature, unit_of_pressure, currency, preferred_range, timezone, " +
-        "timezone_chosen, geocode_language, telemetry_level, document_storage FROM settings WHERE id = 1",
+        "timezone_chosen, geocode_language, telemetry_level, document_storage, mcp_enabled FROM settings WHERE id = 1",
     )
     .first<GlobalRow>();
   return {
@@ -84,6 +86,7 @@ export async function readGlobalSettings(db: SqlDatabase): Promise<StoredGlobalS
     // a value the app does not know must read as "off", never as "send".
     telemetryLevel: row && isTelemetryLevel(row.telemetry_level) ? row.telemetry_level : "off",
     documentStorage: row?.document_storage === "bucket" ? "bucket" : "database",
+    mcp: row?.mcp_enabled === 1,
   };
 }
 
@@ -132,6 +135,8 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
     // Telemetry never leaves a demo (its cron never runs), and its visitors are
     // not the owner whose choice the level is.
     if (patch.telemetryLevel !== undefined && isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
+    // Opening /mcp (or closing it) is the owner's call, and the demo has no owner.
+    if (patch.mcp !== undefined && isDemo(c.env)) return c.json(DEMO_REFUSAL, 403);
 
     // The client explains how to connect R2 before it ever asks for this; the
     // check here is for anything else that does.
@@ -158,6 +163,7 @@ export const settingsRoutes = new Hono<{ Bindings: AppEnv }>()
       geocode_language: patch.geocodeLanguage,
       telemetry_level: patch.telemetryLevel,
       document_storage: patch.documentStorage,
+      mcp_enabled: patch.mcp === undefined ? undefined : patch.mcp ? 1 : 0,
     };
     const assignments = Object.entries(columns).filter(([, value]) => value !== undefined);
     if (assignments.length > 0) {

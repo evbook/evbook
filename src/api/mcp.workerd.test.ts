@@ -1,8 +1,8 @@
 import { SELF, env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../app";
 import { toAppEnv } from "../platform/cloudflare/env";
-import { clearTables } from "../../test/db";
+import { clearTables, setMcp } from "../../test/db";
 import { authed, login } from "../../test/http";
 import { connectedClient } from "../../test/oauth";
 import { resetLoggedCar, seedDrive } from "../../test/seed";
@@ -46,8 +46,12 @@ async function call(accessToken: string, name: string, args: object = {}): Promi
 
 beforeEach(async () => {
   await clearTables("oauth_tokens", "oauth_grants", "oauth_clients");
+  await setMcp(true);
   await resetLoggedCar(CAR_ID, { vin: "5YJ3E1EA0KF000061" });
 });
+
+// The settings row is shared with every other spec file.
+afterAll(() => setMcp(false));
 
 describe("signing in", () => {
   it("sends an app with no token to discovery", async () => {
@@ -158,10 +162,11 @@ describe("tools", () => {
   });
 });
 
-describe("the flag", () => {
+describe("the switch", () => {
   it("is 404 with MCP off, token or not", async () => {
     const { tokens } = await connectedClient();
-    const off = { ...toAppEnv(env), MCP: "" };
+    await setMcp(false);
+    const off = toAppEnv(env);
     expect((await app.fetch(rpc("initialize", INITIALIZE), off)).status).toBe(404);
     expect((await app.fetch(rpc("initialize", INITIALIZE, tokens.access_token), off)).status).toBe(404);
     expect((await app.fetch(new Request("https://x/mcp/", { method: "POST" }), off)).status).toBe(404);
@@ -193,8 +198,9 @@ describe("the flag", () => {
     expect(body.result?.isError).toBeFalsy();
   });
 
-  it("is off in the demo when the flag is", async () => {
-    const res = await app.fetch(rpc("initialize", INITIALIZE), { ...toAppEnv(env), DEMO: "true", MCP: "" });
+  it("is off in the demo when the switch is", async () => {
+    await setMcp(false);
+    const res = await app.fetch(rpc("initialize", INITIALIZE), { ...toAppEnv(env), DEMO: "true" });
     expect(res.status).toBe(404);
   });
 

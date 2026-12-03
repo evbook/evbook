@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import type { GlobalSettingsDto } from "@shared/api-types";
+import type { GlobalSettingsDto, SessionInfo } from "@shared/api-types";
 import { api, ApiRequestError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,8 +19,10 @@ const BUCKET_COPY = {
 } as const;
 
 /**
- * Optional parts of the instance. For now, one: where the glovebox keeps its
- * files. The database is the default because it needs nothing set up — R2 needs
+ * Optional parts of the instance: where the glovebox keeps its files, and the
+ * MCP server (docs/mcp.md), which the demo has no owner to switch.
+ *
+ * Where the glovebox keeps its files: The database is the default because it needs nothing set up — R2 needs
  * a payment method on the Cloudflare account before it can be enabled, even
  * for its free tier — so turning R2 on starts with how to get it, when the
  * deployment does not have it yet.
@@ -28,10 +30,15 @@ const BUCKET_COPY = {
 export function FeaturesCard({ settings }: { settings: GlobalSettingsDto }) {
   const queryClient = useQueryClient();
   const [showR2Steps, setShowR2Steps] = useState(false);
+  const demo = queryClient.getQueryData<SessionInfo>(["session"])?.demo === true;
   const save = useMutation({
     mutationFn: (patch: Partial<GlobalSettingsDto>) =>
       api<GlobalSettingsDto>("/api/v1/settings", { method: "PUT", body: JSON.stringify(patch) }),
-    onSuccess: (updated) => queryClient.setQueryData(["settings"], updated),
+    onSuccess: (updated, patch) => {
+      queryClient.setQueryData(["settings"], updated);
+      // The session says whether the consent page exists.
+      if (patch.mcp !== undefined) void queryClient.invalidateQueries({ queryKey: ["session"] });
+    },
   });
 
   const bucket = settings.documentBucket;
@@ -63,6 +70,19 @@ export function FeaturesCard({ settings }: { settings: GlobalSettingsDto }) {
             " Documents already uploaded stay where they are and keep opening."
           }
         />
+        {!demo && (
+          <ToggleField
+            id="mcp"
+            label="MCP server for AI assistants"
+            checked={settings.mcp}
+            onCheckedChange={(on) => save.mutate({ mcp: on })}
+            hint={
+              settings.mcp
+                ? "Claude, ChatGPT, Cursor and other assistants can connect at /mcp once you sign in and approve them (see Connected apps below). They can only read. Turning this off cuts every app off at once; turning it back on restores them."
+                : "Lets AI assistants such as Claude, ChatGPT or Cursor read your logbook, each after you sign in and approve it. While off, /mcp and its sign-in pages do not exist."
+            }
+          />
+        )}
         {save.error && (
           <p className="text-sm text-destructive">
             {save.error instanceof ApiRequestError ? save.error.message : "Could not save the setting."}
