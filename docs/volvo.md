@@ -7,7 +7,7 @@ honk, heat or move the car.
 
 ## Connecting
 
-Pick **Volvo** on the first-run screen, or under **Settings → Car accounts →
+Pick **Volvo** on the first-run screen, or under **Cars → Car accounts →
 Add a car** when another car is already connected. Either way it is one page,
 `/connect/volvo`, which is also where the connection is looked after later.
 
@@ -20,7 +20,7 @@ Add a car** when another car is already connected. Either way it is one page,
    EVBook being connected, then to Volvo ID to sign in and consent, and back
    to the page with the result. The car appears within a minute.
 
-Afterwards the account is a row under **Settings → Car accounts**, and *Manage*
+Afterwards the account is a row under **Cars → Car accounts**, and *Manage*
 on it opens the same page: reconnect, look for a new car on the Volvo ID (*Find
 cars*), change the key — which asks Volvo for the cars again by itself —
 disconnect, or remove.
@@ -113,7 +113,7 @@ rules a Tesla's are.
 | Car card | battery, range, odometer, position, doors, windows, lock, tyre warnings |
 | Diagnostics | `diagnostics`: distance and time to the next service and the service warning, washer fluid; `engine`: oil and coolant level; `brakes`: brake fluid level; `warnings`: the exterior lamps. The service interval shows when known, each warning only while it warns |
 | Car name and model | `details` (e.g. "Volvo EX30"), only where the owner has not named the car |
-| Card subtitle and Settings | `details` with its `specifications` (Connected Vehicle 2.1): the line under the name reads like a Tesla's — "2022 XC40 AWD", year, model, drive — and Settings lists model, drive and power, pack, first registration, colour, seats, weight and serial where the VIN decoder (Teslas only) has nothing. Read from the latest kept `details` answer, so it shows for answers kept before. `engineCapacityCc` (0 on an electric car) and `licensePlate` are not read; the first registration is not the model year |
+| Card subtitle and Cars | `details` with its `specifications` (Connected Vehicle 2.1): the line under the name reads like a Tesla's — "2022 XC40 AWD", year, model, drive — and Cars lists model, drive and power, pack, first registration, colour, seats, weight and serial where the VIN decoder (Teslas only) has nothing. Read from the latest kept `details` answer, so it shows for answers kept before. `engineCapacityCc` (0 on an electric car) and `licensePlate` are not read; the first registration is not the model year |
 
 Not available from Volvo, and shown as "–": speed and power while driving,
 inside and outside temperature, tyre pressures (only a warning per tyre), and

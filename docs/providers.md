@@ -26,7 +26,7 @@ maker's API ──▶ core/<id>/api.ts ──▶ normalize.ts ──▶ running 
 
 The vehicle actor (`src/actors/vehicle.ts`) knows no provider. It asks the
 car's **poller** for a pass and schedules the next one for when the poller
-says. Settings' account list (`src/api/accounts.ts`) knows no provider either:
+says. The Cars page's account list (`src/api/accounts.ts`) knows no provider either:
 it asks each provider's **account adapter**. Those two interfaces, and the
 shared modules below, are the whole contact surface.
 
@@ -74,7 +74,7 @@ provider is wired everywhere.
 ### 1. Capabilities
 
 Declare a reading only when the API can actually give it, and
-`commands: []`. The car card, Settings and the actor's command refusals all
+`commands: []`. The car card, the Cars page and the actor's command refusals all
 read this; nothing else asks "is this a BMW?".
 
 ### 2. The vendor core: `src/core/<id>/`
@@ -139,7 +139,7 @@ Owner API, but it is the oldest and least typical poller (no snapshots, no
 pacing of its own, commands): read Škoda's or Pleos' as the example.
 
 Then add one line to `POLLERS`, and one to `DETAILS` beside it if a kept
-answer describes the car (model year, power, weights: what Settings shows).
+answer describes the car (model year, power, weights: what Cars shows).
 **Do not edit `src/actors/vehicle.ts`**: if a
 provider seems to need a branch there, the interface is what should grow.
 
@@ -165,7 +165,7 @@ Rules that have each cost a bug or a quota:
   `account`, adding its `car_settings` row, and calling
   `env.actors.vehicle(id).restartPolling(id)`.
 - An `AccountAdapter` ([`accountAdapter.ts`](../src/api/accountAdapter.ts)):
-  `list` gives the provider's rows for Settings → Car accounts, `remove`
+  `list` gives the provider's rows for Cars → Car accounts, `remove`
   forgets one. Removing must leave nothing waking for a car that can no longer
   be read (Škoda's switches the car's logging off and stops its actor).
   `shell` says, for every page, whether the provider is connected outside the

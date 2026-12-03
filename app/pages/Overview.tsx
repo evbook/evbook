@@ -126,8 +126,8 @@ export function OverviewPage() {
           <CardDescription>
             {cars.data.length === 1 ? "This car has" : "These cars have"} logging switched off, so there is no live
             state to show. Turn it on under{" "}
-            <Link to="/settings" className="underline">
-              Settings
+            <Link to="/cars" className="underline">
+              Cars
             </Link>
             . Whatever has already been recorded is still on the other pages.
           </CardDescription>

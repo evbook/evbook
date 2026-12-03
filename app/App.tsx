@@ -20,6 +20,7 @@ import { StatisticsPage } from "@/pages/Statistics";
 import { HealthPage } from "@/pages/Health";
 import { DocumentsPage } from "@/pages/Documents";
 import { SettingsPage } from "@/pages/Settings";
+import { CarsPage } from "@/pages/Cars";
 import { ImportPage } from "@/pages/Import";
 import { SetupPage } from "@/pages/Setup";
 import { OAuthAuthorizePage } from "@/pages/OAuthAuthorize";
@@ -131,7 +132,7 @@ export function App() {
 
   // What is wrong with an account is said on every page (each provider's
   // account adapter words it): a car that has stopped being read is not
-  // something to find out about on the Settings page.
+  // something to find out about on the Cars page.
   return (
     <Shell notices={session.notices} demo={session.demo}>
       <Routes>
@@ -148,6 +149,7 @@ export function App() {
         <Route path="/stats" element={<StatisticsPage />} />
         <Route path="/health" element={<HealthPage />} />
         <Route path="/documents" element={<DocumentsPage />} />
+        <Route path="/cars" element={<CarsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/import" element={<ImportPage />} />
         <Route path="/connect" element={<ConnectPage firstRun={false} />} />

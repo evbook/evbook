@@ -117,9 +117,9 @@ describe("Škoda connection", () => {
     await env.DB.prepare("UPDATE skoda_keys SET refused_at = 1, refused_reason = 'key_expired'").run();
     const refused = await getJson<AccountDto[]>(cookie, "/api/v1/accounts");
     expect(refused.find((a) => a.name === account)).toMatchObject({ signedIn: false });
-    // Said on every page, not only in Settings.
+    // Said on every page, not only on Cars.
     const session = await getJson<SessionInfo>(cookie, "/api/v1/session");
-    expect(session.notices).toEqual([{ text: expect.stringContaining("Škoda"), to: "/settings#accounts" }]);
+    expect(session.notices).toEqual([{ text: expect.stringContaining("Škoda"), to: "/cars#accounts" }]);
 
     const newKey = "skoda-new-key-WXYZ";
     fake.keys.set(newKey, { vin: VIN, expiresAt: Date.now() + 5 * 24 * 60 * 60_000 });

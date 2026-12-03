@@ -40,8 +40,8 @@ test("owner signs in and connects the Tesla account", async ({ page, story }) =>
     await story.shot("signed in overview");
   });
 
-  await step("the account is listed in Settings, beside the way to add another car", async () => {
-    await story.goto(`${story.authUrl}/settings#accounts`);
+  await step("the account is listed on Cars, beside the way to add another car", async () => {
+    await story.goto(`${story.authUrl}/cars#accounts`);
     const accounts = page.locator("#accounts");
     await expect(accounts.getByText("Tesla account")).toBeVisible();
     await expect(accounts.getByText("Connected", { exact: true })).toBeVisible();

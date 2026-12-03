@@ -105,7 +105,7 @@ to keep a car or two inside its allowances.
   the database. It polls on one of two clocks — its own
   alarm while a short cadence is needed, the cron otherwise (§3.9).
 - **AuthActor (one per account)**: the original Tesla account is the
-  instance named `default`; each further Tesla account added in Settings is
+  instance named `default`; each further Tesla account added under Cars is
   another instance under its own name, and the Volvo ID connection is the
   instance named `volvo`, whose body is `VolvoAuthActor` (§5.1). The account a
   car is read through is `cars.account`. The original account owns the Tesla token pair and the refresh schedule
@@ -468,11 +468,11 @@ rest of the code names none of them:
   `minDelayMs` floor (zero for Tesla's 2.5 s drive loop, a minute for the
   rest) and an optional `send` for the two commands Tesla takes.
 - **`AccountAdapter`** (`src/api/accountAdapter.ts`): `list` and `remove`, for
-  Settings → Car accounts, and `shell`, for what every page says about an
+  Cars → Car accounts, and `shell`, for what every page says about an
   account that has stopped reading (`GET /api/v1/session`'s `notices`).
   `accounts.ts` asks each provider's in turn.
 - **`DETAILS`** (`src/actors/pollers.ts`): where a provider's kept answers
-  describe the car, for the details Settings shows; only Volvo's do.
+  describe the car, for the details Cars shows; only Volvo's do.
 
 What two providers would otherwise each write lives in `src/core/provider/`:
 the charge-energy integration (`session.ts`), the fingerprint that decides
@@ -780,7 +780,7 @@ answered by the SPA fallback.
 SPA routes (`app/App.tsx`): `/` (overview), `/drives`, `/drives/:id`,
 `/charges`, `/charges/:id`, `/trips`, `/history`, `/stats`, `/health`
 (battery health, vampire drain, updates, data health), `/geofences`,
-`/geofences/new`, `/geofences/:id`, `/documents`, `/settings`, `/import`. The
+`/geofences/new`, `/geofences/:id`, `/documents`, `/cars`, `/settings`, `/import`. The
 setup, sign-in and connect-Tesla screens are chosen from `/api/v1/session`
 rather than routed.
 

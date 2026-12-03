@@ -110,7 +110,7 @@ the same generated world the test suite uses —
 the commands for both runtimes.
 
 Or against your own real history, if you are coming from another logger — in the
-app under **Settings → Import history**, or from the command line:
+app under **Cars → Import history**, or from the command line:
 
 ```bash
 bun run import --input ~/Downloads/<VIN>.zip     # stop the dev server first

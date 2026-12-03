@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  Car,
   ChartColumn,
   ChartLine,
   ChevronDown,
@@ -52,10 +53,10 @@ interface NavItem {
 }
 
 /*
-  Ten sections, in three tiers. The four you open most stand on their own; the
-  three that read the history back as analysis share a menu; and the three you
-  set up once and visit rarely sit with the theme and signing out. Ten links of
-  equal weight said nothing about which ones mattered.
+  Eleven sections, in three tiers. The four you open most stand on their own;
+  the three that read the history back as analysis share a menu; and the four
+  you set up once and visit rarely sit with the theme and signing out. Eleven
+  links of equal weight said nothing about which ones mattered.
 */
 const PRIMARY: NavItem[] = [
   { to: "/", label: "Overview", icon: House },
@@ -73,6 +74,7 @@ const INSIGHTS: NavItem[] = [
 const MORE: NavItem[] = [
   { to: "/geofences", label: "Places", icon: MapPin },
   { to: "/documents", label: "Documents", icon: FileText },
+  { to: "/cars", label: "Cars", icon: Car },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
