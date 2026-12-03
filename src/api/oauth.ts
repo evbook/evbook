@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { OAuthRequestDto } from "@shared/api-types";
+import { APP_VERSION } from "@shared/version";
 import {
   ACCESS_PREFIX,
   ACCESS_TTL_MS,
@@ -141,8 +142,9 @@ async function resolveClient(env: AppEnv, clientId: string, now: number): Promis
     // A redirect is refused, not followed: the document must be at the URL the
     // client named. "manual" rather than "error", which Workers rejects
     // outright (it threw here, so every metadata client looked unregistered).
+    // With a user agent: kiro.dev answers 403 to a fetch from a Worker without one.
     const res = await fetch(clientId, {
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json", "user-agent": `EVBook/${APP_VERSION}` },
       redirect: "manual",
       signal: AbortSignal.timeout(3000),
     });

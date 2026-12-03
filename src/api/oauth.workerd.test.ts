@@ -389,7 +389,9 @@ describe("client metadata documents", () => {
   it("reads the client from its URL, once a day", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       // Built as the runtime would, so options Workers rejects (redirect: "error") fail here too.
-      expect(new Request(input, init).url).toBe(id);
+      const request = new Request(input, init);
+      expect(request.url).toBe(id);
+      expect(request.headers.get("user-agent")).toMatch(/^EVBook\//);
       return Response.json({ client_id: id, client_name: "Example App", redirect_uris: [REDIRECT] });
     });
     try {

@@ -194,6 +194,26 @@ describe("clients", () => {
     expect(parsed.ok && redirectMatches(parsed.value.redirectUris, "http://localhost:56732/oauth/callback")).toBe(true);
   });
 
+  it("takes Codex's document", () => {
+    // As served by https://chatgpt.com/oauth/codex/client.json on 2026-12-03.
+    const id = "https://chatgpt.com/oauth/codex/client.json";
+    const doc = {
+      client_id: id,
+      client_uri: "https://chatgpt.com/codex",
+      application_type: "native",
+      redirect_uris: ["http://127.0.0.1/callback", "http://localhost/callback"],
+      token_endpoint_auth_method: "none",
+      token_endpoint_auth_methods_supported: ["none"],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      client_name: "Codex",
+      logo_uri: "https://persistent.oaistatic.com/sonic/misc/openai-logo.png",
+    };
+    const parsed = parseClientMetadata(doc, id);
+    expect(parsed.ok && parsed.value.name).toBe("Codex");
+    expect(parsed.ok && redirectMatches(parsed.value.redirectUris, "http://127.0.0.1:59137/callback")).toBe(true);
+  });
+
   it("takes a metadata document only for its own URL", () => {
     const id = "https://claude.ai/oauth/mcp-client-metadata";
     const doc = { client_id: id, client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] };
