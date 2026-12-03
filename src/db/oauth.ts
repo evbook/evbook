@@ -279,9 +279,7 @@ export async function sweepOAuth(db: SqlDatabase, now: number, passwordFp?: stri
       ? []
       : [
           db
-            .prepare(
-              "DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE password_fp <> ?)",
-            )
+            .prepare("DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE password_fp <> ?)")
             .bind(passwordFp),
           db.prepare("DELETE FROM oauth_grants WHERE password_fp <> ?").bind(passwordFp),
         ]),

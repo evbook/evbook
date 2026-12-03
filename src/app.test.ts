@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { runScheduled } from "./app";
+import { localDb } from "../test/local-db";
+import { resumeCars, runScheduled } from "./app";
 import type { AppEnv } from "./platform/env";
 
 /**
@@ -60,5 +61,41 @@ describe("runScheduled", () => {
     expect(polled).toEqual([2]);
     // Every job before it failed against this database, and the last one still ran.
     expect(statements.some((sql) => sql.includes("login_failures"))).toBe(true);
+  });
+});
+
+describe("resumeCars", () => {
+  it("puts every enabled car back on a clock at boot, past one whose actor throws, and leaves disabled cars alone", async () => {
+    spyOn(console, "error").mockImplementation(() => {});
+    const db = localDb(1);
+    for (const id of [2, 3]) {
+      db.sqlite
+        .prepare(
+          "INSERT INTO cars (id, eid, vid, vin, name, provider, inserted_at, updated_at) VALUES (?, ?, ?, ?, 'Car', 'tesla', 0, 0)",
+        )
+        .run(id, 10 + id, 20 + id, `VIN${id}`);
+      db.sqlite.prepare("INSERT INTO car_settings (car_id, enabled) VALUES (?, ?)").run(id, id === 3 ? 0 : 1);
+    }
+    const ensured: number[] = [];
+    const env = {
+      DEMO: "",
+      DB: db.db,
+      actors: {
+        vehicle: (id: number) => ({
+          ensureRunning: async (carId: number) => {
+            if (id === 1) throw new Error("car 1's actor is broken");
+            ensured.push(carId);
+          },
+        }),
+      },
+    } as unknown as AppEnv;
+    try {
+      await resumeCars(env);
+      expect(ensured).toEqual([2]);
+      await resumeCars({ ...env, DEMO: "true" });
+      expect(ensured).toEqual([2]);
+    } finally {
+      db.close();
+    }
   });
 });
