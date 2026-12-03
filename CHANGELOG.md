@@ -2,6 +2,17 @@
 
 Every EVBook release, newest first. Upgrade steps are under each version's **Upgrading**; see [docs/updating.md](docs/updating.md) for how to update.
 
+## 0.23.0 — 2026-12-03
+
+### Changes
+
+- **Turn the MCP server on in Settings.** The switch is now under Settings → Features, so trying it needs no redeploy or restart. Turning it off answers 404 on every MCP and sign-in address at once; connected apps come back when you turn it on again.
+
+### Upgrading
+
+- One new migration, `0022_mcp_setting`, adds the switch. It applies on the first request.
+- The `MCP` variable is no longer read. If you set `MCP=true` for 0.22.0, the server is off after this update until you turn it on in Settings → Features, and you can remove the variable.
+
 ## 0.22.0 — 2026-12-03
 
 ### New
