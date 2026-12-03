@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { serve, type ServerType } from "@hono/node-server";
-import { app } from "../../app";
+import { app, resumeCars } from "../../app";
 import { readMqttConfig } from "../../api/mqtt";
 import type { AppEnv } from "../env";
 import type { Actors } from "../ports";
@@ -89,6 +89,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   const port = typeof address === "object" && address !== null ? address.port : config.PORT;
 
   const cron = options.cron === false ? null : startCron(env);
+  // The cars' clocks are the cron's: every enabled car back on one, a car the
+  // previous version left polled at once. Not awaited, so serving is not held
+  // up; the calls it makes are actor calls, which `close` drains.
+  if (cron) void resumeCars(env).catch((error) => console.error("[cron] resuming cars failed:", error));
 
   let closed = false;
   return {

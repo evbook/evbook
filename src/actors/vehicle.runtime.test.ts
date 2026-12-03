@@ -725,6 +725,55 @@ describe("upgrade from the previous version's state", () => {
   });
 });
 
+describe("a schedule the previous version left", () => {
+  /** The previous version's state and its deadline, an hour off, in storage and in the database. */
+  async function oldSchedule(): Promise<void> {
+    await storage.put("fsm", { state: { name: "asleep" } });
+    await storage.put("nextDueAt", NOW + 60 * MIN);
+    db.sqlite.prepare("UPDATE cars SET next_due_at = ? WHERE id = ?").run(NOW + 60 * MIN, CAR);
+    renewActor();
+  }
+
+  it("ensureRunning polls the car at once instead of keeping the old deadline", async () => {
+    await oldSchedule();
+    await actor.ensureRunning(CAR);
+    expect(alarmIn()).toBe(1_000);
+    expect(dueIn()).toBe(1_000 + MIN);
+
+    at(1_000);
+    await tick();
+    expect(storage.data.has("fsm")).toBe(false);
+    expect(statusCalls()).toBe(1);
+  });
+
+  it("pollDue polls the car although the old deadline it stored is still ahead", async () => {
+    await oldSchedule();
+    await actor.pollDue(CAR);
+    expect(storage.data.has("fsm")).toBe(false);
+    expect(statusCalls()).toBe(1);
+  });
+
+  it("this version's own far deadline is kept by both", async () => {
+    await oldSchedule();
+    await actor.ensureRunning(CAR);
+    at(1_000);
+    await tick();
+    // The cold start's wake confirmation, then this version's own schedule.
+    at(16 * S);
+    answer(parked({ at: Date.now() }));
+    await tick();
+    await storage.put("nextDueAt", Date.now() + 60 * MIN);
+    await storage.deleteAlarm();
+    renewActor();
+    const calls = tesla.calls.length;
+
+    await actor.ensureRunning(CAR);
+    expect(storage.alarm()).toBeNull();
+    await actor.pollDue(CAR);
+    expect(tesla.calls.length).toBe(calls);
+  });
+});
+
 describe("back from an offline spell mid-drive, with history (amendment A1)", () => {
   /** One earlier session with samples, so new rows never get ids that match old ones by chance. */
   async function history(): Promise<void> {

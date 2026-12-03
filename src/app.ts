@@ -281,6 +281,24 @@ export async function pollCars(env: AppEnv): Promise<void> {
 }
 
 /**
+ * At a server's start (Node), every enabled car is put back on a clock. The
+ * cron only calls a car whose deadline has come round, so a car the previous
+ * version left on a deadline this one would never reach, or on none, is
+ * picked up here; a car still holding the previous version's state is polled
+ * at once (`VehicleActor.ensureRunning`). One call per car; a car already on
+ * this version's clock is left as it is.
+ */
+export async function resumeCars(env: AppEnv): Promise<void> {
+  if (isDemo(env)) return;
+  const cars = await env.DB.prepare(
+    "SELECT c.id FROM cars c JOIN car_settings s ON s.car_id = c.id WHERE s.enabled = 1",
+  ).all<{ id: number }>();
+  for (const row of cars.results) {
+    await isolated(`car ${row.id}`, () => env.actors.vehicle(row.id).ensureRunning(row.id));
+  }
+}
+
+/**
  * The ten-minute half: repairs, repricing and housekeeping. Its own job, so a
  * runtime with one long-lived clock (Node) can run it beside the minute's
  * polls — paced at Nominatim's one request a second, it can outlast a minute.

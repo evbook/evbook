@@ -362,16 +362,23 @@ export class VehicleActor {
     return { id: carId, vin: car.vin, eid: car.eid, account: car.account };
   }
 
-  /** Idempotent: registers the car and makes sure it is on one of the clocks. */
+  /**
+   * Idempotent: registers the car and makes sure it is on one of the clocks.
+   * A schedule the previous version left (its state still stored, never
+   * polled by this one) does not count: the car is polled now, and its first
+   * poll starts it cold.
+   */
   ensureRunning(carId: number): Promise<void> {
     return this.serially(() => this.ensureRunningNow(carId));
   }
 
   private async ensureRunningNow(carId: number): Promise<void> {
     await this.store.setCarId(carId);
-    const armed = (await this.storage.getAlarm()) !== null;
-    const due = await this.store.due();
-    if (armed || due !== null) return;
+    if (!(await this.store.legacyPresent())) {
+      const armed = (await this.storage.getAlarm()) !== null;
+      const due = await this.store.due();
+      if (armed || due !== null) return;
+    }
     await this.schedule(carId, 1_000);
   }
 
@@ -405,8 +412,11 @@ export class VehicleActor {
       // queued behind (or a suspend) went onto the cron's clock — asleep,
       // suspended, a 429's back-off — and the wait is not over yet.
       // The deadline as this object last set it (the watchdog's included), else as stored.
+      // Not a deadline the previous version stored: the car has not been
+      // polled by this one yet, and its first poll is what replaces it.
       const due = this.store.d1Due !== undefined ? this.store.d1Due : await this.store.due();
-      if (alarm === null && due !== null && due > now + CRON_SLACK_MS) return;
+      const held = alarm === null && due !== null && due > now + CRON_SLACK_MS;
+      if (held && !(await this.store.legacyPresent())) return;
       await this.tickSafely();
     });
   }
