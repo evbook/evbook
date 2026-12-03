@@ -75,7 +75,7 @@ describe("the shell's view of the accounts", () => {
     const shell = await accountsForShell(failing);
     expect(shell.connected).toBe(true);
     expect(shell.session.tesla).toEqual(signedIn);
-    expect(shell.notices).toContainEqual({ text: "Could not read a car account just now", to: "/settings#accounts" });
+    expect(shell.notices).toContainEqual({ text: "Could not read a car account just now", to: "/cars#accounts" });
   });
 });
 

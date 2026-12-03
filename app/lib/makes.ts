@@ -3,7 +3,7 @@ import { releaseNotesUrl } from "./firmware";
 
 /**
  * A make EVBook can read, as the owner meets it: a row on the picker, the title
- * of its connect screen, the mark beside its account in Settings.
+ * of its connect screen, the mark beside its account on Cars.
  *
  * Adding a make is one entry here and one connector in `pages/Connect.tsx`
  * (which will not compile until it has one). Nothing else in the app lists
@@ -26,11 +26,11 @@ export interface Make {
   multiple: boolean;
   /** For a make with several connections, what the picker offers once one exists; else "Add another <account>'s cars." */
   addAnother?: string;
-  /** What Settings calls connecting a lapsed account again; else "Sign in again". */
+  /** What Cars calls connecting a lapsed account again; else "Sign in again". */
   reconnect?: string;
   /**
    * Where an account is looked after. "connect": on its connect page, which its
-   * row in Settings leads to — a make with a connection of its own to look after
+   * row on Cars leads to — a make with a connection of its own to look after
    * (a consent that ages, a key that can be changed). "row": on the row itself,
    * for an account that is nothing but its tokens: disconnect, remove, sign in again.
    */

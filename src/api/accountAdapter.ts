@@ -47,7 +47,7 @@ export interface AccountShell {
 }
 
 /** Where an account's trouble is put right when its make has no page of its own for it. */
-export const ACCOUNTS_PAGE = "/settings#accounts";
+export const ACCOUNTS_PAGE = "/cars#accounts";
 
 /** A provider whose account is a key the owner pasted, kept in a table of its own. */
 export interface KeyAccounts {

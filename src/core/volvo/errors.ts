@@ -108,9 +108,9 @@ export function classify(status: number, body: string, retryAfter: string | null
 /** The words the car card shows for a failure kind; never the vendor's message, which carries the VIN. */
 export const FAILURE_TEXT: Record<VolvoErrorKind | "token", string> = {
   quota: "Volvo's daily call quota is used up for part of the API",
-  key_refused: "Volvo refused the API key (vcc-api-key) — check it in Settings",
-  unauthorized: "Volvo no longer accepts the sign-in — reconnect in Settings",
-  token: "Not connected to Volvo — connect in Settings",
+  key_refused: "Volvo refused the API key (vcc-api-key) — check it under Cars",
+  unauthorized: "Volvo no longer accepts the sign-in — reconnect under Cars",
+  token: "Not connected to Volvo — connect under Cars",
   rate_limited: "Rate limited by Volvo",
   // Seen on a Cypriot EX30 that Home Assistant reads fine: the refusal follows
   // the Volvo application the sign-in went through, not only the car.

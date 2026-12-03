@@ -10,7 +10,7 @@ not yet against a real car. See *Not yet verified* below.
 
 ## Connecting
 
-Pick **Škoda** on the first-run screen, or under **Settings → Car accounts →
+Pick **Škoda** on the first-run screen, or under **Cars → Car accounts →
 Add a car**. It is one page, `/connect/skoda`.
 
 1. **Create a key.** In the MySkoda app (version 8.16 or later) open
@@ -21,7 +21,7 @@ Add a car**. It is one page, `/connect/skoda`.
    with `ENCRYPTION_KEY`, its last four characters in the clear.
 
 Škoda issues one key per car, so each Škoda is an account of its own under
-**Settings → Car accounts**. A key lapses (about three months is reported;
+**Cars → Car accounts**. A key lapses (about three months is reported;
 EVBook shows the date Škoda sends in `X-API-Key-Expires-At` and warns two weeks
 ahead). **Replace key** swaps in a new one; the car and its history stay.
 **Remove** forgets the key and switches the car's logging off; the car's

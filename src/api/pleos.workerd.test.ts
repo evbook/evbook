@@ -177,7 +177,7 @@ describe("Pleos connection", () => {
     const refused = await getJson<AccountDto[]>(cookie, "/api/v1/accounts");
     expect(refused.find((a) => a.name === account)).toMatchObject({ signedIn: false });
     const session = await getJson<SessionInfo>(cookie, "/api/v1/session");
-    expect(session.notices).toEqual([{ text: expect.stringContaining("Pleos"), to: "/settings#accounts" }]);
+    expect(session.notices).toEqual([{ text: expect.stringContaining("Pleos"), to: "/cars#accounts" }]);
 
     // The owner reissues the key after adding a second car.
     const newId = "pleos-client-0002";

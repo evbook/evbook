@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
  *
  * On a first run (`firstRun`) there is no app around it yet, so both steps sit
  * in the frame the password screen uses. Once a car is connected the same two
- * steps are a page of the app, reached from Settings.
+ * steps are a page of the app, reached from Cars.
  */
 
 interface ConnectorProps {
@@ -162,7 +162,7 @@ export function ConnectPage({ firstRun }: { firstRun: boolean }) {
         <AuthFrame
           width="lg"
           title="Connect your car"
-          description="Which make is it? More than one car is fine: start with any, and add the rest from Settings."
+          description="Which make is it? More than one car is fine: start with any, and add the rest from Cars."
         >
           <MakePicker accounts={[]} />
           <p className="mt-5 text-center text-sm text-muted-foreground">
@@ -198,7 +198,7 @@ export function ConnectPage({ firstRun }: { firstRun: boolean }) {
     return (
       <div className="space-y-6">
         <PageHeader
-          eyebrow={crumb("/settings#accounts", "Settings")}
+          eyebrow={crumb("/cars#accounts", "Cars")}
           title="Add a car"
           description="Pick the make. Each is read through its maker's own service, and logged beside the cars you already have."
         />

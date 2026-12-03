@@ -225,7 +225,7 @@ Secret with the make. One key covers all your cars of that make. See
 [docs/pleos.md](./docs/pleos.md).
 
 Another car later — a second Tesla account, or a Volvo beside a Tesla — goes
-through the same two steps from **Settings → Car accounts → Add a car**. That
+through the same two steps from **Cars → Car accounts → Add a car**. That
 card lists every account EVBook reads through, and is where one is signed back
 in or disconnected.
 
@@ -315,7 +315,7 @@ session and it stays. See [docs/api.md](docs/api.md#costs) for the details.
 
 **Can I bring my history from another logger?**
 Yes — upload a Tessie export zip, or a plain `pg_dump` backup of a self-hosted
-logger's PostgreSQL database (`.sql` or `.sql.gz`), under Settings → Import
+logger's PostgreSQL database (`.sql` or `.sql.gz`), under Cars → Import
 history. History the car already has for the imported period is replaced, so importing
 the same export twice does not double anything. Other sources are a matter of
 writing an adapter; [docs/import.md](./docs/import.md) shows how.

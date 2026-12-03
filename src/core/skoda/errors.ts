@@ -115,15 +115,15 @@ export function refusedReasonOf(stored: string | null): SkodaRefusedReason | nul
 
 /** On the car card and the account row, for a car EVBook is already reading. */
 export const FAILURE_TEXT: Record<SkodaFailure, string> = {
-  key_expired: "Škoda no longer accepts the API key — create a new one in the MySkoda app and paste it in Settings",
-  not_authorized: "Škoda's API key does not cover this car — check the key in Settings",
-  not_found: "Škoda knows no car with this VIN on the key — check the key in Settings",
+  key_expired: "Škoda no longer accepts the API key — create a new one in the MySkoda app and paste it under Cars",
+  not_authorized: "Škoda's API key does not cover this car — check the key under Cars",
+  not_found: "Škoda knows no car with this VIN on the key — check the key under Cars",
   bad_request: "Škoda refused EVBook's request — this is a bug in EVBook",
   rate_limited: "Škoda's hourly request quota is used up",
   vehicle_refused: "The car is not accepting requests right now (often a low 12 V battery)",
   unavailable: "Škoda's API did not answer",
-  no_key: "No Škoda API key — add one in Settings",
-  wrong_car: "Škoda answered for a different car than this key was saved for — check the key in Settings",
+  no_key: "No Škoda API key — add one under Cars",
+  wrong_car: "Škoda answered for a different car than this key was saved for — check the key under Cars",
 };
 
 /** On the connect form, for a key that was just pasted and checked. */

@@ -141,7 +141,7 @@ export function refusedReasonOf(stored: string | null): PleosRefusedReason | nul
  */
 export const FAILURE_TEXT: Record<PleosFailure, string> = {
   key_refused:
-    "Pleos no longer accepts the key (revoked, reissued or expired) — issue a new one in Pleos Playground and paste it in Settings",
+    "Pleos no longer accepts the key (revoked, reissued or expired) — issue a new one in Pleos Playground and paste it under Cars",
   key_shared:
     "Another program is using the same Pleos key, and each one's token cancels the other's — give EVBook a key of its own",
   not_shared: "This car is no longer shared through the Pleos key — reissue the key in Pleos Playground",
@@ -154,7 +154,7 @@ export const FAILURE_TEXT: Record<PleosFailure, string> = {
   bad_request: "Pleos refused EVBook's request — this is a bug in EVBook",
   rate_limited: "Pleos asked EVBook to slow down",
   unavailable: "Pleos's API did not answer",
-  no_key: "No Pleos key — add one in Settings",
+  no_key: "No Pleos key — add one under Cars",
 };
 
 /** On the connect form, for a key that was just pasted and checked. */

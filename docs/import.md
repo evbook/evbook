@@ -5,7 +5,7 @@ from the app or from the command line.
 
 ## From the app
 
-**Settings → Import history**, or `/import` directly. It is also reachable before
+**Cars → Import history**, or `/import` directly. It is also reachable before
 a Tesla account is connected, since arriving from another logger with an export in
 hand is exactly when you have not linked Tesla yet.
 
@@ -200,7 +200,7 @@ The VIN in the export's file name decides:
 - a car with that VIN already exists → the history is added to it;
 - no such car → one is created, with the model read out of the VIN, and with
   **polling left off** (there is no Tesla id to poll with). Connect your Tesla
-  account and switch the car on in Settings when you want live logging.
+  account and switch the car on under Cars when you want live logging.
 
 Override with `--vin`, or point at an existing row with `--car-id`. `--name` sets
 the display name of a car the import creates.

@@ -25,7 +25,7 @@ test("owner switches units and tunes sleep", async ({ page, story }) => {
   });
 
   await step("give the car longer before it sleeps", async () => {
-    await story.goto("/settings");
+    await story.goto("/cars");
     await page.getByLabel("Idle time before sleeping").selectOption("20");
     await expect(page.getByLabel("Idle time before sleeping")).toHaveValue("20");
     await page.getByText("Fixture Bro").first().scrollIntoViewIfNeeded();
@@ -47,6 +47,7 @@ test("owner switches units and tunes sleep", async ({ page, story }) => {
   });
 
   await step("put kilometres back", async () => {
+    await story.goto("/settings");
     await page.getByLabel("Distance").selectOption("km");
     await expect(page.getByLabel("Distance")).toHaveValue("km");
     await story.shot("back to kilometres");

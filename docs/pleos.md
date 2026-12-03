@@ -32,7 +32,7 @@ petrol, hybrid or fuel-cell car on it is named on the page and left out.
 Pleos issues **one key per make and owner**, and it covers the cars on the
 owner's account **when it was issued**. So:
 
-- Each key is an account of its own under **Settings → Car accounts**, with
+- Each key is an account of its own under **Cars → Car accounts**, with
   one car or several. A Hyundai and a Kia in one household are two keys.
 - A car added to the maker's account later needs a new key: reissue it in
   Pleos Playground and use **Replace key**. The new car is added; the cars
