@@ -387,8 +387,11 @@ describe("client metadata documents", () => {
   const id = "https://app.example/oauth/client.json";
 
   it("reads the client from its URL, once a day", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      expect(String(input instanceof Request ? input.url : input)).toBe(id);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      // Built as the runtime would, so options Workers rejects (redirect: "error") fail here too.
+      const request = new Request(input, init);
+      expect(request.url).toBe(id);
+      expect(request.headers.get("user-agent")).toMatch(/^EVBook\//);
       return Response.json({ client_id: id, client_name: "Example App", redirect_uris: [REDIRECT] });
     });
     try {
@@ -402,6 +405,22 @@ describe("client metadata documents", () => {
         });
       }
       expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("does not follow a redirect to the document", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) =>
+        new Request(input, init).redirect === "manual"
+          ? new Response(null, { status: 302, headers: { location: "https://elsewhere.example/c.json" } })
+          : Response.json({ client_id: id, redirect_uris: [REDIRECT] }),
+      );
+    try {
+      const res = await consent(await login(), authorizeQuery(id, (await pkce()).challenge));
+      expect(await res.json()).toMatchObject({ error: "invalid_client" });
     } finally {
       fetchSpy.mockRestore();
     }

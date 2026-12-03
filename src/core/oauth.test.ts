@@ -143,6 +143,7 @@ describe("clients", () => {
     for (const body of [
       { redirect_uris: ["https://a.example/cb"], token_endpoint_auth_method: "client_secret_basic" },
       { redirect_uris: ["https://a.example/cb"], grant_types: ["client_credentials"] },
+      { redirect_uris: ["https://a.example/cb"], grant_types: "authorization_code" },
       { redirect_uris: ["https://a.example/cb"], response_types: ["token"] },
       { redirect_uris: [] },
       { redirect_uris: ["http://a.example/cb"] },
@@ -151,6 +152,66 @@ describe("clients", () => {
     ]) {
       expect(parseRegistration(body).ok, JSON.stringify(body)).toBe(false);
     }
+  });
+
+  it("takes claude.ai's document, which lists a grant this server does not have", () => {
+    // As served by https://claude.ai/oauth/mcp-oauth-client-metadata on 2026-12-03.
+    const id = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+    const doc = {
+      client_id: id,
+      client_name: "Claude",
+      client_uri: "https://claude.ai",
+      redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+      grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    };
+    expect(parseClientMetadata(doc, id)).toEqual({
+      ok: true,
+      value: { name: "Claude", redirectUris: ["https://claude.ai/api/mcp/auth_callback"] },
+    });
+  });
+
+  it("takes Kiro's document, whose loopback redirects carry no port", () => {
+    // As served by https://kiro.dev/oauth/client-metadata.json on 2026-12-03.
+    const id = "https://kiro.dev/oauth/client-metadata.json";
+    const doc = {
+      client_id: id,
+      client_name: "Kiro",
+      client_uri: "https://kiro.dev",
+      redirect_uris: [
+        "http://localhost/oauth/callback",
+        "http://127.0.0.1/oauth/callback",
+        "http://localhost/kiro-mcp/oauth/callback",
+        "http://127.0.0.1/kiro-mcp/oauth/callback",
+      ],
+      grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    };
+    const parsed = parseClientMetadata(doc, id);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.ok && redirectMatches(parsed.value.redirectUris, "http://localhost:56732/oauth/callback")).toBe(true);
+  });
+
+  it("takes Codex's document", () => {
+    // As served by https://chatgpt.com/oauth/codex/client.json on 2026-12-03.
+    const id = "https://chatgpt.com/oauth/codex/client.json";
+    const doc = {
+      client_id: id,
+      client_uri: "https://chatgpt.com/codex",
+      application_type: "native",
+      redirect_uris: ["http://127.0.0.1/callback", "http://localhost/callback"],
+      token_endpoint_auth_method: "none",
+      token_endpoint_auth_methods_supported: ["none"],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      client_name: "Codex",
+      logo_uri: "https://persistent.oaistatic.com/sonic/misc/openai-logo.png",
+    };
+    const parsed = parseClientMetadata(doc, id);
+    expect(parsed.ok && parsed.value.name).toBe("Codex");
+    expect(parsed.ok && redirectMatches(parsed.value.redirectUris, "http://127.0.0.1:59137/callback")).toBe(true);
   });
 
   it("takes a metadata document only for its own URL", () => {

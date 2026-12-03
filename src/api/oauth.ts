@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { OAuthRequestDto } from "@shared/api-types";
+import { APP_VERSION } from "@shared/version";
 import {
   ACCESS_PREFIX,
   ACCESS_TTL_MS,
@@ -136,23 +137,36 @@ async function resolveClient(env: AppEnv, clientId: string, now: number): Promis
   const stored = await getClient(env.DB, clientId);
   if (!isMetadataClientId(clientId)) return stored?.kind === "registered" ? stored : null;
   if (stored?.fetchedAt && now - stored.fetchedAt < METADATA_MAX_AGE_MS) return stored;
+  const host = new URL(clientId).host;
   try {
+    // A redirect is refused, not followed: the document must be at the URL the
+    // client named. "manual" rather than "error", which Workers rejects
+    // outright (it threw here, so every metadata client looked unregistered).
+    // With a user agent: kiro.dev answers 403 to a fetch from a Worker without one.
     const res = await fetch(clientId, {
-      headers: { accept: "application/json" },
-      redirect: "error",
+      headers: { accept: "application/json", "user-agent": `EVBook/${APP_VERSION}` },
+      redirect: "manual",
       signal: AbortSignal.timeout(3000),
     });
-    if (!res.ok) return stored;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      console.warn(`[oauth] metadata document from ${host} answered ${res.status}`);
+      return stored;
+    }
     const text = await readLimitedText(res, METADATA_MAX_BYTES);
-    if (!text) return stored;
+    if (!text) {
+      console.warn(`[oauth] metadata document from ${host} is empty or too large`);
+      return stored;
+    }
     const parsed = parseClientMetadata(JSON.parse(text), clientId);
     if (!parsed.ok) {
-      console.warn(`[oauth] metadata document refused: ${parsed.problem}`);
+      console.warn(`[oauth] metadata document from ${host} refused: ${parsed.problem}`);
       return stored;
     }
     await saveMetadataClient(env.DB, clientId, parsed.value, now);
     return { ...parsed.value, clientId, kind: "metadata", fetchedAt: now };
-  } catch {
+  } catch (error) {
+    console.warn(`[oauth] metadata document from ${host} could not be read: ${String(error)}`);
     return stored;
   }
 }
