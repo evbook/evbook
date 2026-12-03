@@ -31,6 +31,8 @@ describe("OAuth storage", () => {
       status: "ok",
       token: { grantId, clientId },
     });
+    // Same-millisecond replay (as under a race or clamped clock) is still caught.
+    expect(await spendToken(env.DB, hash, "code", NOW + 1)).toEqual({ status: "replayed", grantId });
     expect(await spendToken(env.DB, hash, "code", NOW + 2)).toEqual({ status: "replayed", grantId });
     expect(await spendToken(env.DB, "nope", "code", NOW + 2)).toEqual({ status: "invalid" });
     // A code of the right value spent as the wrong kind is not a refresh token.
@@ -70,5 +72,10 @@ describe("OAuth storage", () => {
     expect(await count("oauth_grants")).toBe(1);
     const tokens = await env.DB.prepare("SELECT hash FROM oauth_tokens").all<{ hash: string }>();
     expect(tokens.results.map((r) => r.hash)).toEqual(["r1"]);
+
+    // A password change sweeps grants from the old fingerprint as well.
+    await sweepOAuth(env.DB, NOW, "new-fp");
+    expect(await count("oauth_grants")).toBe(0);
+    expect(await count("oauth_tokens")).toBe(0);
   });
 });

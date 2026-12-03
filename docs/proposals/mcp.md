@@ -226,7 +226,7 @@ phishing client can't disguise.
 
 ### 3.5 Storage
 
-Migration `0020_oauth.sql`:
+Migration `0021_oauth.sql`:
 
 ```sql
 CREATE TABLE oauth_clients (
@@ -307,7 +307,7 @@ The PR contains:
 1. **Dependency:** `@modelcontextprotocol/server` (v2, its only dependency is
    zod). Not the v1 `@modelcontextprotocol/sdk`.
 2. **Flag:** the `MCP` var and its wiring (§0).
-3. **Migration** `0020_oauth.sql` (§3.5).
+3. **Migration** `0021_oauth.sql` (§3.5).
 4. **Server:** `src/api/mcp/` with the transport route (§2.1) and one file per
    tool group (§2.2).
 5. **OAuth:** `src/api/oauth/` with discovery, registration and metadata

@@ -99,7 +99,7 @@
     // Every worker-owned path outside /api/* needs to be listed here: the MCP
     // server and its OAuth endpoints and discovery documents are (docs/mcp.md).
     // /oauth/authorize is the SPA's page, which the worker hands to the assets.
-    "run_worker_first": ["/api/*", "/health_check", "/mcp", "/oauth/*", "/.well-known/*"]
+    "run_worker_first": ["/api/*", "/health_check", "/mcp", "/mcp/", "/oauth/*", "/.well-known/*"]
   },
   // No r2_buckets: the documents bucket (BLOBS) is optional, and this file
   // cannot make a binding conditional. cloudflare.config.ts binds it when R2 is

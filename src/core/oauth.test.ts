@@ -48,6 +48,8 @@ describe("redirect URIs", () => {
     expect(redirectMatches(registered, "https://claude.ai/cb/")).toBe(false);
     expect(redirectMatches(registered, "https://claude.ai/cb?x=1")).toBe(false);
     expect(redirectMatches(registered, "http://127.0.0.1:54321/cb")).toBe(true);
+    expect(redirectMatches(registered, "http://127.0.0.1:54321/cb#frag")).toBe(false);
+    expect(redirectMatches(registered, "http://user@127.0.0.1:54321/cb")).toBe(false);
     expect(redirectMatches(registered, "http://127.0.0.1:54321/other")).toBe(false);
     expect(redirectMatches(registered, "http://localhost:54321/cb")).toBe(false);
   });
@@ -171,6 +173,7 @@ describe("clients", () => {
       "https://printer.local/meta",
       "https://claude.ai/a/../meta",
       "https://CLAUDE.ai/meta",
+      "https://claude.ai:8443/meta",
     ]) {
       expect(isMetadataClientId(id), id).toBe(false);
     }

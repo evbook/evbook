@@ -4,7 +4,7 @@ import { randomToken } from "../core/crypto";
 import type { SqlDatabase } from "../platform/ports";
 
 /**
- * The OAuth tables (migrations/0020_oauth.sql): clients, the grants the owner
+ * The OAuth tables (migrations/0021_oauth.sql): clients, the grants the owner
  * approved, and the codes and tokens issued under them, stored by hash.
  */
 
@@ -80,14 +80,19 @@ export async function saveMetadataClient(
     .run();
 }
 
-/** Whether the owner already approved this client and it is still connected: the consent page says so. */
-export async function hasActiveGrant(db: SqlDatabase, clientId: string, now: number): Promise<boolean> {
+/** Whether the owner already approved this client under the current password and it is still connected. */
+export async function hasActiveGrant(
+  db: SqlDatabase,
+  clientId: string,
+  passwordFp: string,
+  now: number,
+): Promise<boolean> {
   const row = await db
     .prepare(
-      "SELECT 1 FROM oauth_grants g WHERE g.client_id = ? AND EXISTS " +
+      "SELECT 1 FROM oauth_grants g WHERE g.client_id = ? AND g.password_fp = ? AND EXISTS " +
         "(SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id AND t.kind = 'refresh' AND t.used_at IS NULL AND t.expires_at > ?)",
     )
-    .bind(clientId, now)
+    .bind(clientId, passwordFp, now)
     .first();
   return row !== null;
 }
@@ -105,8 +110,8 @@ export async function createGrant(
   },
 ): Promise<number> {
   const grant = await db
-    .prepare("INSERT INTO oauth_grants (client_id, password_fp, created_at) VALUES (?, ?, ?)")
-    .bind(input.clientId, input.passwordFp, input.now)
+    .prepare("INSERT INTO oauth_grants (client_id, password_fp, redirect_uri, created_at) VALUES (?, ?, ?, ?)")
+    .bind(input.clientId, input.passwordFp, input.redirectUri, input.now)
     .run();
   const grantId = grant.meta.last_row_id;
   await db
@@ -159,9 +164,7 @@ export async function spendToken(
     }>();
   if (!row) return { status: "invalid" };
   if (spent.meta.changes !== 1) {
-    return row.used_at !== null && row.used_at !== now
-      ? { status: "replayed", grantId: row.grant_id }
-      : { status: "invalid" };
+    return row.used_at !== null ? { status: "replayed", grantId: row.grant_id } : { status: "invalid" };
   }
   return {
     status: "ok",
@@ -237,43 +240,51 @@ export async function grantOfToken(
   return row ? { grantId: row.id, clientId: row.client_id } : null;
 }
 
-/** The connected apps, for Settings: grants with a refresh token still usable. */
-export async function listGrants(db: SqlDatabase, now: number): Promise<OAuthGrantDto[]> {
+/** The connected apps, for Settings: grants under the current password with a refresh token still usable. */
+export async function listGrants(db: SqlDatabase, passwordFp: string, now: number): Promise<OAuthGrantDto[]> {
   const rows = await db
     .prepare(
-      "SELECT g.id, g.client_id, g.created_at, g.last_used_at, c.name, c.redirect_uris FROM oauth_grants g " +
-        "JOIN oauth_clients c ON c.client_id = g.client_id WHERE EXISTS " +
+      "SELECT g.id, g.client_id, g.redirect_uri, g.created_at, g.last_used_at, c.name FROM oauth_grants g " +
+        "JOIN oauth_clients c ON c.client_id = g.client_id WHERE g.password_fp = ? AND EXISTS " +
         "(SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id AND t.kind = 'refresh' AND t.used_at IS NULL AND t.expires_at > ?) " +
         "ORDER BY COALESCE(g.last_used_at, g.created_at) DESC",
     )
-    .bind(now)
+    .bind(passwordFp, now)
     .all<{
       id: number;
       client_id: string;
+      redirect_uri: string;
       created_at: number;
       last_used_at: number | null;
       name: string;
-      redirect_uris: string;
     }>();
-  return rows.results.map((row) => {
-    const uris = JSON.parse(row.redirect_uris) as string[];
-    return {
-      id: row.id,
-      name: row.name,
-      redirectHost: uris[0] ? redirectHost(uris[0]) : "",
-      approvedAt: row.created_at,
-      lastUsedAt: row.last_used_at,
-    };
-  });
+  return rows.results.map((row) => ({
+    id: row.id,
+    name: row.name,
+    redirectHost: redirectHost(row.redirect_uri),
+    approvedAt: row.created_at,
+    lastUsedAt: row.last_used_at,
+  }));
 }
 
 /**
- * Housekeeping for the ten-minute sweep: expired codes and tokens; grants with
- * nothing left to use (a code never exchanged, a refresh token left to lapse);
- * and clients nobody approved within a day of registering.
+ * Housekeeping for the ten-minute sweep: expired codes and tokens; grants
+ * invalidated by a password change or with nothing left to use (a code never
+ * exchanged, a refresh token left to lapse); and clients nobody approved within
+ * a day of registering.
  */
-export async function sweepOAuth(db: SqlDatabase, now: number): Promise<void> {
-  await db.batch([
+export async function sweepOAuth(db: SqlDatabase, now: number, passwordFp?: string): Promise<void> {
+  const statements = [
+    ...(passwordFp === undefined
+      ? []
+      : [
+          db
+            .prepare(
+              "DELETE FROM oauth_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE password_fp <> ?)",
+            )
+            .bind(passwordFp),
+          db.prepare("DELETE FROM oauth_grants WHERE password_fp <> ?").bind(passwordFp),
+        ]),
     db.prepare("DELETE FROM oauth_tokens WHERE expires_at <= ?").bind(now),
     db
       .prepare(
@@ -285,5 +296,6 @@ export async function sweepOAuth(db: SqlDatabase, now: number): Promise<void> {
         "DELETE FROM oauth_clients WHERE created_at <= ? AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = oauth_clients.client_id)",
       )
       .bind(now - 24 * 60 * 60_000),
-  ]);
+  ];
+  await db.batch(statements);
 }

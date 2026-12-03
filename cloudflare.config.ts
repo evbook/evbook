@@ -118,7 +118,7 @@ export default defineConfig(() => ({
       notFoundHandling: "single-page-application",
       // Worker-owned paths outside the SPA — wrangler.jsonc `run_worker_first`
       // says why each one is here.
-      runWorkerFirst: ["/api/*", "/health_check", "/mcp", "/oauth/*", "/.well-known/*"],
+      runWorkerFirst: ["/api/*", "/health_check", "/mcp", "/mcp/", "/oauth/*", "/.well-known/*"],
     },
     // Every minute: the polling clock for parked or sleeping cars
     // (src/index.ts `scheduled`).

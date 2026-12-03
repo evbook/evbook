@@ -28,7 +28,7 @@ import { teslaRoutes } from "./api/tesla";
 import { volvoRoutes } from "./api/volvo";
 import { isInternalRequest, mcpRoutes } from "./api/mcp";
 import { isOAuthEnabled, requireMcp, requireOAuth } from "./api/mcpGate";
-import { oauthOwnerRoutes, oauthPublicRoutes } from "./api/oauth";
+import { currentFingerprint, oauthOwnerRoutes, oauthPublicRoutes } from "./api/oauth";
 import { sweepOAuth } from "./db/oauth";
 import { checkForUpdate } from "./core/update";
 import { forgetLoginFailures } from "./core/loginThrottle";
@@ -73,6 +73,7 @@ app.get("/health_check", (c) => c.json({ ok: true }));
 // origin: a browser-based client needs CORS, and with no cookie there is
 // nothing a foreign page could borrow.
 app.use("/mcp", requireMcp);
+app.use("/mcp/", requireMcp);
 app.use("/oauth/*", requireOAuth);
 app.use("/.well-known/*", requireOAuth);
 app.use("/api/v1/oauth/*", requireOAuth);
@@ -82,9 +83,18 @@ const openCors = cors({
   exposeHeaders: ["WWW-Authenticate", "Mcp-Session-Id", "Mcp-Protocol-Version"],
   maxAge: 86_400,
 });
-for (const path of ["/mcp", "/oauth/register", "/oauth/token", "/oauth/revoke", "/.well-known/*"])
+for (const path of ["/mcp", "/mcp/", "/oauth/register", "/oauth/token", "/oauth/revoke", "/.well-known/*"])
   app.use(path, openCors);
 app.route("/", oauthPublicRoutes);
+// Unknown discovery or OAuth paths must answer 404 JSON rather than falling
+// through to the SPA's 200 index.html (clients probe RFC 8414/OIDC fallbacks
+// expecting 404). Only GET /oauth/authorize is served by the SPA.
+app.all("/.well-known/*", (c) => c.json({ error: "not_found" }, 404));
+app.get("/oauth/authorize", async (c) => {
+  const res = await c.env.assets.fetch(c.req.raw);
+  return new Response(res.body, res);
+});
+app.all("/oauth/*", (c) => c.json({ error: "not_found" }, 404));
 app.route(
   "/",
   mcpRoutes((request, env) => Promise.resolve(app.fetch(request, env))),
@@ -302,8 +312,13 @@ export async function runSweeps(env: AppEnv): Promise<void> {
   // Failed sign-ins nobody needs to remember any more; a scan, so here
   // rather than on every wrong password (core/loginThrottle.ts).
   await isolated("forgetLoginFailures", () => forgetLoginFailures(env.DB, now));
-  // Expired OAuth codes and tokens, and what nothing points at any more (db/oauth.ts).
-  if (isOAuthEnabled(env)) await isolated("sweepOAuth", () => sweepOAuth(env.DB, now));
+  // Expired OAuth codes and tokens, grants from an old password, and what nothing points at any more (db/oauth.ts).
+  if (isOAuthEnabled(env)) {
+    await isolated("sweepOAuth", async () => {
+      const fp = env.APP_PASSWORD && env.ENCRYPTION_KEY ? await currentFingerprint(env) : undefined;
+      await sweepOAuth(env.DB, now, fp);
+    });
+  }
 
   // And, at most once a day — the interval is a stamp in the database, not a
   // clause here — whether there is a newer EVBook to install. It swallows

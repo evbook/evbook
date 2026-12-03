@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import {
   McpServer,
   WebStandardStreamableHTTPServerTransport,
@@ -87,7 +87,7 @@ function buildServer(dispatch: Dispatch, env: AppEnv): McpServer {
 }
 
 export function mcpRoutes(dispatch: Dispatch) {
-  return new Hono<{ Bindings: AppEnv }>().all("/mcp", async (c) => {
+  const handle = async (c: Context<{ Bindings: AppEnv }>) => {
     if (!isDemo(c.env)) {
       const refused = await mcpUnauthorized(c);
       if (refused) return refused;
@@ -120,5 +120,6 @@ export function mcpRoutes(dispatch: Dispatch) {
     } finally {
       await handler.close();
     }
-  });
+  };
+  return new Hono<{ Bindings: AppEnv }>().all("/mcp", handle).all("/mcp/", handle);
 }

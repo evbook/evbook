@@ -22,6 +22,7 @@ export function OAuthAuthorizePage() {
   // The query exactly as the app sent it, read once: the server checks it again on the decision.
   const [query] = useState(() => Object.fromEntries(new URLSearchParams(window.location.search)));
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
+  const [handedOff, setHandedOff] = useState<{ allow: boolean; host: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
   const request = useQuery({
@@ -44,11 +45,29 @@ export function OAuthAuthorizePage() {
         method: "POST",
         body: JSON.stringify({ query, allow }),
       });
+      // A custom scheme (`cursor://…`) hands off to the OS and leaves this tab open.
+      if (!redirect.startsWith("http://") && !redirect.startsWith("https://")) {
+        const host = request.data?.kind === "consent" ? request.data.client.redirectHost : redirect;
+        setHandedOff({ allow, host });
+      }
       window.location.assign(redirect);
     } catch (err) {
       setFailed(err instanceof ApiRequestError && err.message ? err.message : "Something went wrong. Try again.");
       setBusy(null);
     }
+  }
+
+  if (handedOff) {
+    return (
+      <AuthFrame
+        title={handedOff.allow ? "Sent back to the app" : "Request denied"}
+        description={
+          handedOff.allow ? `Your browser is opening ${handedOff.host}.` : `Told ${handedOff.host} that you said no.`
+        }
+      >
+        <p className="text-sm text-muted-foreground">You can close this tab once the app opens.</p>
+      </AuthFrame>
+    );
   }
 
   if (request.isPending || request.data?.kind === "redirect") {

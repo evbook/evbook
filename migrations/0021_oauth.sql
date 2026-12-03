@@ -17,11 +17,14 @@ CREATE TABLE oauth_clients (
 
 -- One per approval on the consent page. `password_fp` ties it to the password
 -- it was approved under (core/crypto.ts `passwordFingerprint`), so changing
--- APP_PASSWORD disconnects every app at once.
+-- APP_PASSWORD disconnects every app at once. `redirect_uri` is the URI the
+-- owner actually approved, so Settings shows that host even when a client
+-- registered several.
 CREATE TABLE oauth_grants (
   id INTEGER PRIMARY KEY,
   client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
   password_fp TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   last_used_at INTEGER
 );

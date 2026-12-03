@@ -76,6 +76,7 @@ export function redirectUriProblem(uri: string): string | null {
  */
 export function redirectMatches(registered: readonly string[], requested: string): boolean {
   if (registered.includes(requested)) return true;
+  if (redirectUriProblem(requested) !== null) return false;
   let want: URL;
   try {
     want = new URL(requested);
@@ -124,6 +125,7 @@ export function isMetadataClientId(clientId: string): boolean {
   }
   return (
     url.href === clientId &&
+    url.port === "" &&
     isPublicHostname(url.hostname) &&
     url.pathname !== "/" &&
     url.hash === "" &&
@@ -135,9 +137,11 @@ export function isMetadataClientId(clientId: string): boolean {
 
 /**
  * A metadata document is fetched by this server, so its host must be a public
- * name: no IP literal, no single-label or local-only name. On Cloudflare a
- * Worker cannot reach a private network anyway; on Node it could, and a
- * client_id must not become a way to make the server request its neighbours.
+ * name on the default HTTPS port: no IP literal, no single-label or local-only
+ * name. On Cloudflare a Worker cannot reach a private network anyway; on Node
+ * this is a name-level check (it does not inspect DNS resolution), while the
+ * fetch itself stays HTTPS-only, non-redirecting, size-capped and behind the
+ * owner's session.
  */
 function isPublicHostname(hostname: string): boolean {
   if (hostname.startsWith("[") || /^[\d.]+$/.test(hostname)) return false;

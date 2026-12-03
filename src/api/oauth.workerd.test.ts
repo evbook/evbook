@@ -56,6 +56,23 @@ describe("discovery", () => {
     expect(asked).toEqual(["/oauth/authorize"]);
   });
 
+  it("answers 404 JSON on unknown discovery and OAuth paths instead of the SPA", async () => {
+    const assets = {
+      fetch: async () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }),
+    };
+    for (const [method, path] of [
+      ["GET", "/.well-known/openid-configuration"],
+      ["GET", "/.well-known/oauth-authorization-server/mcp"],
+      ["GET", "/oauth/token"],
+      ["POST", "/oauth/authorize"],
+      ["GET", "/oauth/unknown"],
+    ] as const) {
+      const res = await app.fetch(new Request(`https://x${path}`, { method }), { ...toAppEnv(env), assets });
+      expect(res.status, `${method} ${path}`).toBe(404);
+      expect(await res.json(), `${method} ${path}`).toEqual({ error: "not_found" });
+    }
+  });
+
   it("tells the SPA the feature is on", async () => {
     expect(((await (await SELF.fetch("https://x/api/v1/session")).json()) as SessionInfo).mcp).toBe(true);
   });
@@ -236,9 +253,51 @@ describe("tokens", () => {
     expect((await token({ grant_type: "refresh_token", refresh_token: next.refresh_token })).status).toBe(400);
   });
 
-  it("disconnects every app when the password changes", async () => {
+  it("refuses a wrong resource on refresh without burning the refresh token", async () => {
     const { tokens } = await connectedClient();
+    const bad = await token({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      resource: "https://other.example/mcp",
+    });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: "invalid_target" });
+
+    // Retrying with the right resource still succeeds: the token was not spent on the bad request.
+    const good = await token({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      resource: "https://x/mcp",
+    });
+    expect(good.status).toBe(200);
+  });
+
+  it("disconnects every app when the password changes", async () => {
+    const { clientId, tokens } = await connectedClient();
     const changed = { ...toAppEnv(env), APP_PASSWORD: "a new password" };
+    // Sign in with the new password: Settings no longer lists the old grant,
+    // and the consent screen no longer says the app is already connected.
+    const loginRes = await app.fetch(
+      new Request("https://x/api/v1/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: "a new password" }),
+      }),
+      changed,
+    );
+    const newCookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
+    const listed = await app.fetch(
+      new Request("https://x/api/v1/oauth/grants", { headers: { cookie: newCookie } }),
+      changed,
+    );
+    expect(await listed.json()).toEqual([]);
+    const consentQuery = new URLSearchParams(authorizeQuery(clientId, (await pkce()).challenge));
+    const shown = await app.fetch(
+      new Request(`https://x/api/v1/oauth/request?${consentQuery}`, { headers: { cookie: newCookie } }),
+      changed,
+    );
+    expect(((await shown.json()) as { client: { connectedBefore: boolean } }).client.connectedBefore).toBe(false);
+
     const res = await app.fetch(
       new Request("https://x/oauth/token", {
         method: "POST",
@@ -289,6 +348,33 @@ describe("connected apps", () => {
     expect(await getJson<OAuthGrantDto[]>(cookie, "/api/v1/oauth/grants")).toEqual([]);
     expect((await token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token })).status).toBe(400);
   });
+
+  it("records the redirect host that was actually approved, not just the first registered URI", async () => {
+    const reg = await register({
+      client_name: "Multi-redirect",
+      redirect_uris: ["https://first.example/cb", "https://second.example/cb"],
+    });
+    const { client_id: clientId } = (await reg.json()) as { client_id: string };
+    const cookie = await login();
+    const { verifier, challenge } = await pkce();
+    const query = authorizeQuery(clientId, challenge, { redirect_uri: "https://second.example/cb" });
+    const decided = await decide(cookie, query, true);
+    const code = new URL(((await decided.json()) as { redirect: string }).redirect).searchParams.get("code")!;
+    expect(
+      (
+        await token({
+          grant_type: "authorization_code",
+          code,
+          code_verifier: verifier,
+          redirect_uri: "https://second.example/cb",
+          client_id: clientId,
+          resource: "https://x/mcp",
+        })
+      ).status,
+    ).toBe(200);
+    const listed = await getJson<OAuthGrantDto[]>(cookie, "/api/v1/oauth/grants");
+    expect(listed).toEqual([expect.objectContaining({ name: "Multi-redirect", redirectHost: "second.example" })]);
+  });
 });
 
 describe("client metadata documents", () => {
@@ -322,6 +408,25 @@ describe("client metadata documents", () => {
     try {
       const res = await consent(await login(), authorizeQuery(id, (await pkce()).challenge));
       expect(await res.json()).toMatchObject({ error: "invalid_client" });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("refuses an oversized metadata document without reading past the cap", async () => {
+    let chunksRead = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksRead += 1;
+        controller.enqueue(new Uint8Array(2048).fill(97));
+      },
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(stream));
+    try {
+      const res = await consent(await login(), authorizeQuery(id, (await pkce()).challenge));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "invalid_client" });
+      expect(chunksRead).toBeLessThanOrEqual(4);
     } finally {
       fetchSpy.mockRestore();
     }

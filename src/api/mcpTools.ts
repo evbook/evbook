@@ -105,7 +105,9 @@ export const TOOLS: readonly ToolDefinition[] = [
   tool({
     name: "get_drive",
     title: "One drive",
-    description: "One drive in detail: speeds, power, temperatures, elevation and energy. No GPS track.",
+    description:
+      "One drive in detail: distance, duration, speeds, power, temperatures, energy and start and end places. " +
+      "No GPS track or coordinates.",
     input: z.object({ driveId: z.number().int().positive().describe("From list_drives") }),
     request: ({ driveId }) => ({ path: `/drives/${driveId}` }),
   }),
@@ -163,14 +165,17 @@ export const TOOLS: readonly ToolDefinition[] = [
   tool({
     name: "get_driving_stats",
     title: "Driving statistics",
-    description: "Driving over a window: distance, time, speeds and the busiest days and hours.",
+    description:
+      "Driving over a window: drive count, distance, median drive length, top speed, daily and projected annual " +
+      "mileage, speed distribution and top destinations.",
     input: z.object(window),
     request: (input) => ({ path: "/stats/drives", query: windowQuery(input) }),
   }),
   tool({
     name: "get_efficiency_stats",
     title: "Efficiency",
-    description: "How consumption depends on outside temperature and speed, over a window.",
+    description:
+      "Net and gross consumption, charging loss share, and how consumption depends on outside temperature, over a window.",
     input: z.object(window),
     request: (input) => ({ path: "/stats/efficiency", query: windowQuery(input) }),
   }),
@@ -196,16 +201,23 @@ export const TOOLS: readonly ToolDefinition[] = [
   tool({
     name: "get_place_stats",
     title: "Where the car goes",
-    description: "The places visited and charged at most over a window, with time and energy at each.",
-    input: z.object(window),
-    request: (input) => ({ path: "/stats/places", query: windowQuery(input) }),
+    description:
+      "Lifetime place summary (all history, not filtered by date): counts of addresses, cities, states and countries " +
+      "visited, plus recent and most-visited places by drive arrivals. No coordinates.",
+    input: z.object({
+      carId: window.carId,
+      limit: z.number().int().min(1).max(50).optional().describe("Most-visited places to return, at most 50"),
+    }),
+    request: (input) => ({ path: "/stats/places", query: { carId: input.carId, limit: input.limit } }),
   }),
 ];
 
 /**
  * Keys whose values never leave through MCP, at any depth: coordinates and
  * tracks (where the owner lives and goes is the most sensitive thing EVBook
- * holds, and a place name answers the question), and the VIN.
+ * holds, and a place name answers the question), and the VIN. Any key whose
+ * name contains `latitude` or `longitude` (such as `startLatitude` /
+ * `endLongitude` on a drive) is also dropped below.
  */
 const DROPPED_KEYS = new Set([
   "latitude",
@@ -222,8 +234,10 @@ const DROPPED_KEYS = new Set([
   "vin",
 ]);
 
-/** Timestamps whose names do not end in `At`: a window's edges, a state's start. */
-const TIME_KEYS = new Set(["since", "from", "to"]);
+const COORD_KEY = /latitude|longitude/i;
+
+/** Timestamps whose names do not end in `At`: a window's edges, a state's start, or a TimeSpan's bounds. */
+const TIME_KEYS = new Set(["since", "from", "to", "after", "before"]);
 
 /** Epoch milliseconds between 2000 and 2100: what an `…At` field holds. */
 const isEpochMs = (value: unknown): value is number =>
@@ -240,7 +254,7 @@ export function scrub(value: unknown): unknown {
   if (typeof value !== "object" || value === null) return value;
   const out: Record<string, unknown> = {};
   for (const [key, inner] of Object.entries(value)) {
-    if (DROPPED_KEYS.has(key)) continue;
+    if (DROPPED_KEYS.has(key) || COORD_KEY.test(key)) continue;
     if (key === "samples" && Array.isArray(inner)) continue;
     const isTime = key.endsWith("At") || TIME_KEYS.has(key);
     out[key] = isTime && isEpochMs(inner) ? new Date(inner).toISOString() : scrub(inner);

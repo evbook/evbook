@@ -119,10 +119,10 @@ describe("tools", () => {
     const body = JSON.parse(text) as { drives: { id: number; startAt: string; distanceKm: number }[] };
     expect(body.drives).toHaveLength(1);
     expect(body.drives[0]).toMatchObject({ startAt: "2026-11-03T08:00:00.000Z", distanceKm: 12.5 });
-    expect(text).not.toMatch(/latitude|longitude/);
+    expect(text).not.toMatch(/latitude|longitude/i);
 
     const drive = await call(tokens.access_token, "get_drive", { driveId: body.drives[0]!.id });
-    expect(drive.result!.content![0]!.text).not.toMatch(/latitude|longitude|"positions"/);
+    expect(drive.result!.content![0]!.text).not.toMatch(/latitude|longitude|"positions"/i);
   });
 
   it("leaves the VIN out of the car list", async () => {
@@ -164,6 +164,25 @@ describe("the flag", () => {
     const off = { ...toAppEnv(env), MCP: "" };
     expect((await app.fetch(rpc("initialize", INITIALIZE), off)).status).toBe(404);
     expect((await app.fetch(rpc("initialize", INITIALIZE, tokens.access_token), off)).status).toBe(404);
+    expect((await app.fetch(new Request("https://x/mcp/", { method: "POST" }), off)).status).toBe(404);
+  });
+
+  it("answers on /mcp/ with a trailing slash as well", async () => {
+    const { tokens } = await connectedClient();
+    const res = await SELF.fetch(
+      new Request("https://x/mcp/", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18",
+          authorization: `Bearer ${tokens.access_token}`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: INITIALIZE }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as RpcResult).result?.serverInfo?.name).toBe("evbook");
   });
 
   it("opens /mcp without sign-in on the demo", async () => {

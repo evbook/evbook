@@ -67,7 +67,7 @@ export const resourceMetadataUrl = (c: Ctx) => `${issuerOf(c)}/.well-known/oauth
  * work for nothing.
  */
 let fingerprintMemo: { key: string; value: Promise<string> } | null = null;
-function currentFingerprint(env: AppEnv): Promise<string> {
+export function currentFingerprint(env: Pick<AppEnv, "ENCRYPTION_KEY" | "APP_PASSWORD">): Promise<string> {
   const key = `${env.ENCRYPTION_KEY}\u0000${env.APP_PASSWORD}`;
   if (fingerprintMemo?.key !== key)
     fingerprintMemo = { key, value: passwordFingerprint(env.ENCRYPTION_KEY, env.APP_PASSWORD) };
@@ -93,6 +93,40 @@ async function formParams(c: Ctx): Promise<Record<string, string>> {
   return Object.fromEntries(Object.entries(body).filter((e): e is [string, string] => typeof e[1] === "string"));
 }
 
+/** Reads a response body up to `maxBytes`, stopping early so a remote host cannot exhaust memory. */
+async function readLimitedText(res: Response, maxBytes: number): Promise<string | null> {
+  const lengthHeader = res.headers.get("content-length");
+  if (lengthHeader !== null && Number(lengthHeader) > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 /**
  * The client a request names. A metadata-document client is read from its URL
  * (at most daily); a registered one only from the database. Null when there is
@@ -108,8 +142,9 @@ async function resolveClient(env: AppEnv, clientId: string, now: number): Promis
       redirect: "error",
       signal: AbortSignal.timeout(3000),
     });
-    const text = res.ok ? await res.text() : "";
-    if (text.length === 0 || text.length > METADATA_MAX_BYTES) return stored;
+    if (!res.ok) return stored;
+    const text = await readLimitedText(res, METADATA_MAX_BYTES);
+    if (!text) return stored;
     const parsed = parseClientMetadata(JSON.parse(text), clientId);
     if (!parsed.ok) {
       console.warn(`[oauth] metadata document refused: ${parsed.problem}`);
@@ -215,6 +250,11 @@ async function exchangeCode(c: Ctx, params: Record<string, string>, now: number)
 async function refreshTokens(c: Ctx, params: Record<string, string>, now: number) {
   const refresh = params.refresh_token;
   if (!refresh) return oauthError(c, "invalid_request", "refresh_token is required");
+  // Check the target resource before spending the token so a malformed refresh
+  // does not burn the client's only refresh token.
+  if (params.resource !== undefined && !sameResource(params.resource, resourceOf(c))) {
+    return oauthError(c, "invalid_target", `this server only issues tokens for ${resourceOf(c)}`);
+  }
   const spent = await spendToken(c.env.DB, await sha256Hex(refresh), "refresh", now);
   if (spent.status === "replayed") {
     // Rotation means each refresh token works once. Seeing one again means a
@@ -230,9 +270,6 @@ async function refreshTokens(c: Ctx, params: Record<string, string>, now: number
   ) {
     await revokeGrant(c.env.DB, token.grantId);
     return oauthError(c, "invalid_grant", "this refresh token is no longer valid");
-  }
-  if (params.resource !== undefined && !sameResource(params.resource, resourceOf(c))) {
-    return oauthError(c, "invalid_target", `this server only issues tokens for ${resourceOf(c)}`);
   }
   return issue(c, token.grantId, now);
 }
@@ -341,7 +378,7 @@ export const oauthOwnerRoutes = new Hono<{ Bindings: AppEnv }>()
         redirectHost: redirectHost(request.redirectUri),
         redirectUri: request.redirectUri,
         verifiedBy: client.kind === "metadata" ? new URL(client.clientId).host : null,
-        connectedBefore: await hasActiveGrant(c.env.DB, client.clientId, Date.now()),
+        connectedBefore: await hasActiveGrant(c.env.DB, client.clientId, await currentFingerprint(c.env), Date.now()),
       },
     } satisfies OAuthRequestDto);
   })
@@ -382,7 +419,7 @@ export const oauthOwnerRoutes = new Hono<{ Bindings: AppEnv }>()
     return c.json({ redirect: redirectWith(request.redirectUri, { code, state: request.state, iss: issuerOf(c) }) });
   })
 
-  .get("/oauth/grants", async (c) => c.json(await listGrants(c.env.DB, Date.now())))
+  .get("/oauth/grants", async (c) => c.json(await listGrants(c.env.DB, await currentFingerprint(c.env), Date.now())))
 
   .delete("/oauth/grants/:id", async (c) => {
     const id = routeId(c.req.param("id"));
