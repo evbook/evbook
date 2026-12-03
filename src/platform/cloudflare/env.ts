@@ -119,6 +119,7 @@ export function toAppEnv(env: Env): AppEnv {
       TELEMETRY_ENDPOINT: env.TELEMETRY_ENDPOINT ?? "",
       MAP_TILE_URL: env.MAP_TILE_URL ?? "",
       MAP_TILE_ATTRIBUTION: env.MAP_TILE_ATTRIBUTION ?? "",
+      MCP: env.MCP ?? "",
       platform: "cloudflare",
       DB: env.DB,
       actors: cfActors(env),
@@ -128,6 +129,8 @@ export function toAppEnv(env: Env): AppEnv {
       // Set by Cloudflare's edge for every request, overwriting whatever the
       // client sent, so it is the one address here nobody can choose.
       clientAddress: (request) => request.headers.get("cf-connecting-ip"),
+      // The edge hands the Worker the URL the client asked for, scheme included.
+      publicOrigin: (request) => new URL(request.url).origin,
     };
     cache.set(env, appEnv);
   }

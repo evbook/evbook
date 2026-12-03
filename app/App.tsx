@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Navigate, Route, Routes } from "react-router";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router";
 import type { SessionInfo } from "@shared/api-types";
 import { api } from "@/lib/api";
 import { Shell } from "@/components/Shell";
@@ -22,6 +22,7 @@ import { DocumentsPage } from "@/pages/Documents";
 import { SettingsPage } from "@/pages/Settings";
 import { ImportPage } from "@/pages/Import";
 import { SetupPage } from "@/pages/Setup";
+import { OAuthAuthorizePage } from "@/pages/OAuthAuthorize";
 import { setTileSource } from "@/lib/tiles";
 
 function useSession() {
@@ -99,6 +100,7 @@ function Unreachable() {
 
 export function App() {
   const { data: session, isLoading } = useSession();
+  const location = useLocation();
 
   if (isLoading) {
     return (
@@ -111,6 +113,9 @@ export function App() {
   if (!session) return <Unreachable />;
   if (session.setupRequired) return <SetupPage setup={session.setup} />;
   if (!session.authenticated) return <SignInPage />;
+  // An AI assistant asking to connect (docs/mcp.md): after the sign-in above,
+  // and before the connect screen, since approving one needs no car.
+  if (session.mcp && location.pathname === "/oauth/authorize") return <OAuthAuthorizePage />;
   if (!session.connected) {
     // Importing a history is the one thing worth doing before connecting a car
     // — people arriving from another logger have the export in hand and no

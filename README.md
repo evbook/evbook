@@ -274,6 +274,7 @@ design and the reasoning behind it.
 | [docs/providers.md](./docs/providers.md) | Adding support for another make: the steps, the rules, the checklist |
 | [docs/api.md](./docs/api.md) | The JSON API |
 | [docs/mqtt.md](./docs/mqtt.md) | Publishing each car's values to an MQTT broker (Node only), and every topic |
+| [docs/mcp.md](./docs/mcp.md) | Letting an AI assistant (Claude, ChatGPT, Cursor) read your logbook over MCP — off by default |
 | [docs/telemetry.md](./docs/telemetry.md) | Opt-in telemetry — off by default, and what it would send |
 | [docs/architecture.md](./docs/architecture.md) | The design, and the reasoning behind it |
 | [docs/development.md](./docs/development.md) | Local development, demo mode, the fake Tesla API |
@@ -326,6 +327,12 @@ Home Assistant's MQTT sensors. A dedicated Home Assistant integration is a
 [proposal](./docs/proposals/home-assistant.md); the Tesla streaming API and the
 official Fleet API are not included. The [JSON API](./docs/api.md) is the other
 integration surface.
+
+**Can I ask an AI assistant about my car?**
+Yes, if you turn it on: with `MCP=true`, EVBook is an MCP server that Claude,
+ChatGPT, Cursor and other assistants can connect to after you sign in and
+approve them. They can read drives, charges, trips and statistics, never GPS
+tracks, and can change nothing ([docs/mcp.md](./docs/mcp.md)).
 
 **Where does my data go?**
 Into your own database, and nowhere else to be kept. To do its job the instance

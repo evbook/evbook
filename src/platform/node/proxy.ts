@@ -27,3 +27,19 @@ export function forwardedClient(request: Request, trustProxy: boolean, peer: str
   const last = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
   return last ? last : null;
 }
+
+/**
+ * The origin the client used, for OAuth's issuer and the MCP resource
+ * (docs/mcp.md). The request URL's host is the client's already (proxies pass
+ * `Host` through), but its scheme is the proxy's connection to this server,
+ * usually plain http. Behind a trusted proxy, on a local connection (the same
+ * rule as `forwardedClient`), `X-Forwarded-Proto` says what the client used.
+ */
+export function forwardedOrigin(request: Request, trustProxy: boolean, peer: string | undefined): string {
+  const url = new URL(request.url);
+  if (trustProxy && isLocalAddress(peer)) {
+    const proto = request.headers.get("x-forwarded-proto")?.split(",").at(-1)?.trim().toLowerCase();
+    if (proto === "https" || proto === "http") url.protocol = `${proto}:`;
+  }
+  return url.origin;
+}

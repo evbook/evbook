@@ -2,6 +2,7 @@ import { CRON_SLACK_MS } from "./actors/providerPoll";
 import { rematchIfQueued } from "./db/geofenceMatch";
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
+import { cors } from "hono/cors";
 import { verifySession } from "./core/crypto";
 import { authRoutes, isDevAutoLogin, SESSION_COOKIE } from "./api/auth";
 import { rejectCrossSiteWrites } from "./api/crossSite";
@@ -25,6 +26,10 @@ import { pleosRoutes } from "./api/pleos";
 import { skodaRoutes } from "./api/skoda";
 import { teslaRoutes } from "./api/tesla";
 import { volvoRoutes } from "./api/volvo";
+import { isInternalRequest, mcpRoutes } from "./api/mcp";
+import { isOAuthEnabled, requireMcp, requireOAuth } from "./api/mcpGate";
+import { currentFingerprint, oauthOwnerRoutes, oauthPublicRoutes } from "./api/oauth";
+import { sweepOAuth } from "./db/oauth";
 import { checkForUpdate } from "./core/update";
 import { forgetLoginFailures } from "./core/loginThrottle";
 import { collectTelemetryStats, flushTelemetry, recordVersionMilestones, reportError } from "./core/telemetry";
@@ -50,6 +55,9 @@ app.use("*", securityHeaders);
 
 async function isAuthenticated(env: AppEnv, req: Request): Promise<boolean> {
   if (isDemo(env)) return true;
+  // An MCP tool reading through the API (src/api/mcp.ts), which checked the
+  // caller's access token before making it.
+  if (isInternalRequest(req)) return true;
   if (!env.APP_PASSWORD || !env.ENCRYPTION_KEY) return false;
   if (isDevAutoLogin(env, req)) return true;
   const cookie = getCookie({ req: { raw: req } } as never, SESSION_COOKIE);
@@ -57,6 +65,40 @@ async function isAuthenticated(env: AppEnv, req: Request): Promise<boolean> {
 }
 
 app.get("/health_check", (c) => c.json({ ok: true }));
+
+// The MCP server and its OAuth (docs/mcp.md), all behind the `MCP` flag: with
+// it off, every path below answers 404. The gates come first, so an instance
+// that has not turned the feature on does not even say whether it would want a
+// session. The endpoints apps call themselves take no cookie and answer any
+// origin: a browser-based client needs CORS, and with no cookie there is
+// nothing a foreign page could borrow.
+app.use("/mcp", requireMcp);
+app.use("/mcp/", requireMcp);
+app.use("/oauth/*", requireOAuth);
+app.use("/.well-known/*", requireOAuth);
+app.use("/api/v1/oauth/*", requireOAuth);
+const openCors = cors({
+  origin: "*",
+  allowHeaders: ["Authorization", "Content-Type", "Mcp-Protocol-Version", "Mcp-Session-Id", "Last-Event-ID"],
+  exposeHeaders: ["WWW-Authenticate", "Mcp-Session-Id", "Mcp-Protocol-Version"],
+  maxAge: 86_400,
+});
+for (const path of ["/mcp", "/mcp/", "/oauth/register", "/oauth/token", "/oauth/revoke", "/.well-known/*"])
+  app.use(path, openCors);
+app.route("/", oauthPublicRoutes);
+// Unknown discovery or OAuth paths must answer 404 JSON rather than falling
+// through to the SPA's 200 index.html (clients probe RFC 8414/OIDC fallbacks
+// expecting 404). Only GET /oauth/authorize is served by the SPA.
+app.all("/.well-known/*", (c) => c.json({ error: "not_found" }, 404));
+app.get("/oauth/authorize", async (c) => {
+  const res = await c.env.assets.fetch(c.req.raw);
+  return new Response(res.body, res);
+});
+app.all("/oauth/*", (c) => c.json({ error: "not_found" }, 404));
+app.route(
+  "/",
+  mcpRoutes((request, env) => Promise.resolve(app.fetch(request, env))),
+);
 
 /** The owner's map tiles for the session, if they set any (shared/mapTiles.ts). */
 function ownTiles(env: AppConfig): Pick<SessionInfo, "mapTiles"> {
@@ -93,6 +135,7 @@ app.get("/api/v1/session", async (c) => {
     connected: accounts?.connected ?? false,
     notices: accounts?.notices ?? [],
     ...(authenticated && ownTiles(c.env)),
+    ...(isOAuthEnabled(c.env) && { mcp: true }),
     // Names only, and only while there is nothing to protect yet: the screen
     // can then give the one command for this runtime instead of both.
     ...(setupRequired && {
@@ -137,6 +180,7 @@ app.route("/api/v1", importRoutes);
 app.route("/api/v1", documentRoutes);
 app.route("/api/v1", versionRoutes);
 app.route("/api/v1", telemetryRoutes);
+app.route("/api/v1", oauthOwnerRoutes);
 
 app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
 
@@ -268,6 +312,13 @@ export async function runSweeps(env: AppEnv): Promise<void> {
   // Failed sign-ins nobody needs to remember any more; a scan, so here
   // rather than on every wrong password (core/loginThrottle.ts).
   await isolated("forgetLoginFailures", () => forgetLoginFailures(env.DB, now));
+  // Expired OAuth codes and tokens, grants from an old password, and what nothing points at any more (db/oauth.ts).
+  if (isOAuthEnabled(env)) {
+    await isolated("sweepOAuth", async () => {
+      const fp = env.APP_PASSWORD && env.ENCRYPTION_KEY ? await currentFingerprint(env) : undefined;
+      await sweepOAuth(env.DB, now, fp);
+    });
+  }
 
   // And, at most once a day — the interval is a stamp in the database, not a
   // clause here — whether there is a newer EVBook to install. It swallows

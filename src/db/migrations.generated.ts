@@ -239,5 +239,15 @@ export const MIGRATIONS: readonly BundledMigration[] = [
     "statements": [
       "UPDATE imports SET source = 'backup'"
     ]
+  },
+  {
+    "name": "0021_oauth.sql",
+    "statements": [
+      "CREATE TABLE oauth_clients (\n  client_id TEXT PRIMARY KEY,\n  name TEXT NOT NULL,\n  redirect_uris TEXT NOT NULL,          \n  kind TEXT NOT NULL CHECK (kind IN ('registered', 'metadata')),\n  fetched_at INTEGER,                   \n  created_at INTEGER NOT NULL\n)",
+      "CREATE TABLE oauth_grants (\n  id INTEGER PRIMARY KEY,\n  client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,\n  password_fp TEXT NOT NULL,\n  redirect_uri TEXT NOT NULL,\n  created_at INTEGER NOT NULL,\n  last_used_at INTEGER\n)",
+      "CREATE TABLE oauth_tokens (\n  hash TEXT PRIMARY KEY,\n  grant_id INTEGER NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,\n  kind TEXT NOT NULL CHECK (kind IN ('code', 'access', 'refresh')),\n  expires_at INTEGER NOT NULL,\n  used_at INTEGER,\n  code_challenge TEXT,                  \n  redirect_uri TEXT                     \n)",
+      "CREATE INDEX oauth_tokens_grant ON oauth_tokens (grant_id)",
+      "CREATE INDEX oauth_tokens_expiry ON oauth_tokens (expires_at)"
+    ]
   }
 ];

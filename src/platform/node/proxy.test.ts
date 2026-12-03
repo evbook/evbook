@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { forwardedClient } from "./proxy";
+import { forwardedClient, forwardedOrigin } from "./proxy";
 
 const request = (forwardedFor?: string) =>
   new Request("http://evbook.internal/api/v1/auth/login", {
@@ -30,5 +30,22 @@ describe("forwardedClient", () => {
     expect(forwardedClient(request(), true, "127.0.0.1")).toBeNull();
     expect(forwardedClient(request(""), true, "127.0.0.1")).toBeNull();
     expect(forwardedClient(request("198.51.100.1, "), true, "127.0.0.1")).toBeNull();
+  });
+});
+
+describe("forwardedOrigin", () => {
+  const behind = (proto?: string) =>
+    new Request("http://evbook.example/mcp", { headers: proto === undefined ? {} : { "x-forwarded-proto": proto } });
+
+  it("takes the scheme a trusted local proxy reports", () => {
+    expect(forwardedOrigin(behind("https"), true, "127.0.0.1")).toBe("https://evbook.example");
+    expect(forwardedOrigin(behind("http, https"), true, "172.17.0.1")).toBe("https://evbook.example");
+  });
+
+  it("keeps the request's own scheme otherwise", () => {
+    expect(forwardedOrigin(behind("https"), false, "127.0.0.1")).toBe("http://evbook.example");
+    expect(forwardedOrigin(behind("https"), true, "198.51.100.20")).toBe("http://evbook.example");
+    expect(forwardedOrigin(behind(), true, "127.0.0.1")).toBe("http://evbook.example");
+    expect(forwardedOrigin(behind("gopher"), true, "127.0.0.1")).toBe("http://evbook.example");
   });
 });

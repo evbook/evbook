@@ -1,0 +1,181 @@
+import { describe, expect, it } from "bun:test";
+import { sha256B64Url } from "./crypto";
+import {
+  isMetadataClientId,
+  parseAuthorizationRequest,
+  parseClientMetadata,
+  parseRegistration,
+  pkceMatches,
+  redirectHost,
+  redirectMatches,
+  redirectUriProblem,
+  redirectWith,
+} from "./oauth";
+
+const RESOURCE = "https://evbook.example/mcp";
+
+describe("redirect URIs", () => {
+  it("accepts https, loopback http and an app's own scheme", () => {
+    for (const uri of [
+      "https://claude.ai/api/mcp/auth_callback",
+      "http://localhost:6274/oauth/callback",
+      "http://127.0.0.1/callback",
+      "http://[::1]:33418/",
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+    ]) {
+      expect(redirectUriProblem(uri), uri).toBeNull();
+    }
+  });
+
+  it("refuses what would leak the code or run in the page", () => {
+    for (const uri of [
+      "http://evil.example/callback",
+      "https://claude.ai/callback#frag",
+      "https://user:pass@claude.ai/callback",
+      "javascript:alert(1)",
+      "data:text/html,hi",
+      "file:///etc/passwd",
+      "/relative",
+      "not a url",
+    ]) {
+      expect(redirectUriProblem(uri), uri).not.toBeNull();
+    }
+  });
+
+  it("matches exactly, except for a loopback port", () => {
+    const registered = ["https://claude.ai/cb", "http://127.0.0.1/cb"];
+    expect(redirectMatches(registered, "https://claude.ai/cb")).toBe(true);
+    expect(redirectMatches(registered, "https://claude.ai/cb/")).toBe(false);
+    expect(redirectMatches(registered, "https://claude.ai/cb?x=1")).toBe(false);
+    expect(redirectMatches(registered, "http://127.0.0.1:54321/cb")).toBe(true);
+    expect(redirectMatches(registered, "http://127.0.0.1:54321/cb#frag")).toBe(false);
+    expect(redirectMatches(registered, "http://user@127.0.0.1:54321/cb")).toBe(false);
+    expect(redirectMatches(registered, "http://127.0.0.1:54321/other")).toBe(false);
+    expect(redirectMatches(registered, "http://localhost:54321/cb")).toBe(false);
+  });
+
+  it("names the host the consent page shows", () => {
+    expect(redirectHost("https://claude.ai/api/mcp/auth_callback")).toBe("claude.ai");
+    expect(redirectHost("http://localhost:6274/cb")).toBe("localhost:6274");
+    expect(redirectHost("cursor://anysphere.cursor-mcp/cb")).toBe("cursor://");
+  });
+
+  it("sends the code back with the state and issuer, keeping the URI's own query", () => {
+    const url = new URL(
+      redirectWith("https://app.example/cb?x=1", { code: "c", state: "s", iss: "https://e", skip: null }),
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({ x: "1", code: "c", state: "s", iss: "https://e" });
+  });
+});
+
+describe("PKCE", () => {
+  const verifier = "a".repeat(43);
+
+  it("accepts the verifier whose S256 is the challenge", async () => {
+    expect(await pkceMatches(verifier, await sha256B64Url(verifier))).toBe(true);
+  });
+
+  it("refuses a wrong or malformed verifier", async () => {
+    const challenge = await sha256B64Url(verifier);
+    expect(await pkceMatches("b".repeat(43), challenge)).toBe(false);
+    expect(await pkceMatches("short", await sha256B64Url("short"))).toBe(false);
+  });
+});
+
+describe("authorization requests", () => {
+  const good = {
+    response_type: "code",
+    client_id: "evb_client_1",
+    redirect_uri: "https://claude.ai/cb",
+    code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    code_challenge_method: "S256",
+    state: "xyz",
+  };
+
+  it("reads a complete request", () => {
+    const parsed = parseAuthorizationRequest({ ...good, resource: `${RESOURCE}/` }, RESOURCE);
+    expect(parsed).toMatchObject({ ok: true, request: { clientId: "evb_client_1", state: "xyz" } });
+  });
+
+  it("requires PKCE S256", () => {
+    for (const change of [
+      { code_challenge_method: "plain" },
+      { code_challenge_method: undefined },
+      { code_challenge: "x" },
+    ]) {
+      expect(parseAuthorizationRequest({ ...good, ...change }, RESOURCE)).toMatchObject({
+        ok: false,
+        error: "invalid_request",
+      });
+    }
+  });
+
+  it("refuses tokens for another resource", () => {
+    expect(parseAuthorizationRequest({ ...good, resource: "https://other.example/mcp" }, RESOURCE)).toMatchObject({
+      ok: false,
+      error: "invalid_target",
+    });
+  });
+
+  it("refuses another response type", () => {
+    expect(parseAuthorizationRequest({ ...good, response_type: "token" }, RESOURCE)).toMatchObject({
+      ok: false,
+      error: "unsupported_response_type",
+    });
+  });
+});
+
+describe("clients", () => {
+  it("registers a public client with a bounded, one-line name", () => {
+    const parsed = parseRegistration({ client_name: "  Claude\n\tCode  ", redirect_uris: ["http://localhost:1/cb"] });
+    expect(parsed).toEqual({ ok: true, value: { name: "Claude Code", redirectUris: ["http://localhost:1/cb"] } });
+    const long = parseRegistration({ client_name: "x".repeat(500), redirect_uris: ["https://a.example/cb"] });
+    expect(long.ok && long.value.name.length).toBe(80);
+  });
+
+  it("names a nameless client after its redirect host", () => {
+    expect(parseRegistration({ redirect_uris: ["https://a.example/cb"] })).toMatchObject({
+      value: { name: "a.example" },
+    });
+  });
+
+  it("refuses confidential clients, other grants and bad redirects", () => {
+    for (const body of [
+      { redirect_uris: ["https://a.example/cb"], token_endpoint_auth_method: "client_secret_basic" },
+      { redirect_uris: ["https://a.example/cb"], grant_types: ["client_credentials"] },
+      { redirect_uris: ["https://a.example/cb"], response_types: ["token"] },
+      { redirect_uris: [] },
+      { redirect_uris: ["http://a.example/cb"] },
+      null,
+      [],
+    ]) {
+      expect(parseRegistration(body).ok, JSON.stringify(body)).toBe(false);
+    }
+  });
+
+  it("takes a metadata document only for its own URL", () => {
+    const id = "https://claude.ai/oauth/mcp-client-metadata";
+    const doc = { client_id: id, client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] };
+    expect(parseClientMetadata(doc, id)).toMatchObject({ ok: true, value: { name: "Claude" } });
+    expect(parseClientMetadata({ ...doc, client_id: "https://evil.example/m" }, id).ok).toBe(false);
+  });
+
+  it("fetches metadata only from a public https URL with a path", () => {
+    expect(isMetadataClientId("https://claude.ai/oauth/mcp-client-metadata")).toBe(true);
+    for (const id of [
+      "evb_client_abc",
+      "http://claude.ai/meta",
+      "https://claude.ai/",
+      "https://claude.ai/meta#x",
+      "https://127.0.0.1/meta",
+      "https://[::1]/meta",
+      "https://intranet/meta",
+      "https://printer.local/meta",
+      "https://claude.ai/a/../meta",
+      "https://CLAUDE.ai/meta",
+      "https://claude.ai:8443/meta",
+    ]) {
+      expect(isMetadataClientId(id), id).toBe(false);
+    }
+  });
+});

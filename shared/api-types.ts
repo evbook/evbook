@@ -31,6 +31,41 @@ export interface SessionInfo {
   mapTiles?: MapTiles;
   /** What the first-run screen needs to say; present only while `setupRequired`. */
   setup?: SetupInfo;
+  /**
+   * Whether the MCP server and its OAuth are on (`MCP=true`, docs/mcp.md): the
+   * consent page and the Connected apps card exist only then.
+   */
+  mcp?: boolean;
+}
+
+/** An AI assistant the owner connected to the MCP server (docs/mcp.md), for Settings. */
+export interface OAuthGrantDto {
+  id: number;
+  /** The app's name for itself. */
+  name: string;
+  /** Where it was sent back to on approval: `claude.ai`, `cursor://`. */
+  redirectHost: string;
+  approvedAt: number;
+  /** Updated at most once an hour; null until the first tool call. */
+  lastUsedAt: number | null;
+}
+
+/**
+ * What GET /api/v1/oauth/request makes of an authorization request: the
+ * consent page to show, or (for a request the client got wrong) the redirect
+ * that tells the client so.
+ */
+export type OAuthRequestDto = { kind: "redirect"; redirect: string } | { kind: "consent"; client: OAuthClientInfo };
+
+export interface OAuthClientInfo {
+  name: string;
+  /** Where the code will be sent: the one thing a look-alike app cannot fake. */
+  redirectHost: string;
+  redirectUri: string;
+  /** The host that vouches for the client's name: its metadata document's, or null for a self-registered client. */
+  verifiedBy: string | null;
+  /** The owner approved this client before and it is still connected. */
+  connectedBefore: boolean;
 }
 
 /** What the app shell says on every page about an account, and where it is put right. */
