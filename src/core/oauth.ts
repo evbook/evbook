@@ -180,9 +180,12 @@ function redirectList(raw: unknown): Parsed<string[]> {
 }
 
 /**
- * Only public clients, which authenticate with PKCE alone, and only the two
- * grants this server has. A client that asks for anything else would be
- * expecting a server it is not talking to.
+ * Only public clients, which authenticate with PKCE alone, and only ones that
+ * use the authorization code flow. A client may list grants this server does
+ * not have (claude.ai's document lists the JWT bearer grant too): those are
+ * simply never honoured, since the token endpoint refuses any other grant. A
+ * client that cannot do the code flow at all would be expecting a server it is
+ * not talking to.
  */
 function publicClientProblem(body: Record<string, unknown>): string | null {
   const method = body.token_endpoint_auth_method;
@@ -190,13 +193,11 @@ function publicClientProblem(body: Record<string, unknown>): string | null {
   const grants = body.grant_types;
   if (grants !== undefined) {
     if (!Array.isArray(grants)) return "grant_types must be a list";
-    if (grants.some((g) => g !== "authorization_code" && g !== "refresh_token")) {
-      return "only the authorization_code and refresh_token grants";
-    }
+    if (!grants.includes("authorization_code")) return "the authorization_code grant is required";
   }
   const types = body.response_types;
-  if (types !== undefined && (!Array.isArray(types) || types.some((t) => t !== "code"))) {
-    return "only the code response type";
+  if (types !== undefined && (!Array.isArray(types) || !types.includes("code"))) {
+    return "the code response type is required";
   }
   return null;
 }

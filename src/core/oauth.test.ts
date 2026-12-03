@@ -143,6 +143,7 @@ describe("clients", () => {
     for (const body of [
       { redirect_uris: ["https://a.example/cb"], token_endpoint_auth_method: "client_secret_basic" },
       { redirect_uris: ["https://a.example/cb"], grant_types: ["client_credentials"] },
+      { redirect_uris: ["https://a.example/cb"], grant_types: "authorization_code" },
       { redirect_uris: ["https://a.example/cb"], response_types: ["token"] },
       { redirect_uris: [] },
       { redirect_uris: ["http://a.example/cb"] },
@@ -151,6 +152,24 @@ describe("clients", () => {
     ]) {
       expect(parseRegistration(body).ok, JSON.stringify(body)).toBe(false);
     }
+  });
+
+  it("takes claude.ai's document, which lists a grant this server does not have", () => {
+    // As served by https://claude.ai/oauth/mcp-oauth-client-metadata on 2026-12-03.
+    const id = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+    const doc = {
+      client_id: id,
+      client_name: "Claude",
+      client_uri: "https://claude.ai",
+      redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+      grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    };
+    expect(parseClientMetadata(doc, id)).toEqual({
+      ok: true,
+      value: { name: "Claude", redirectUris: ["https://claude.ai/api/mcp/auth_callback"] },
+    });
   });
 
   it("takes a metadata document only for its own URL", () => {
