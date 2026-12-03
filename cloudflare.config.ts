@@ -118,7 +118,7 @@ export default defineConfig(() => ({
       notFoundHandling: "single-page-application",
       // Worker-owned paths outside the SPA — wrangler.jsonc `run_worker_first`
       // says why each one is here.
-      runWorkerFirst: ["/api/*", "/health_check"],
+      runWorkerFirst: ["/api/*", "/health_check", "/mcp", "/oauth/*", "/.well-known/*"],
     },
     // Every minute: the polling clock for parked or sleeping cars
     // (src/index.ts `scheduled`).
@@ -151,6 +151,7 @@ export default defineConfig(() => ({
       TELEMETRY_ENDPOINT: bindings.text(""),
       MAP_TILE_URL: bindings.text(""),
       MAP_TILE_ATTRIBUTION: bindings.text(""),
+      MCP: bindings.text(""),
       DEMO: bindings.text(""),
 
       // Secrets (APP_PASSWORD, ENCRYPTION_KEY, optional UPDATE_GITHUB_TOKEN)

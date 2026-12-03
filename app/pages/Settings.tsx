@@ -1,6 +1,6 @@
 import { LoadFailed } from "@/components/LoadFailed";
-import { useQuery } from "@tanstack/react-query";
-import type { CarDto, GlobalSettingsDto, MqttSettingsDto } from "@shared/api-types";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { CarDto, GlobalSettingsDto, MqttSettingsDto, SessionInfo } from "@shared/api-types";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { AccountsCard } from "@/components/settings/AccountsCard";
 import { AppearanceCard } from "@/components/settings/AppearanceCard";
 import { CarSettingsCard } from "@/components/settings/CarSettingsCard";
+import { ConnectedAppsCard } from "@/components/settings/ConnectedAppsCard";
 import { DataHealthCard } from "@/components/settings/DataHealthCard";
 import { FeaturesCard } from "@/components/settings/FeaturesCard";
 import { GlobalSettingsCard } from "@/components/settings/GlobalSettingsCard";
@@ -23,6 +24,8 @@ export function SettingsPage() {
     queryKey: ["settings"],
     queryFn: () => api<GlobalSettingsDto>("/api/v1/settings"),
   }).data!;
+  // The MCP server is on (`MCP=true`): the session, which App has loaded before any page, says so.
+  const mcp = useQueryClient().getQueryData<SessionInfo>(["session"])?.mcp === true;
   const cars = useQuery({ queryKey: ["cars"], queryFn: () => api<CarDto[]>("/api/v1/cars") });
   // Asked again while switched on, so the badge follows the broker: often while it
   // is not connected yet, then every 30 s, the publisher's own pace, to notice a drop.
@@ -60,6 +63,7 @@ export function SettingsPage() {
       )}
       {/* Below the cars: it sends their values, and is set up once rather than visited. */}
       {mqtt.data?.available && <MqttCard mqtt={mqtt.data} />}
+      {mcp && <ConnectedAppsCard />}
       <ImportHistoryCard />
       <DataHealthCard />
       <TelemetryCard settings={settings} />

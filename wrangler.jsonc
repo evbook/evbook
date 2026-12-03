@@ -69,6 +69,10 @@
     // must allow cross-origin requests, as OSM and the usual ones do.
     "MAP_TILE_URL": "",
     "MAP_TILE_ATTRIBUTION": "",
+    // "true" turns on the MCP server at /mcp, which AI assistants sign in to
+    // with OAuth 2.1, and the OAuth endpoints with it (docs/mcp.md). Off by
+    // default: an instance that leaves this empty answers 404 on all of them.
+    "MCP": "",
     // The token that authorises the dispatch is a secret, not a var:
     //   bun run setup --github-token   (or: wrangler secret put UPDATE_GITHUB_TOKEN)
     // A fine-grained token with Actions read/write on that one repository is
@@ -92,8 +96,10 @@
     // worker route with no file behind it, so the SPA fallback answered it with
     // index.html and a 200. Anything checking it for `{"ok":true}` — the spec in
     // src/api/auth.test.ts, an uptime monitor — was reading the app's HTML.
-    // Every worker-owned path outside /api/* needs to be listed here.
-    "run_worker_first": ["/api/*", "/health_check"]
+    // Every worker-owned path outside /api/* needs to be listed here: the MCP
+    // server and its OAuth endpoints and discovery documents are (docs/mcp.md).
+    // /oauth/authorize is the SPA's page, which the worker hands to the assets.
+    "run_worker_first": ["/api/*", "/health_check", "/mcp", "/oauth/*", "/.well-known/*"]
   },
   // No r2_buckets: the documents bucket (BLOBS) is optional, and this file
   // cannot make a binding conditional. cloudflare.config.ts binds it when R2 is

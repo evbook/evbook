@@ -247,6 +247,26 @@ the raw request body with the metadata in query parameters.
 | `POST /api/v1/telemetry/feedback` | Free-text feedback from the error toast |
 | `GET /api/v1/telemetry/survey` | The survey to offer this instance, or null; `POST` settles it with answers or a dismissal |
 
+## MCP and OAuth
+
+Only with `MCP=true` ([mcp.md](./mcp.md)); otherwise every path here answers
+`404`. None of them takes the session cookie except the `/api/v1/oauth/*`
+routes the consent page and Settings use, and an access token is accepted by
+`/mcp` alone.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /mcp` | The MCP server (Streamable HTTP, stateless, JSON answers). Needs `Authorization: Bearer <access token>`; without one, `401` with a `WWW-Authenticate` header pointing at the discovery document. Open in demo mode |
+| `GET /.well-known/oauth-protected-resource` (also `…/mcp`) | RFC 9728: the resource `<origin>/mcp` and its authorization server |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414: the endpoints below, PKCE S256, public clients only |
+| `POST /oauth/register` | RFC 7591 dynamic registration (JSON); `201` with a `client_id`. At most 50 unapproved apps an hour (`429`) |
+| `GET /oauth/authorize` | The consent page (the SPA) |
+| `POST /oauth/token` | `authorization_code` (with `code_verifier`) and `refresh_token` grants, form-encoded; refresh tokens rotate |
+| `POST /oauth/revoke` | RFC 7009: an app disconnecting itself; always `200` |
+| `GET /api/v1/oauth/request?<authorize query>` | What the consent page shows about a request, or the redirect that sends an error back to the app |
+| `POST /api/v1/oauth/decision` | `{ query, allow }` from the consent page; answers `{ redirect }` with the code or `access_denied` |
+| `GET /api/v1/oauth/grants`, `DELETE /api/v1/oauth/grants/:id` | The connected apps, and disconnecting one |
+
 In demo mode, endpoints that would reach a real car or Tesla account, imports,
 document uploads and installs answer `403` with `demo_mode`, as do switching a
 car's logging on or off, the MQTT settings, the telemetry level and the

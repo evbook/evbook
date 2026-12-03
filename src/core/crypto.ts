@@ -100,3 +100,35 @@ export async function decryptString(secret: string, payload: string): Promise<st
 export function randomToken(bytes = 32): string {
   return toB64Url(crypto.getRandomValues(new Uint8Array(bytes)));
 }
+
+/** SHA-256 of a string, as lowercase hex: how OAuth codes and tokens are stored (src/db/oauth.ts). */
+export async function sha256Hex(value: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value)));
+  let hex = "";
+  for (const b of digest) hex += b.toString(16).padStart(2, "0");
+  return hex;
+}
+
+/** SHA-256 of a string, as base64url: the PKCE S256 transform (RFC 7636 §4.2). */
+export async function sha256B64Url(value: string): Promise<string> {
+  return toB64Url(await crypto.subtle.digest("SHA-256", enc.encode(value)));
+}
+
+/**
+ * What an OAuth grant remembers of the password it was approved under: an HMAC
+ * of a fixed label, keyed like the session (HKDF of ENCRYPTION_KEY salted with
+ * the password) but labelled for this use. Equal only while both secrets are
+ * unchanged, so a new APP_PASSWORD disconnects every app, as it signs every
+ * browser out; and it reveals nothing about the password.
+ */
+export async function passwordFingerprint(secret: string, password: string): Promise<string> {
+  const material = await crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: enc.encode(password), info: enc.encode("evbook-oauth-grant") },
+    material,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign"],
+  );
+  return toB64Url(await crypto.subtle.sign("HMAC", key, enc.encode("grant")));
+}

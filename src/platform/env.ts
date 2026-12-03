@@ -49,6 +49,8 @@ export interface AppConfig {
   MAP_TILE_URL: string;
   /** Credit for those tiles, plain text; empty = the tile host's name. */
   MAP_TILE_ATTRIBUTION: string;
+  /** "true" turns on the MCP server and the OAuth it signs in with (docs/mcp.md); anything else leaves both off. */
+  MCP: string;
 }
 
 /** Serves the built SPA; the Workers `Fetcher` binding satisfies this shape. */
@@ -85,6 +87,14 @@ export interface AppEnv extends AppConfig {
    * comes through its edge.
    */
   peerAddress?(request: Request): string | undefined;
+  /**
+   * The origin the client used to reach this instance, `https://evbook.example`:
+   * what OAuth names as its issuer and the MCP server as its resource. The
+   * request's own URL on Cloudflare; on Node behind a proxy it trusts
+   * (TRUST_PROXY), the scheme the proxy says the client used, since the proxy
+   * itself usually talks plain http to the server.
+   */
+  publicOrigin(request: Request): string;
 }
 
 export interface DocumentBucket {

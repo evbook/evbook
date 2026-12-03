@@ -14,7 +14,7 @@ import { connectMqtt } from "./mqtt/client";
 import { startMqttPublisher } from "./mqtt/publisher";
 import { liveSummaries } from "./mqtt/source";
 import { runMigrations } from "./migrate";
-import { forwardedClient } from "./proxy";
+import { forwardedClient, forwardedOrigin } from "./proxy";
 import { openSqlite } from "./sqlite";
 
 /**
@@ -63,6 +63,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     mqtt: null,
     clientAddress: (request) => forwardedClient(request, config.TRUST_PROXY === "true", peers.get(request)),
     peerAddress: (request) => peers.get(request),
+    publicOrigin: (request) => forwardedOrigin(request, config.TRUST_PROXY === "true", peers.get(request)),
   };
   const actors: NodeActors = createNodeActors(database.sqlite, env);
   env.actors = actors;

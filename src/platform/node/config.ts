@@ -49,6 +49,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     TELEMETRY_ENDPOINT: env.TELEMETRY_ENDPOINT ?? "",
     MAP_TILE_URL: env.MAP_TILE_URL ?? "",
     MAP_TILE_ATTRIBUTION: env.MAP_TILE_ATTRIBUTION ?? "",
+    MCP: env.MCP ?? "",
     PORT: portOf(env.PORT),
     DATABASE_PATH: env.DATABASE_PATH ?? "./data/evbook.sqlite",
     ASSETS_DIR: env.ASSETS_DIR ?? "./dist/client",
