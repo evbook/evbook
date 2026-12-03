@@ -35,6 +35,11 @@ const KIND_LABELS: Record<TruncatedSessionDto["kind"], string> = {
   update: "Update",
 };
 
+/** The query string that scopes the counts and the downloads to one car; empty for every car. */
+function carQuery(scope: string): string {
+  return scope ? `?carId=${scope}` : "";
+}
+
 /**
  * The database talking about itself. Two questions that only get asked when
  * something feels wrong — is it all in here, and is any of it half-written — plus
@@ -47,11 +52,11 @@ export function DataHealthCard() {
   const { carId, cars, choose } = useCar();
   const [everyCar, setEveryCar] = useState(false);
   const scope = everyCar ? "" : carId;
-  const query = scope ? `?carId=${scope}` : "";
+  const query = carQuery(scope);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["data-health", scope || ALL],
-    queryFn: () => api<DataHealthDto>(`/api/v1/data-health${query}`),
+    queryFn: () => api<DataHealthDto>(`/api/v1/data-health${carQuery(scope)}`),
     // Waits for the car rather than counting every car's rows in the meantime.
     enabled: everyCar || Boolean(carId) || cars.length === 0,
     // Counting every position sample is a full scan of the biggest table in the
