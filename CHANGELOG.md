@@ -2,6 +2,24 @@
 
 Every EVBook release, newest first. Upgrade steps are under each version's **Upgrading**; see [docs/updating.md](docs/updating.md) for how to update.
 
+## 0.22.0 — 2026-12-03
+
+### New
+
+- **Ask an AI assistant about your car.** Claude, ChatGPT, Cursor or any other MCP client can read your logbook at `https://<your EVBook>/mcp`, after you sign in and approve it. It can only read, and never sees GPS tracks, coordinates or documents. It is off by default: set `MCP=true` to turn it on, then find the URL under Settings → Connected apps. See [docs/mcp.md](https://github.com/evbook/evbook/blob/main/docs/mcp.md).
+
+### Fixed
+
+- **A car that stopped being polled after an upgrade.** A car still waiting on a schedule the previous version left is now polled at once, and on Node every car is picked up again after a restart.
+
+### Changes
+
+- **A new Cars page.** Car accounts, each car's settings, import history and data health with the CSV export moved from Settings to Cars, above Settings in the More menu. Old `/settings#accounts` bookmarks open Settings.
+
+### Upgrading
+
+- One new migration, `0021_oauth`, adds the tables for connected apps. It applies on the first request.
+
 ## 0.21.0 — 2026-12-02
 
 ### New
