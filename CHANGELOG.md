@@ -2,6 +2,12 @@
 
 Every EVBook release, newest first. Upgrade steps are under each version's **Upgrading**; see [docs/updating.md](docs/updating.md) for how to update.
 
+## 0.23.1 — 2026-12-03
+
+### Fixed
+
+- **Connecting Claude, Codex, Kiro and other assistants that identify themselves by a URL.** On Cloudflare, EVBook could not read the description these apps publish about themselves, and it also turned away apps whose description lists a sign-in method EVBook does not use. Both stopped the connection at "This app is not registered with EVBook". Apps that register on the spot, such as Cursor, were not affected.
+
 ## 0.23.0 — 2026-12-03
 
 ### Changes
