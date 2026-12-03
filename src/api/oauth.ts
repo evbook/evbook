@@ -59,7 +59,8 @@ const METADATA_MAX_BYTES = 5_000;
 
 const issuerOf = (c: Ctx) => c.env.publicOrigin(c.req.raw);
 export const resourceOf = (c: Ctx) => `${issuerOf(c)}/mcp`;
-export const resourceMetadataUrl = (c: Ctx) => `${issuerOf(c)}/.well-known/oauth-protected-resource/mcp`;
+export const resourceMetadataUrl = (c: Ctx) =>
+  `${issuerOf(c)}/.well-known/oauth-protected-resource/mcp`;
 
 /**
  * The password fingerprint a grant must match (core/crypto.ts), memoized for
@@ -67,15 +68,25 @@ export const resourceMetadataUrl = (c: Ctx) => `${issuerOf(c)}/.well-known/oauth
  * work for nothing.
  */
 let fingerprintMemo: { key: string; value: Promise<string> } | null = null;
-export function currentFingerprint(env: Pick<AppEnv, "ENCRYPTION_KEY" | "APP_PASSWORD">): Promise<string> {
+export function currentFingerprint(
+  env: Pick<AppEnv, "ENCRYPTION_KEY" | "APP_PASSWORD">,
+): Promise<string> {
   const key = `${env.ENCRYPTION_KEY}\u0000${env.APP_PASSWORD}`;
   if (fingerprintMemo?.key !== key)
-    fingerprintMemo = { key, value: passwordFingerprint(env.ENCRYPTION_KEY, env.APP_PASSWORD) };
+    fingerprintMemo = {
+      key,
+      value: passwordFingerprint(env.ENCRYPTION_KEY, env.APP_PASSWORD),
+    };
   return fingerprintMemo.value;
 }
 
 /** An OAuth error answer (RFC 6749 §5.2), never cached. */
-function oauthError(c: Ctx, error: string, description: string, status: 400 | 401 | 429 = 400) {
+function oauthError(
+  c: Ctx,
+  error: string,
+  description: string,
+  status: 400 | 401 | 429 = 400,
+) {
   c.header("Cache-Control", "no-store");
   return c.json({ error, error_description: description }, status);
 }
@@ -86,15 +97,24 @@ async function formParams(c: Ctx): Promise<Record<string, string>> {
   if (type.includes("application/json")) {
     const body = await jsonObject(c.req);
     return Object.fromEntries(
-      Object.entries(body ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"),
+      Object.entries(body ?? {}).filter(
+        (e): e is [string, string] => typeof e[1] === "string",
+      ),
     );
   }
   const body = await c.req.parseBody().catch(() => ({}));
-  return Object.fromEntries(Object.entries(body).filter((e): e is [string, string] => typeof e[1] === "string"));
+  return Object.fromEntries(
+    Object.entries(body).filter(
+      (e): e is [string, string] => typeof e[1] === "string",
+    ),
+  );
 }
 
 /** Reads a response body up to `maxBytes`, stopping early so a remote host cannot exhaust memory. */
-async function readLimitedText(res: Response, maxBytes: number): Promise<string | null> {
+async function readLimitedText(
+  res: Response,
+  maxBytes: number,
+): Promise<string | null> {
   const lengthHeader = res.headers.get("content-length");
   if (lengthHeader !== null && Number(lengthHeader) > maxBytes) {
     await res.body?.cancel().catch(() => {});
@@ -132,27 +152,53 @@ async function readLimitedText(res: Response, maxBytes: number): Promise<string 
  * (at most daily); a registered one only from the database. Null when there is
  * no such client.
  */
-async function resolveClient(env: AppEnv, clientId: string, now: number): Promise<StoredClient | null> {
+async function resolveClient(
+  env: AppEnv,
+  clientId: string,
+  now: number,
+): Promise<StoredClient | null> {
   const stored = await getClient(env.DB, clientId);
-  if (!isMetadataClientId(clientId)) return stored?.kind === "registered" ? stored : null;
-  if (stored?.fetchedAt && now - stored.fetchedAt < METADATA_MAX_AGE_MS) return stored;
+  if (!isMetadataClientId(clientId))
+    return stored?.kind === "registered" ? stored : null;
+  if (stored?.fetchedAt && now - stored.fetchedAt < METADATA_MAX_AGE_MS)
+    return stored;
+  const host = new URL(clientId).host;
   try {
+    // A redirect is refused, not followed: the document must be at the URL the
+    // client named. "manual" rather than "error", which Workers rejects
+    // outright (it threw here, so every metadata client looked unregistered).
     const res = await fetch(clientId, {
       headers: { accept: "application/json" },
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(3000),
     });
-    if (!res.ok) return stored;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      console.warn(
+        `[oauth] metadata document from ${host} answered ${res.status}`,
+      );
+      return stored;
+    }
     const text = await readLimitedText(res, METADATA_MAX_BYTES);
-    if (!text) return stored;
+    if (!text) {
+      console.warn(
+        `[oauth] metadata document from ${host} is empty or too large`,
+      );
+      return stored;
+    }
     const parsed = parseClientMetadata(JSON.parse(text), clientId);
     if (!parsed.ok) {
-      console.warn(`[oauth] metadata document refused: ${parsed.problem}`);
+      console.warn(
+        `[oauth] metadata document from ${host} refused: ${parsed.problem}`,
+      );
       return stored;
     }
     await saveMetadataClient(env.DB, clientId, parsed.value, now);
     return { ...parsed.value, clientId, kind: "metadata", fetchedAt: now };
-  } catch {
+  } catch (error) {
+    console.warn(
+      `[oauth] metadata document from ${host} could not be read: ${String(error)}`,
+    );
     return stored;
   }
 }
@@ -168,14 +214,31 @@ type Checked =
  * unverified URI is how an open redirector is made. Every other error goes
  * back to the client, at its redirect URI.
  */
-async function checkAuthorization(c: Ctx, query: Record<string, string | undefined>, now: number): Promise<Checked> {
+async function checkAuthorization(
+  c: Ctx,
+  query: Record<string, string | undefined>,
+  now: number,
+): Promise<Checked> {
   const parsed = parseAuthorizationRequest(query, resourceOf(c));
-  const clientId = parsed.ok ? parsed.request.clientId : (parsed.partial.clientId ?? "");
-  const redirectUri = parsed.ok ? parsed.request.redirectUri : (parsed.partial.redirectUri ?? "");
+  const clientId = parsed.ok
+    ? parsed.request.clientId
+    : (parsed.partial.clientId ?? "");
+  const redirectUri = parsed.ok
+    ? parsed.request.redirectUri
+    : (parsed.partial.redirectUri ?? "");
   if (!clientId || !redirectUri)
-    return { kind: "error", error: "invalid_request", message: "The app sent an incomplete request." };
+    return {
+      kind: "error",
+      error: "invalid_request",
+      message: "The app sent an incomplete request.",
+    };
   const client = await resolveClient(c.env, clientId, now);
-  if (!client) return { kind: "error", error: "invalid_client", message: "This app is not registered with EVBook." };
+  if (!client)
+    return {
+      kind: "error",
+      error: "invalid_client",
+      message: "This app is not registered with EVBook.",
+    };
   if (!redirectMatches(client.redirectUris, redirectUri)) {
     return {
       kind: "error",
@@ -218,10 +281,23 @@ async function issue(c: Ctx, grantId: number, now: number) {
   });
 }
 
-async function exchangeCode(c: Ctx, params: Record<string, string>, now: number) {
-  const { code, code_verifier: verifier, redirect_uri: redirectUri, client_id: clientId } = params;
+async function exchangeCode(
+  c: Ctx,
+  params: Record<string, string>,
+  now: number,
+) {
+  const {
+    code,
+    code_verifier: verifier,
+    redirect_uri: redirectUri,
+    client_id: clientId,
+  } = params;
   if (!code || !verifier || !redirectUri || !clientId) {
-    return oauthError(c, "invalid_request", "code, code_verifier, redirect_uri and client_id are required");
+    return oauthError(
+      c,
+      "invalid_request",
+      "code, code_verifier, redirect_uri and client_id are required",
+    );
   }
   const spent = await spendToken(c.env.DB, await sha256Hex(code), "code", now);
   if (spent.status === "replayed") {
@@ -230,7 +306,8 @@ async function exchangeCode(c: Ctx, params: Record<string, string>, now: number)
     await revokeGrant(c.env.DB, spent.grantId);
     return oauthError(c, "invalid_grant", "this code was already used");
   }
-  if (spent.status === "invalid") return oauthError(c, "invalid_grant", "unknown or expired code");
+  if (spent.status === "invalid")
+    return oauthError(c, "invalid_grant", "unknown or expired code");
   const { token } = spent;
   const matches =
     token.clientId === clientId &&
@@ -238,38 +315,69 @@ async function exchangeCode(c: Ctx, params: Record<string, string>, now: number)
     token.codeChallenge !== null &&
     (await pkceMatches(verifier, token.codeChallenge)) &&
     token.passwordFp === (await currentFingerprint(c.env)) &&
-    (params.resource === undefined || sameResource(params.resource, resourceOf(c)));
+    (params.resource === undefined ||
+      sameResource(params.resource, resourceOf(c)));
   if (!matches) {
     // The code is spent either way; its grant has nothing else in it.
     await revokeGrant(c.env.DB, token.grantId);
-    return oauthError(c, "invalid_grant", "the code does not match this client, redirect URI or verifier");
+    return oauthError(
+      c,
+      "invalid_grant",
+      "the code does not match this client, redirect URI or verifier",
+    );
   }
   return issue(c, token.grantId, now);
 }
 
-async function refreshTokens(c: Ctx, params: Record<string, string>, now: number) {
+async function refreshTokens(
+  c: Ctx,
+  params: Record<string, string>,
+  now: number,
+) {
   const refresh = params.refresh_token;
-  if (!refresh) return oauthError(c, "invalid_request", "refresh_token is required");
+  if (!refresh)
+    return oauthError(c, "invalid_request", "refresh_token is required");
   // Check the target resource before spending the token so a malformed refresh
   // does not burn the client's only refresh token.
-  if (params.resource !== undefined && !sameResource(params.resource, resourceOf(c))) {
-    return oauthError(c, "invalid_target", `this server only issues tokens for ${resourceOf(c)}`);
+  if (
+    params.resource !== undefined &&
+    !sameResource(params.resource, resourceOf(c))
+  ) {
+    return oauthError(
+      c,
+      "invalid_target",
+      `this server only issues tokens for ${resourceOf(c)}`,
+    );
   }
-  const spent = await spendToken(c.env.DB, await sha256Hex(refresh), "refresh", now);
+  const spent = await spendToken(
+    c.env.DB,
+    await sha256Hex(refresh),
+    "refresh",
+    now,
+  );
   if (spent.status === "replayed") {
     // Rotation means each refresh token works once. Seeing one again means a
     // copy is out there; cut off both holders, and the app signs in again.
     await revokeGrant(c.env.DB, spent.grantId);
-    return oauthError(c, "invalid_grant", "this refresh token was already used; the app has been disconnected");
+    return oauthError(
+      c,
+      "invalid_grant",
+      "this refresh token was already used; the app has been disconnected",
+    );
   }
-  if (spent.status === "invalid") return oauthError(c, "invalid_grant", "unknown or expired refresh token");
+  if (spent.status === "invalid")
+    return oauthError(c, "invalid_grant", "unknown or expired refresh token");
   const { token } = spent;
   if (
     (params.client_id !== undefined && params.client_id !== token.clientId) ||
     token.passwordFp !== (await currentFingerprint(c.env))
   ) {
     await revokeGrant(c.env.DB, token.grantId);
-    return oauthError(c, "invalid_grant", "this refresh token is no longer valid");
+    return oauthError(
+      c,
+      "invalid_grant",
+      "this refresh token is no longer valid",
+    );
   }
   return issue(c, token.grantId, now);
 }
@@ -304,13 +412,22 @@ export const oauthPublicRoutes = new Hono<{ Bindings: AppEnv }>()
   /** RFC 7591 dynamic registration, open as the MCP spec expects: a client can do nothing without the owner's approval. */
   .post("/oauth/register", async (c) => {
     const now = Date.now();
-    if ((await recentUnapprovedClients(c.env.DB, now)) >= MAX_UNAPPROVED_PER_HOUR) {
+    if (
+      (await recentUnapprovedClients(c.env.DB, now)) >= MAX_UNAPPROVED_PER_HOUR
+    ) {
       c.header("Retry-After", "3600");
-      return oauthError(c, "temporarily_unavailable", "too many registrations; try again later", 429);
+      return oauthError(
+        c,
+        "temporarily_unavailable",
+        "too many registrations; try again later",
+        429,
+      );
     }
     const parsed = parseRegistration(await jsonObject(c.req));
     if (!parsed.ok) {
-      const error = parsed.problem.includes("redirect") ? "invalid_redirect_uri" : "invalid_client_metadata";
+      const error = parsed.problem.includes("redirect")
+        ? "invalid_redirect_uri"
+        : "invalid_client_metadata";
       return oauthError(c, error, parsed.problem);
     }
     const clientId = await registerClient(c.env.DB, parsed.value, now);
@@ -332,9 +449,15 @@ export const oauthPublicRoutes = new Hono<{ Bindings: AppEnv }>()
   .post("/oauth/token", async (c) => {
     const params = await formParams(c);
     const now = Date.now();
-    if (params.grant_type === "authorization_code") return exchangeCode(c, params, now);
-    if (params.grant_type === "refresh_token") return refreshTokens(c, params, now);
-    return oauthError(c, "unsupported_grant_type", "only authorization_code and refresh_token");
+    if (params.grant_type === "authorization_code")
+      return exchangeCode(c, params, now);
+    if (params.grant_type === "refresh_token")
+      return refreshTokens(c, params, now);
+    return oauthError(
+      c,
+      "unsupported_grant_type",
+      "only authorization_code and refresh_token",
+    );
   })
 
   /**
@@ -345,7 +468,10 @@ export const oauthPublicRoutes = new Hono<{ Bindings: AppEnv }>()
     const params = await formParams(c);
     if (params.token) {
       const owner = await grantOfToken(c.env.DB, await sha256Hex(params.token));
-      if (owner && (params.client_id === undefined || params.client_id === owner.clientId)) {
+      if (
+        owner &&
+        (params.client_id === undefined || params.client_id === owner.clientId)
+      ) {
         await revokeGrant(c.env.DB, owner.grantId);
       }
     }
@@ -367,9 +493,13 @@ function protectedResource(c: Ctx) {
 export const oauthOwnerRoutes = new Hono<{ Bindings: AppEnv }>()
   .get("/oauth/request", async (c) => {
     const checked = await checkAuthorization(c, c.req.query(), Date.now());
-    if (checked.kind === "error") return c.json({ error: checked.error, message: checked.message }, 400);
+    if (checked.kind === "error")
+      return c.json({ error: checked.error, message: checked.message }, 400);
     if (checked.kind === "redirect")
-      return c.json({ kind: "redirect", redirect: checked.redirect } satisfies OAuthRequestDto);
+      return c.json({
+        kind: "redirect",
+        redirect: checked.redirect,
+      } satisfies OAuthRequestDto);
     const { client, request } = checked;
     return c.json({
       kind: "consent",
@@ -377,8 +507,14 @@ export const oauthOwnerRoutes = new Hono<{ Bindings: AppEnv }>()
         name: client.name,
         redirectHost: redirectHost(request.redirectUri),
         redirectUri: request.redirectUri,
-        verifiedBy: client.kind === "metadata" ? new URL(client.clientId).host : null,
-        connectedBefore: await hasActiveGrant(c.env.DB, client.clientId, await currentFingerprint(c.env), Date.now()),
+        verifiedBy:
+          client.kind === "metadata" ? new URL(client.clientId).host : null,
+        connectedBefore: await hasActiveGrant(
+          c.env.DB,
+          client.clientId,
+          await currentFingerprint(c.env),
+          Date.now(),
+        ),
       },
     } satisfies OAuthRequestDto);
   })
@@ -391,20 +527,36 @@ export const oauthOwnerRoutes = new Hono<{ Bindings: AppEnv }>()
   .post("/oauth/decision", async (c) => {
     const body = await jsonObject(c.req);
     const query = body?.query;
-    if (typeof query !== "object" || query === null || Array.isArray(query) || typeof body?.allow !== "boolean") {
-      return c.json({ error: "invalid_request", message: "expected { query, allow }" }, 400);
+    if (
+      typeof query !== "object" ||
+      query === null ||
+      Array.isArray(query) ||
+      typeof body?.allow !== "boolean"
+    ) {
+      return c.json(
+        { error: "invalid_request", message: "expected { query, allow }" },
+        400,
+      );
     }
     const strings = Object.fromEntries(
-      Object.entries(query).filter((e): e is [string, string] => typeof e[1] === "string"),
+      Object.entries(query).filter(
+        (e): e is [string, string] => typeof e[1] === "string",
+      ),
     );
     const now = Date.now();
     const checked = await checkAuthorization(c, strings, now);
-    if (checked.kind === "error") return c.json({ error: checked.error, message: checked.message }, 400);
-    if (checked.kind === "redirect") return c.json({ redirect: checked.redirect });
+    if (checked.kind === "error")
+      return c.json({ error: checked.error, message: checked.message }, 400);
+    if (checked.kind === "redirect")
+      return c.json({ redirect: checked.redirect });
     const { request, client } = checked;
     if (!body.allow) {
       return c.json({
-        redirect: redirectWith(request.redirectUri, { error: "access_denied", state: request.state, iss: issuerOf(c) }),
+        redirect: redirectWith(request.redirectUri, {
+          error: "access_denied",
+          state: request.state,
+          iss: issuerOf(c),
+        }),
       });
     }
     const code = newSecret(CODE_PREFIX);
@@ -416,15 +568,27 @@ export const oauthOwnerRoutes = new Hono<{ Bindings: AppEnv }>()
       redirectUri: request.redirectUri,
       now,
     });
-    return c.json({ redirect: redirectWith(request.redirectUri, { code, state: request.state, iss: issuerOf(c) }) });
+    return c.json({
+      redirect: redirectWith(request.redirectUri, {
+        code,
+        state: request.state,
+        iss: issuerOf(c),
+      }),
+    });
   })
 
-  .get("/oauth/grants", async (c) => c.json(await listGrants(c.env.DB, await currentFingerprint(c.env), Date.now())))
+  .get("/oauth/grants", async (c) =>
+    c.json(
+      await listGrants(c.env.DB, await currentFingerprint(c.env), Date.now()),
+    ),
+  )
 
   .delete("/oauth/grants/:id", async (c) => {
     const id = routeId(c.req.param("id"));
     if (id === null) return c.json({ error: "invalid_id" }, 400);
-    return (await revokeGrant(c.env.DB, id)) ? c.body(null, 204) : c.json({ error: "not_found" }, 404);
+    return (await revokeGrant(c.env.DB, id))
+      ? c.body(null, 204)
+      : c.json({ error: "not_found" }, 404);
   });
 
 /**
@@ -437,14 +601,21 @@ export async function mcpUnauthorized(c: Ctx): Promise<Response | null> {
   const header = c.req.header("authorization") ?? "";
   const match = /^Bearer\s+(\S+)$/i.exec(header);
   const challenge = (error?: string) => {
-    const parts = [`resource_metadata="${resourceMetadataUrl(c)}"`, `scope="${SCOPE}"`];
+    const parts = [
+      `resource_metadata="${resourceMetadataUrl(c)}"`,
+      `scope="${SCOPE}"`,
+    ];
     if (error) parts.push(`error="${error}"`);
     c.header("WWW-Authenticate", `Bearer ${parts.join(", ")}`);
     return c.json({ error: error ?? "unauthorized" }, 401);
   };
   if (!match) return challenge();
   const now = Date.now();
-  const grant = await findAccessToken(c.env.DB, await sha256Hex(match[1]!), now);
+  const grant = await findAccessToken(
+    c.env.DB,
+    await sha256Hex(match[1]!),
+    now,
+  );
   if (!grant) return challenge("invalid_token");
   if (grant.passwordFp !== (await currentFingerprint(c.env))) {
     // The password changed since this app was approved: it is disconnected.
