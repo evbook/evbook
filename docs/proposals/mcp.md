@@ -32,34 +32,35 @@ Constraints, from the rest of EVBook:
 - **Read-only.** No tool changes data or sends anything to a car.
 - **One owner.** EVBook has one password (`APP_PASSWORD`) and no user accounts.
   OAuth here only answers "is this the owner, and did they approve this app".
-- **Off by default.** The whole feature sits behind one flag (§0). An instance
+- **Off by default.** The whole feature sits behind one switch (§0). An instance
   that doesn't turn it on exposes no new endpoint.
 
 ---
 
-## 0. Feature flag: `MCP`
+## 0. Feature switch: the `mcp` setting
 
-A string var like the others in `AppConfig` (`src/platform/env.ts`): `"true"`
-turns the feature on, and anything else, including the default `""`, leaves it
-off. It's set as a Worker var or in `.env`, like `DISABLE_UPDATE_CHECK`.
+A global setting (`settings.mcp_enabled`, migration 0022), off by default, that
+the owner flips in Settings → Features (`mcp` on `PUT /api/v1/settings`). It
+started as a deploy-time `MCP` var; it became a setting so an owner on
+Cloudflare need not redeploy or edit Worker vars to try it.
 
-- **Wiring:** the `AppConfig` field, `wrangler.jsonc` `vars` and
-  `cloudflare.config.ts` (kept in parity), `src/platform/cloudflare/env.ts`,
-  `src/platform/node/config.ts`, `.env.example`, and one helper `isMcpEnabled(env)`
-  in `src/api/mcp/flag.ts`. Nothing else reads the var.
+- **Wiring:** the column, the `mcp` field of `GlobalSettingsDto`, and one helper
+  `isMcpEnabled(env)` in `src/api/mcpGate.ts`, which reads the row on each
+  gated request. The demo refuses the change, as it does telemetry.
 - **When off:** `/mcp`, `/oauth/*`, both `/.well-known/oauth-*` documents and the
   `/api/v1/oauth/*` routes answer 404, exactly as if they didn't exist. One Hono
   middleware on those route groups does this, not a check inside each handler.
-  The migration still runs, so the tables exist either way and turning the flag on
-  needs no deploy step beyond the var.
+  The migrations run either way, so the tables exist and turning it on needs no
+  deploy step.
 - **Turning it off later** keeps the grants in D1 but refuses them at once, since
   every request goes through the 404 first. Turning it back on restores them,
   unless the password changed in between (§3.4). Revoke individual apps in
   Settings first to cut them off for good.
-- **SPA:** `GET /api/v1/session` gains `mcp: boolean`. The "Connected apps" card
-  and the `/oauth/authorize` page render only when it's true. Otherwise the
-  authorize route shows the normal not-found page.
-- **Demo:** the demo's config sets `MCP=true` (§2.2).
+- **SPA:** `GET /api/v1/session` gains `mcp: boolean`, so the
+  `/oauth/authorize` page renders only when it's true; otherwise the authorize
+  route shows the normal not-found page. The "Connected apps" card follows the
+  setting itself.
+- **Demo:** visitors cannot flip it; the demo's seed may store it on (§2.2).
 
 ---
 
@@ -138,7 +139,7 @@ zod input schemas. Every tool is annotated `readOnlyHint: true`.
   defeat parked-car eviction the way polling `/summaries` would.
 - No tool reads documents (`src/api/documents.ts`): uploaded files stay in the
   app.
-- Demo mode (`DEMO=true` and `MCP=true`): `/mcp` needs no token and serves the
+- Demo mode (`DEMO=true`, switch on): `/mcp` needs no token and serves the
   fixture world. `demo.evbook.app/mcp` then works as "try EVBook in Claude"
   without installing anything. The OAuth endpoints answer 404 in demo mode, so
   clients connect without a sign-in.
@@ -298,7 +299,7 @@ a deployed instance, listed in the PR.
 
 ## 5. Delivery: one PR
 
-Everything ships together, behind `MCP` (§0). The flag replaces staging the
+Everything ships together, behind the `mcp` setting (§0). The switch replaces staging the
 work across PRs: the code is on `main` but nothing is reachable until an owner
 turns it on, so there is no half-built auth path to avoid.
 
@@ -306,14 +307,14 @@ The PR contains:
 
 1. **Dependency:** `@modelcontextprotocol/server` (v2, its only dependency is
    zod). Not the v1 `@modelcontextprotocol/sdk`.
-2. **Flag:** the `MCP` var and its wiring (§0).
+2. **Flag:** the `mcp` setting and its wiring (§0).
 3. **Migration** `0021_oauth.sql` (§3.5).
 4. **Server:** `src/api/mcp/` with the transport route (§2.1) and one file per
    tool group (§2.2).
 5. **OAuth:** `src/api/oauth/` with discovery, registration and metadata
    documents, approve, token, and the bearer check (§3); the cron cleanup.
 6. **SPA:** the authorize and consent page, the Connected apps card (§3.6).
-7. **Docs:** `docs/mcp.md` (the user guide: turning on `MCP`, adding EVBook to
+7. **Docs:** `docs/mcp.md` (the user guide: turning it on, adding EVBook to
    each client), `docs/api.md`, and this file marked as built.
 8. **Tests:** §4.
 
@@ -326,11 +327,7 @@ checked by hand and the ones that weren't.
 
 ## Open questions
 
-- Flag or setting. `MCP` is a deploy-time var, which keeps the open
-  registration endpoint absent unless the operator chose it. A Settings toggle
-  would be easier for owners. A Cloudflare owner has to redeploy (or edit the var
-  in the dashboard) to change a var. The var can come first and a toggle can be
-  added later inside it.
+- ~~Flag or setting.~~ Settled 2026-12-03: a setting in Settings → Features (§0).
 - Scopes. One scope (`read`) is enough for read-only tools. Is it worth
   splitting out `location` (addresses, places) so an owner can connect an
   assistant that sees energy and cost but not where they go?

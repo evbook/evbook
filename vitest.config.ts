@@ -93,9 +93,6 @@ export default defineConfig({
           // one-day fixture finishes whenever the runner stalls past it, and
           // "cancel a running import" becomes a race it sometimes loses.
           IMPORT_TICK_DELAY_MS: "3600000",
-          // On, so the suite covers the MCP server and its OAuth; the specs for
-          // the default (off) pass their own env.
-          MCP: "true",
         },
       },
     }),

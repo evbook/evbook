@@ -249,5 +249,11 @@ export const MIGRATIONS: readonly BundledMigration[] = [
       "CREATE INDEX oauth_tokens_grant ON oauth_tokens (grant_id)",
       "CREATE INDEX oauth_tokens_expiry ON oauth_tokens (expires_at)"
     ]
+  },
+  {
+    "name": "0022_mcp_setting.sql",
+    "statements": [
+      "ALTER TABLE settings ADD COLUMN mcp_enabled INTEGER NOT NULL DEFAULT 0"
+    ]
   }
 ];

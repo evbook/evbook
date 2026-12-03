@@ -49,8 +49,6 @@ export interface AppConfig {
   MAP_TILE_URL: string;
   /** Credit for those tiles, plain text; empty = the tile host's name. */
   MAP_TILE_ATTRIBUTION: string;
-  /** "true" turns on the MCP server and the OAuth it signs in with (docs/mcp.md); anything else leaves both off. */
-  MCP: string;
 }
 
 /** Serves the built SPA; the Workers `Fetcher` binding satisfies this shape. */

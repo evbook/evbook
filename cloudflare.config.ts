@@ -151,7 +151,6 @@ export default defineConfig(() => ({
       TELEMETRY_ENDPOINT: bindings.text(""),
       MAP_TILE_URL: bindings.text(""),
       MAP_TILE_ATTRIBUTION: bindings.text(""),
-      MCP: bindings.text(""),
       DEMO: bindings.text(""),
 
       // Secrets (APP_PASSWORD, ENCRYPTION_KEY, optional UPDATE_GITHUB_TOKEN)

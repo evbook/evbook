@@ -1,9 +1,9 @@
 import { SELF, env } from "cloudflare:test";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OAuthGrantDto, OAuthRequestDto, SessionInfo } from "@shared/api-types";
 import { app } from "../app";
 import { toAppEnv } from "../platform/cloudflare/env";
-import { clearTables } from "../../test/db";
+import { clearTables, setMcp } from "../../test/db";
 import { authed, getJson, login } from "../../test/http";
 import {
   REDIRECT,
@@ -21,7 +21,13 @@ import {
 
 /** OAuth 2.1 for the MCP server, through the real app (src/api/oauth.ts). */
 
-beforeEach(() => clearTables("oauth_tokens", "oauth_grants", "oauth_clients"));
+beforeEach(async () => {
+  await clearTables("oauth_tokens", "oauth_grants", "oauth_clients");
+  await setMcp(true);
+});
+
+// The settings row is shared with every other spec file.
+afterAll(() => setMcp(false));
 
 describe("discovery", () => {
   it("describes the MCP resource and this server", async () => {
@@ -434,8 +440,9 @@ describe("client metadata documents", () => {
 });
 
 describe("with MCP off", () => {
-  const off = { ...toAppEnv(env), MCP: "" };
+  const off = toAppEnv(env);
   const demo = { ...toAppEnv(env), DEMO: "true" };
+  beforeEach(() => setMcp(false));
 
   it("answers 404 everywhere OAuth lives", async () => {
     for (const [method, path] of [
@@ -458,7 +465,8 @@ describe("with MCP off", () => {
     expect(((await res.json()) as SessionInfo).mcp).toBeUndefined();
   });
 
-  it("has no OAuth in the demo, where every visitor is signed in", async () => {
+  it("has no OAuth in the demo, where every visitor is signed in, even with MCP on", async () => {
+    await setMcp(true);
     const res = await app.fetch(new Request("https://x/oauth/register", { method: "POST" }), demo);
     expect(res.status).toBe(404);
     const grants = await app.fetch(new Request("https://x/api/v1/oauth/grants"), demo);

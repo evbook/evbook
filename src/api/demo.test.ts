@@ -42,6 +42,8 @@ describe("demo mode", () => {
     ["PUT", "/api/v1/cars/1/settings", { enabled: false }],
     ["PUT", "/api/v1/mqtt", { enabled: true, url: "mqtt://internal:1883" }],
     ["PUT", "/api/v1/settings", { telemetryLevel: "extended" }],
+    ["PUT", "/api/v1/settings", { mcp: true }],
+    ["PUT", "/api/v1/settings", { mcp: false }],
     ["POST", "/api/v1/telemetry/error", { message: "boom" }],
     ["POST", "/api/v1/telemetry/feedback", { message: "hello" }],
     ["POST", "/api/v1/telemetry/survey", { surveyId: "x", status: "dismissed" }],

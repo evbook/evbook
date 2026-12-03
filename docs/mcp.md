@@ -14,17 +14,14 @@ It is **off by default**. The design and the reasons behind it are in
 
 ## Turning it on
 
-Set `MCP=true`:
+In **Settings → Features**, turn on **MCP server for AI assistants**. It takes
+effect at once, with no redeploy or restart. **Settings → Connected apps** then
+shows the URL to give an assistant.
 
-- **Cloudflare:** add `MCP` = `true` as a variable on the Worker (dashboard →
-  Workers → evbook → Settings → Variables), or set it in `wrangler.jsonc` in
-  your fork and deploy.
-- **Node / Docker:** add `MCP=true` to `.env` and restart. Behind a reverse
-  proxy that terminates HTTPS, also set `TRUST_PROXY=true`, so EVBook knows the
-  client reached it over `https` ([vps.md](./vps.md)). Without it, it would
-  name itself `http://…` to the assistant, and most assistants refuse that.
-
-Then **Settings → Connected apps** shows the URL to give an assistant.
+On Node / Docker behind a reverse proxy that terminates HTTPS, also set
+`TRUST_PROXY=true`, so EVBook knows the client reached it over `https`
+([vps.md](./vps.md)). Without it, it would name itself `http://…` to the
+assistant, and most assistants refuse that.
 
 The hosted assistants (claude.ai, ChatGPT, the mobile apps) reach your EVBook
 from the internet, so it needs a public HTTPS address. An instance that is only
@@ -88,7 +85,7 @@ Nothing can be changed through MCP, and no tool talks to the car:
   once and has to be approved again to come back.
 - **Every app:** change `APP_PASSWORD`. Every connection was approved under the
   old password and stops working, the same way every browser is signed out.
-- **The whole feature:** remove `MCP` (or set it to anything but `true`). Every
+- **The whole feature:** turn the switch in Settings → Features off. Every
   MCP and OAuth address then answers 404. Connected apps are kept and work
   again if you turn it back on, unless the password changed in between.
 
@@ -96,9 +93,10 @@ An app that is not used for 60 days is disconnected by itself.
 
 ## The demo
 
-On a demo instance (`DEMO=true`) with `MCP=true`, `/mcp` needs no sign-in and
-serves the demo's made-up data, so anyone can try it. The OAuth pages do not
-exist there.
+A demo instance (`DEMO=true`) has no owner, so its visitors cannot flip the
+switch. If its database has it on (`mcp_enabled = 1` in `settings`), `/mcp`
+needs no sign-in and serves the demo's made-up data, so anyone can try it. The
+OAuth pages do not exist there.
 
 ## How it works
 

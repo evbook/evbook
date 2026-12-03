@@ -329,7 +329,7 @@ official Fleet API are not included. The [JSON API](./docs/api.md) is the other
 integration surface.
 
 **Can I ask an AI assistant about my car?**
-Yes, if you turn it on: with `MCP=true`, EVBook is an MCP server that Claude,
+Yes, if you turn it on in Settings → Features: EVBook is then an MCP server that Claude,
 ChatGPT, Cursor and other assistants can connect to after you sign in and
 approve them. They can read drives, charges, trips and statistics, never GPS
 tracks, and can change nothing ([docs/mcp.md](./docs/mcp.md)).

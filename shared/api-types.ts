@@ -32,8 +32,8 @@ export interface SessionInfo {
   /** What the first-run screen needs to say; present only while `setupRequired`. */
   setup?: SetupInfo;
   /**
-   * Whether the MCP server and its OAuth are on (`MCP=true`, docs/mcp.md): the
-   * consent page and the Connected apps card exist only then.
+   * Whether the MCP server and its OAuth are on (the `mcp` setting, docs/mcp.md):
+   * the consent page exists only then.
    */
   mcp?: boolean;
 }
@@ -535,6 +535,11 @@ export interface GlobalSettingsDto {
    * up) or the bucket below. Existing documents stay where they were uploaded.
    */
   documentStorage: DocumentStorage;
+  /**
+   * Whether the MCP server and its OAuth are on (docs/mcp.md). Off by default;
+   * while off, every MCP and OAuth address answers 404.
+   */
+  mcp: boolean;
   /** Read-only: the bucket this deployment has, or null (R2 not enabled on Cloudflare). */
   documentBucket: DocumentBucketKind | null;
 }

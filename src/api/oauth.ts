@@ -46,7 +46,7 @@ import { routeId } from "./query";
  * consent page (app/pages/OAuthAuthorize.tsx) is what makes it a grant. The
  * rules are in src/core/oauth.ts, the storage in src/db/oauth.ts, and the
  * whole flow in docs/mcp.md. Every route here sits behind `requireOAuth`
- * (src/app.ts), so with `MCP` off none of them exists.
+ * (src/app.ts), so with the `mcp` setting off none of them exists.
  */
 
 type Ctx = Context<{ Bindings: AppEnv }>;

@@ -8,6 +8,11 @@ import { env, runInDurableObject } from "cloudflare:test";
  */
 
 /** Deletes every row from the given tables, children before parents. */
+/** Flips the owner's MCP switch (the `mcp` setting, src/api/mcpGate.ts). */
+export async function setMcp(on: boolean): Promise<void> {
+  await env.DB.prepare("UPDATE settings SET mcp_enabled = ? WHERE id = 1").bind(on ? 1 : 0).run();
+}
+
 export async function clearTables(...tables: string[]): Promise<void> {
   for (const table of tables) {
     await env.DB.prepare(`DELETE FROM ${table}`).run();
@@ -54,7 +59,7 @@ export async function resetCar(carId: number): Promise<void> {
   await clearVehicleDO(carId);
   await clearTables("charging_processes", "positions", "drives", "states", "cars");
   await env.DB.prepare(
-    "UPDATE settings SET unit_of_length='km', unit_of_temperature='C', preferred_range='rated', timezone='UTC', timezone_chosen=0, document_storage='database' WHERE id=1",
+    "UPDATE settings SET unit_of_length='km', unit_of_temperature='C', preferred_range='rated', timezone='UTC', timezone_chosen=0, document_storage='database', mcp_enabled=0 WHERE id=1",
   ).run();
   const now = Date.now();
   await env.DB.prepare(

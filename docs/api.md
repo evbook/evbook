@@ -249,7 +249,8 @@ the raw request body with the metadata in query parameters.
 
 ## MCP and OAuth
 
-Only with `MCP=true` ([mcp.md](./mcp.md)); otherwise every path here answers
+Only while the MCP switch is on (`mcp: true` on `PUT /api/v1/settings`,
+[mcp.md](./mcp.md)); otherwise every path here answers
 `404`. None of them takes the session cookie except the `/api/v1/oauth/*`
 routes the consent page and Settings use, and an access token is accepted by
 `/mcp` alone.
