@@ -56,9 +56,11 @@ export function PeerFigures<K extends string>({
     <Table label="This one against the others' average">
       <TableHeader>
         <TableRow>
-          <TableHead className="first:pl-0">Figure</TableHead>
-          <TableHead className="text-right">{thisLabel}</TableHead>
-          <TableHead className="text-right">Average</TableHead>
+          {/* On a phone the figure's name and the average fold into this one's cell: two
+              columns, so the difference has the room to be read. */}
+          <TableHead className="hidden sm:table-cell first:pl-0">Figure</TableHead>
+          <TableHead className="pl-0 sm:pl-3 sm:text-right">{thisLabel}</TableHead>
+          <TableHead className="hidden text-right sm:table-cell">Average</TableHead>
           <TableHead>Difference</TableHead>
           <TableHead className="hidden md:table-cell last:pr-0">
             <span className="sr-only">Where it falls between the lowest and the highest</span>
@@ -79,17 +81,23 @@ export function PeerFigures<K extends string>({
           const rank = standing(figure, spec);
           return (
             <TableRow key={spec.key} className="hover:bg-transparent">
-              <TableCell className="text-muted-foreground first:pl-0">{spec.label}</TableCell>
-              <TableCell className="text-right font-medium tabular-nums">
+              <TableCell className="hidden text-muted-foreground sm:table-cell first:pl-0">{spec.label}</TableCell>
+              <TableCell className="pl-0 font-medium tabular-nums sm:pl-3 sm:text-right">
+                <span className="block text-xs font-normal text-muted-foreground sm:hidden">{spec.label}</span>
                 {figure.value != null ? spec.format(figure.value) : "–"}
+                {figure.average != null && (
+                  <span className="block text-xs font-normal text-muted-foreground sm:hidden">
+                    avg {spec.format(figure.average)}
+                  </span>
+                )}
               </TableCell>
-              <TableCell className="text-right tabular-nums text-muted-foreground">
+              <TableCell className="hidden text-right tabular-nums text-muted-foreground sm:table-cell">
                 {figure.average != null ? spec.format(figure.average) : "–"}
               </TableCell>
-              <TableCell>
+              <TableCell className="whitespace-normal">
                 {gapText != null ? (
                   <span
-                    className="inline-flex items-center gap-1.5 tabular-nums"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums"
                     title={
                       call === "better"
                         ? "Better than the average"
