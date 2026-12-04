@@ -28,6 +28,7 @@ The numbered screenshots line up with the numbered steps in `story.md`.
 | Driving | [Compare a drive with the others on its route](03-driving/05-compare-a-commute/story.md) | same-route averages, differences and ranks, the route's drives on request |
 | Charging | [Review charging sessions and what they cost](04-charging/01-browse-charging-sessions/story.md) | AC/DC filter, energy and cost totals, sorting |
 | Charging | [Inspect a fast charge and correct its price](04-charging/02-inspect-and-price-a-charge/story.md) | DC taper curve, cost override (write) |
+| Charging | [Compare a charge with the others at its place](04-charging/03-compare-a-home-charge/story.md) | same-place averages, differences and ranks, the place's sessions on request |
 | Analytics | [See what driving costs per month](05-analytics/01-usage-and-cost/story.md) | day/week/month/year grouping, AC vs DC, top locations |
 | Analytics | [Check whether the battery is degrading](05-analytics/02-battery-health/story.md) | capacity trend, degradation, idle loss, updates |
 | Analytics | [See whether the car is sleeping, and how charged it sat](05-analytics/03-history/story.md) | state band, asleep vs awake shares, charge-level history, window switching |
