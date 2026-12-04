@@ -1,6 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import { durationRangeText } from "./format";
-import { consumption, consumptionValue, DEFAULT_UNITS, duration, hours, since, type Units } from "./units";
+import {
+  consumption,
+  consumptionValue,
+  DEFAULT_UNITS,
+  duration,
+  hours,
+  since,
+  temperatureDifference,
+  type Units,
+} from "./units";
 
 /**
  * The consumption pair, which is the one conversion in here with a history: four
@@ -104,5 +113,13 @@ describe("duration", () => {
     expect(since(1_000_000 - 4_500_000, 1_000_000)).toBe("1 h 15 min");
     expect(hours(1.25)).toBe("1 h 15 min");
     expect(hours(null)).toBe("–");
+  });
+});
+
+describe("temperatureDifference", () => {
+  it("scales a gap into Fahrenheit without adding the offset", () => {
+    expect(temperatureDifference(5, KM)).toContain("5.0 °C");
+    expect(temperatureDifference(5, { ...KM, unitOfTemperature: "F" })).toContain("9.0 °F");
+    expect(temperatureDifference(0, { ...KM, unitOfTemperature: "F" })).toContain("0.0 °F");
   });
 });

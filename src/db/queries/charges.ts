@@ -8,9 +8,13 @@ import type {
   CostDetailDto,
   CostSource,
   PreferredRange,
+  SamePlaceChargesDto,
+  SamePlaceDto,
+  SamePlaceFigure,
 } from "@shared/api-types";
 import { oneLine, placeRegion, placeSpot } from "./address";
 import { rangeColumns } from "./clauses";
+import { compareFigures, placeMatch, positionInBox, type Box, type PeerMetric } from "./peers";
 import { uncertainty, uncertaintyColumns, type UncertaintyRow } from "./uncertainty";
 import type { SqlDatabase } from "../../platform/ports";
 
@@ -36,6 +40,13 @@ export interface ChargeQuery {
   maxDurationMin?: number;
   minCostCents?: number;
   maxCostCents?: number;
+  /**
+   * Only sessions where the car stood inside this box — the same-place
+   * comparison's stand-in for a geo-fence. Not offered over HTTP.
+   */
+  near?: Box;
+  /** Leave this session out: the one the others are being compared with. */
+  excludeId?: number;
 }
 
 export interface ChargeFilters extends ChargeQuery {
@@ -207,6 +218,12 @@ function buildWhere(filters: ChargeQuery): { sql: string; params: (string | numb
   if (filters.currentType === "ac") clauses.push(`NOT ${DC_SESSION}`);
   if (filters.recorded === "live") clauses.push("cp.reconstructed = 0");
   if (filters.recorded === "reconstructed") clauses.push("cp.reconstructed = 1");
+  if (filters.near) {
+    const near = positionInBox("cp.position_id", filters.near);
+    clauses.push(near.sql);
+    params.push(...near.params);
+  }
+  add("cp.id <> ?", filters.excludeId);
 
   return { sql: clauses.join(" AND "), params };
 }
@@ -241,7 +258,8 @@ function toDto(row: ChargeRow): ChargeDto {
   };
 }
 
-export async function listCharges(db: SqlDatabase, filters: ChargeFilters): Promise<ChargeListDto> {
+/** One page of the sessions the filters pick, as the list shows them. */
+async function selectCharges(db: SqlDatabase, filters: ChargeFilters): Promise<ChargeDto[]> {
   const { start, end } = rangeColumns(filters.preferredRange, "cp");
   const where = buildWhere(filters);
 
@@ -270,6 +288,12 @@ export async function listCharges(db: SqlDatabase, filters: ChargeFilters): Prom
     )
     .bind(...where.params, filters.limit, filters.offset)
     .all<ChargeRow>();
+  return rows.results.map(toDto);
+}
+
+export async function listCharges(db: SqlDatabase, filters: ChargeFilters): Promise<ChargeListDto> {
+  const where = buildWhere(filters);
+  const charges = await selectCharges(db, filters);
 
   const totals = await db
     .prepare(
@@ -321,7 +345,7 @@ export async function listCharges(db: SqlDatabase, filters: ChargeFilters): Prom
     }>();
 
   return {
-    charges: rows.results.map(toDto),
+    charges,
     totals: {
       count: totals?.count ?? 0,
       energyAddedKwh: totals?.added ?? null,
@@ -567,4 +591,115 @@ export async function getCharge(
       batteryTempMax: s.battery_temp_max,
     })),
   };
+}
+
+/**
+ * The filters that pick the car's sessions at the same place as this one, and
+ * how the place was matched. Null when there is no such session; `match: null`
+ * when it has neither a geo-fence nor a position to match by.
+ */
+async function samePlaceQuery(
+  db: SqlDatabase,
+  id: number,
+  preferredRange: PreferredRange,
+): Promise<{ filters: ChargeFilters; match: NonNullable<SamePlaceDto["match"]> } | { match: null } | null> {
+  const row = await db
+    .prepare(
+      `SELECT cp.car_id, cp.geofence_id, p.latitude, p.longitude
+       FROM charging_processes cp LEFT JOIN positions p ON p.id = cp.position_id
+       WHERE cp.id = ?`,
+    )
+    .bind(id)
+    .first<{ car_id: number; geofence_id: number | null; latitude: number | null; longitude: number | null }>();
+  if (!row) return null;
+  const place = placeMatch(row.geofence_id, row.latitude, row.longitude);
+  if (!place) return { match: null };
+  return {
+    match: place.match,
+    filters: {
+      carId: row.car_id,
+      geofenceId: place.geofenceId,
+      near: place.box,
+      // A charge nobody saw has a rise in charge and no energy, time or power.
+      recorded: "live",
+      sort: "date",
+      dir: "desc",
+      limit: 50,
+      offset: 0,
+      preferredRange,
+    },
+  };
+}
+
+/** What a session is held up against the others by: its figures, each defined once for both. */
+function samePlaceMetrics(): PeerMetric<SamePlaceFigure>[] {
+  const energy = `(${SESSION_ENERGY_KWH})`;
+  const timed = `cp.duration_min > 0 AND ${energy} IS NOT NULL`;
+  // The bill's own kWh where the owner gave one, as on the detail page.
+  const billed = `COALESCE(CASE WHEN cp.cost_source = 'manual' THEN NULLIF(cp.cost_billed_kwh, 0) END, ${energy})`;
+  const priced = `cp.cost_cents IS NOT NULL AND ${billed} > 0`;
+  return [
+    { key: "energyKwh", row: energy },
+    { key: "durationMin", row: "cp.duration_min" },
+    {
+      // Energy over plugged-in time, what the circuit delivered on average.
+      key: "avgPowerKw",
+      row: `CASE WHEN ${timed} THEN ${energy} * 60.0 / cp.duration_min END`,
+      average: `SUM(CASE WHEN ${timed} THEN ${energy} END) * 60.0 / SUM(CASE WHEN ${timed} THEN cp.duration_min END)`,
+    },
+    { key: "costCents", row: "cp.cost_cents" },
+    {
+      key: "costPerKwhCents",
+      row: `CASE WHEN ${priced} THEN cp.cost_cents * 1.0 / ${billed} END`,
+      // Only priced sessions under the line, so an unpriced one does not read as free.
+      average: `SUM(CASE WHEN ${priced} THEN cp.cost_cents END) * 1.0 / SUM(CASE WHEN ${priced} THEN ${billed} END)`,
+    },
+    { key: "batteryAddedPct", row: "(cp.end_battery_level - cp.start_battery_level)" },
+    { key: "outsideTempAvg", row: "cp.outside_temp_avg" },
+  ];
+}
+
+/** This session against the car's other sessions at the same place. Null when it does not exist. */
+export async function samePlace(
+  db: SqlDatabase,
+  id: number,
+  preferredRange: PreferredRange,
+): Promise<SamePlaceDto | null> {
+  const query = await samePlaceQuery(db, id, preferredRange);
+  if (!query || !query.match) return query;
+  const summary = await compareFigures(db, {
+    from: `charging_processes cp ${JOINS}`,
+    idColumn: "cp.id",
+    dateColumn: "cp.start_date_at",
+    id,
+    where: buildWhere({ ...query.filters, excludeId: id }),
+    metrics: samePlaceMetrics(),
+  });
+  return { match: query.match, ...summary };
+}
+
+/**
+ * The sessions at the same place themselves, this one among them, newest
+ * first. Null when the session does not exist; empty when the place cannot be
+ * matched.
+ */
+export async function samePlaceCharges(
+  db: SqlDatabase,
+  id: number,
+  preferredRange: PreferredRange,
+  limit: number,
+): Promise<SamePlaceChargesDto | null> {
+  const query = await samePlaceQuery(db, id, preferredRange);
+  if (!query) return null;
+  if (!query.match) return { charges: [], total: 0, limit };
+  const filters = { ...query.filters, limit };
+  const where = buildWhere(filters);
+  const [charges, counted] = await Promise.all([
+    selectCharges(db, filters),
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM charging_processes cp ${JOINS} WHERE ${where.sql}`)
+      .bind(...where.params)
+      .first<{ n: number }>(),
+  ]);
+  return { charges, total: counted?.n ?? 0, limit };
 }

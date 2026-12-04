@@ -82,11 +82,27 @@ a page on a sibling subdomain cannot use the session cookie. Scripts and
 | `GET /api/v1/drives/route` | Combined route for the filtered drives |
 | `GET /api/v1/drives/density` | Each filtered drive's track as an encoded polyline (five decimals), for a density map |
 | `GET /api/v1/drives/:id`, `/api/v1/drives/:id/gpx` | One drive; its track as GPX |
+| `GET /api/v1/drives/:id/same-route` | The drive's figures beside the average of the car's other drives from the same start to the same destination (see [Same route, same place](#same-route-same-place)) |
+| `GET /api/v1/drives/:id/same-route/drives?limit=` | Those drives, this one included, newest first; at most 50 |
 | `GET /api/v1/charges` | Filterable, sortable list with totals |
 | `GET /api/v1/charges/map` | Charging locations for the filtered sessions |
 | `GET /api/v1/charges/:id`, `/api/v1/charges/:id/csv` | One session; its samples as CSV |
+| `GET /api/v1/charges/:id/same-place` | The session's figures beside the average of the car's other sessions at the same place |
+| `GET /api/v1/charges/:id/same-place/charges?limit=` | Those sessions, this one included, newest first; at most 50 |
 | `PUT /api/v1/charges/:id/cost` | Set a session's cost by hand, or clear it (see [Costs](#costs)) |
 | `GET /api/v1/trips` | Drives grouped into journeys, with their stops |
+
+### Same route, same place
+
+A drive's two ends, and a charge's place, are matched by the geo-fence they
+were in, or else by being within 250 m of where the car stood. Drives match in
+the same direction only, and only the same car's events count. Reconstructed
+events are left out of both the averages and the list: they have little to
+compare. Each figure (`PeerFigureDto`) carries this event's own value, the
+others' average (for a rate such as consumption or price per kWh, the total of
+one side over the total of the other), their lowest and highest, how many have
+the figure, and how many lie below and above this one. `match` is null when
+there is nothing to match by: an end with neither a geo-fence nor a position.
 
 ## Statistics
 

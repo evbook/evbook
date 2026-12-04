@@ -8,8 +8,11 @@ import {
   getDrive,
   getDriveTrack,
   listDrives,
+  sameRoute,
+  sameRouteDrives,
   type DriveFilters,
 } from "../db/queries/drives";
+import { PEER_LIST_LIMIT } from "../db/queries/peers";
 import { readGlobalSettings } from "./settings";
 import type { SqlDatabase } from "../platform/ports";
 
@@ -31,6 +34,11 @@ const Filters = z.object({
   dir: z.enum(["asc", "desc"]).default("desc"),
   limit: queryNumber(z.number().int().min(1).max(200)).default(50),
   offset: queryNumber(z.number().int().min(0)).default(0),
+});
+
+/** How many of the same route's drives the comparison table asks for. */
+const PeerList = z.object({
+  limit: queryNumber(z.number().int().min(1).max(PEER_LIST_LIMIT)).default(PEER_LIST_LIMIT),
 });
 
 function escapeXml(value: string): string {
@@ -77,6 +85,29 @@ export const driveRoutes = new Hono<{ Bindings: AppEnv }>()
     const settings = await readGlobalSettings(c.env.DB);
     const drive = await getDrive(c.env.DB, id, settings.preferredRange);
     return drive ? c.json(drive) : c.json({ error: "not_found" }, 404);
+  })
+
+  /**
+   * This drive against the car's other drives from the same start to the same
+   * destination: its figures beside their averages. The drives themselves are
+   * a separate request, made only when the page's table is opened.
+   */
+  .get("/drives/:id/same-route", async (c) => {
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
+    const settings = await readGlobalSettings(c.env.DB);
+    const result = await sameRoute(c.env.DB, id, settings.preferredRange);
+    return result ? c.json(result) : c.json({ error: "not_found" }, 404);
+  })
+
+  .get("/drives/:id/same-route/drives", async (c) => {
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
+    const parsed = PeerList.safeParse(c.req.query());
+    if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
+    const settings = await readGlobalSettings(c.env.DB);
+    const result = await sameRouteDrives(c.env.DB, id, settings.preferredRange, parsed.data.limit);
+    return result ? c.json(result) : c.json({ error: "not_found" }, 404);
   })
 
   .get("/drives/:id/gpx", async (c) => {

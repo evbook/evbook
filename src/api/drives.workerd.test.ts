@@ -1,6 +1,13 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { DriveDetailDto, DriveListDto, DrivesDensityDto, DrivesRouteDto } from "@shared/api-types";
+import type {
+  DriveDetailDto,
+  DriveListDto,
+  DrivesDensityDto,
+  DrivesRouteDto,
+  SameRouteDrivesDto,
+  SameRouteDto,
+} from "@shared/api-types";
 import { decodePolyline } from "@shared/polyline";
 import { authed, getJson, login } from "../../test/http";
 import { resetLoggedCar, seedComparableCharge, seedComparableDrive, seedDrive, seedGeofence } from "../../test/seed";
@@ -643,5 +650,29 @@ describe("place labels", () => {
     const body = await getJson<DriveListDto>(cookie, "/api/v1/drives");
     expect(body.drives[0]!.startLabel).toBe("Home");
     expect(body.drives[0]!.startRegion).toBeNull();
+  });
+});
+
+describe("same-route API", () => {
+  beforeEach(resetDetailCar);
+
+  it("compares a drive with the others on its route, and lists them only when asked", async () => {
+    const cookie = await login();
+    const older = await seedDrive(DETAIL_CAR, { startAt: T0 });
+    const current = await seedDrive(DETAIL_CAR, { startAt: T0 + DAY });
+
+    const summary = await getJson<SameRouteDto>(cookie, `/api/v1/drives/${current}/same-route`);
+    expect(summary.match).not.toBeNull();
+    if (!summary.match) return;
+    expect(summary.count).toBe(1);
+    expect(summary.figures.distanceKm).toMatchObject({ value: 20, average: 20, count: 1, below: 0 });
+
+    const list = await getJson<SameRouteDrivesDto>(cookie, `/api/v1/drives/${current}/same-route/drives?limit=1`);
+    expect(list.drives.map((d) => d.id)).toEqual([current]);
+    expect(list).toMatchObject({ total: 2, limit: 1 });
+    expect(older).toBeLessThan(current);
+
+    expect((await authed(cookie, "/api/v1/drives/999999/same-route")).status).toBe(404);
+    expect((await authed(cookie, `/api/v1/drives/${current}/same-route/drives?limit=500`)).status).toBe(400);
   });
 });

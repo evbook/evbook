@@ -54,6 +54,15 @@ export function temperature(celsius: number | null | undefined, units: Units): s
   return `${fmt(value, 1)} °${units.unitOfTemperature}`;
 }
 
+/**
+ * How far apart two temperatures are. Scaled into Fahrenheit without the
+ * offset: two readings 0 °C apart are 0 °F apart, not 32.
+ */
+export function temperatureDifference(celsius: number, units: Units): string {
+  const value = units.unitOfTemperature === "F" ? (celsius * 9) / 5 : celsius;
+  return `${fmt(value, 1)} °${units.unitOfTemperature}`;
+}
+
 const PSI_PER_BAR = 14.503773773;
 
 export function pressure(bar: number | null | undefined, units: Units, digits = 1): string {

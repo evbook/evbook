@@ -1,6 +1,12 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { ChargeDetailDto, ChargeListDto, ChargeMapDto } from "@shared/api-types";
+import type {
+  ChargeDetailDto,
+  ChargeListDto,
+  ChargeMapDto,
+  SamePlaceChargesDto,
+  SamePlaceDto,
+} from "@shared/api-types";
 import { authed, getJson, login } from "../../test/http";
 import { resetLoggedCar, seedCharge, seedComparableCharge, seedGeofence } from "../../test/seed";
 
@@ -482,5 +488,27 @@ describe("charge map", () => {
   it("rejects an invalid filter", async () => {
     const cookie = await login();
     expect((await authed(cookie, "/api/v1/charges/map?currentType=magic")).status).toBe(400);
+  });
+});
+
+describe("same-place API", () => {
+  beforeEach(() => resetLoggedCar(DETAIL_CAR, { efficiency: 0.15, insertedAt: T0 }));
+
+  it("compares a session with the others where it happened, and lists them only when asked", async () => {
+    const cookie = await login();
+    await seedCharge(DETAIL_CAR, { startAt: T0, energy: 20 });
+    const current = await seedCharge(DETAIL_CAR, { startAt: T0 + DAY, energy: 10 });
+    await seedCharge(DETAIL_CAR, { startAt: T0 + 2 * DAY, lat: 48.1, lng: 11.5 });
+
+    const summary = await getJson<SamePlaceDto>(cookie, `/api/v1/charges/${current}/same-place`);
+    expect(summary.match).toEqual({ kind: "nearby", radiusM: 250 });
+    if (!summary.match) return;
+    expect(summary.count).toBe(1);
+    expect(summary.figures.energyKwh).toMatchObject({ value: 11, average: 21, count: 1, below: 0 });
+
+    const list = await getJson<SamePlaceChargesDto>(cookie, `/api/v1/charges/${current}/same-place/charges`);
+    expect(list.charges).toHaveLength(2);
+    expect(list).toMatchObject({ total: 2, limit: 50 });
+    expect((await authed(cookie, "/api/v1/charges/999999/same-place/charges")).status).toBe(404);
   });
 });
