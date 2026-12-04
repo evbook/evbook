@@ -70,13 +70,16 @@ const RANKED_PLACES = 3;
 /**
  * Where this figure ranks among all of them, itself included, counted from
  * whichever end it is nearer: "shortest of 12", "3rd fastest of 40". Ties
- * share the better place, so two equal shortest drives are both "shortest".
- * Further from both ends than a podium, it is the share of the others on the
- * nearer side: "above 64% of the others". Null with fewer than three to rank,
- * where the average already says it all.
+ * share the better place and say so: two equal shortest drives are both
+ * "joint shortest". Further from both ends than a podium, it is the share of
+ * the others on the nearer side: "above 64% of the others". Null with fewer
+ * than three to rank, where the average already says it all, and when it
+ * equals every one of the others, where it ranks nowhere.
  */
 export function standing(figure: PeerFigureDto, words: { low: string; high: string }): string | null {
   if (figure.below == null || figure.above == null || figure.count < 2) return null;
+  const ties = figure.count - figure.below - figure.above;
+  if (ties === figure.count) return null;
   const total = figure.count + 1;
   const fromLow = figure.below + 1;
   const fromHigh = figure.above + 1;
@@ -87,7 +90,7 @@ export function standing(figure: PeerFigureDto, words: { low: string; high: stri
     const share = Math.round(((nearLow ? figure.above : figure.below) / figure.count) * 100);
     return `${nearLow ? "below" : "above"} ${share}% of the others`;
   }
-  return `${place === 1 ? "" : `${ordinal(place)} `}${word} of ${total}`;
+  return `${ties > 0 ? "joint " : ""}${place === 1 ? "" : `${ordinal(place)} `}${word} of ${total}`;
 }
 
 /**

@@ -83,12 +83,14 @@ describe("standing", () => {
     expect(standing(figure({ count: 100, below: 10, above: 90 }), words)).toBe("below 90% of the others");
   });
 
-  it("lets ties share the better place", () => {
-    // Equal to all three others: neither below nor above any of them.
-    expect(standing(figure({ count: 3, below: 0, above: 0 }), words)).toBe("shortest of 4");
+  it("lets ties share the better place, and says they do", () => {
+    // Equal to one of the five others, and below the other four.
+    expect(standing(figure({ count: 5, below: 0, above: 4 }), words)).toBe("joint shortest of 6");
+    expect(standing(figure({ count: 5, below: 1, above: 3 }), words)).toBe("joint 2nd shortest of 6");
   });
 
-  it("says nothing with too few to rank or no figure of its own", () => {
+  it("says nothing with too few to rank, no figure of its own, or equal to all the others", () => {
+    expect(standing(figure({ count: 48, below: 0, above: 0 }), words)).toBeNull();
     expect(standing(figure({ count: 1, below: 0, above: 1 }), words)).toBeNull();
     expect(standing(figure({ value: null, below: null, above: null }), words)).toBeNull();
   });
