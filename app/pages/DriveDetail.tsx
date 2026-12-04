@@ -27,6 +27,7 @@ import {
   type ChartHighlightHandle,
   type Series,
 } from "@/components/SeriesChart";
+import { SameRoute } from "@/components/SameRoute";
 import { StatTiles } from "@/components/StatTiles";
 import { Segmented } from "@/components/ui/segmented";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -468,6 +469,8 @@ export function DriveDetailPage() {
           </CardContent>
         </Card>
       )}
+
+      <SameRoute key={d.id} driveId={d.id} />
     </div>
   );
 }

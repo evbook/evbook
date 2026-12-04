@@ -24,6 +24,7 @@ import {
 import { cn } from "@/lib/utils";
 import { CarMap } from "@/components/CarMap";
 import { CHART_COLORS, SeriesChart, type Series } from "@/components/SeriesChart";
+import { SamePlace } from "@/components/SamePlace";
 import { StatTiles } from "@/components/StatTiles";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -568,6 +569,8 @@ export function ChargeDetailPage() {
         )}
         <CostEditor key={c.id} charge={c} currency={units.currency} />
       </div>
+
+      <SamePlace key={c.id} chargeId={c.id} />
     </div>
   );
 }

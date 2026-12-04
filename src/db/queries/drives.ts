@@ -7,11 +7,20 @@ import type {
   DrivesDensityDto,
   DrivesRouteDto,
   PreferredRange,
+  SameRouteDrivesDto,
+  SameRouteDto,
+  SameRouteFigure,
 } from "@shared/api-types";
 import { encodePolyline, type LatLng } from "@shared/polyline";
-import { consumptionPer100km, consumptionSql, METERED_DISTANCE } from "../../core/derive/consumption";
+import {
+  consumptionPer100km,
+  consumptionSql,
+  METERED_DISTANCE,
+  MIN_CONSUMPTION_DISTANCE_KM,
+} from "../../core/derive/consumption";
 import { placeRegion, placeSpot } from "./address";
 import { rangeColumns } from "./clauses";
+import { compareFigures, placeMatch, positionInBox, type Box, type PeerMetric } from "./peers";
 import { uncertainty, uncertaintyColumns, type UncertaintyRow } from "./uncertainty";
 import type { SqlDatabase } from "../../platform/ports";
 
@@ -36,6 +45,15 @@ export interface DriveFilters {
   search?: string;
   /** Only drives the car was seen making, or only the ones reconstructed after the fact. */
   recorded?: "live" | "reconstructed";
+  /**
+   * Only drives whose first (last) position lies in this box — the same-route
+   * comparison's stand-in for "started (ended) here" outside a geo-fence. Not
+   * offered over HTTP, where the list filters on geo-fences alone.
+   */
+  startNear?: Box;
+  endNear?: Box;
+  /** Leave this drive out: the one the others are being compared with. */
+  excludeId?: number;
   sort: DriveSort;
   dir: "asc" | "desc";
   limit: number;
@@ -167,6 +185,16 @@ function buildWhere(filters: DriveFilters): { sql: string; params: (string | num
   }
   if (filters.recorded === "live") clauses.push("d.reconstructed = 0");
   if (filters.recorded === "reconstructed") clauses.push("d.reconstructed = 1");
+  for (const [column, box] of [
+    ["d.start_position_id", filters.startNear],
+    ["d.end_position_id", filters.endNear],
+  ] as const) {
+    if (!box) continue;
+    const near = positionInBox(column, box);
+    clauses.push(near.sql);
+    params.push(...near.params);
+  }
+  add("d.id <> ?", filters.excludeId);
   return { sql: clauses.join(" AND "), params };
 }
 
@@ -204,10 +232,10 @@ function toDto(row: DriveRow): DriveDto {
   };
 }
 
-export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promise<DriveListDto> {
+/** One page of the drives the filters pick, as the list shows them. */
+async function selectDrives(db: SqlDatabase, filters: DriveFilters): Promise<DriveDto[]> {
   const { start, end } = rangeColumns(filters.preferredRange, "d");
   const where = buildWhere(filters);
-
   const rows = await db
     .prepare(
       `SELECT d.id, d.car_id, d.start_date_at, d.end_date_at, d.distance, d.duration_min,
@@ -227,6 +255,12 @@ export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promis
     )
     .bind(...where.params, filters.limit, filters.offset)
     .all<DriveRow>();
+  return rows.results.map(toDto);
+}
+
+export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promise<DriveListDto> {
+  const where = buildWhere(filters);
+  const drives = await selectDrives(db, filters);
 
   const totals = await db
     .prepare(
@@ -273,7 +307,7 @@ export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promis
   const energyKwh = totals?.energy_kwh ?? null;
 
   return {
-    drives: rows.results.map(toDto),
+    drives,
     totals: {
       count: totals?.count ?? 0,
       distanceKm,
@@ -564,4 +598,129 @@ export async function getDriveTrack(
     startAt: drive.start_date_at,
     points: rows.results.map((r) => ({ at: r.date_at, lat: r.latitude, lon: r.longitude, elevation: r.elevation })),
   };
+}
+
+/**
+ * The filters that pick the car's drives along the same route as this one, in
+ * the same direction, plus how each end was matched. Null when there is no
+ * such drive; `match: null` when an end has nothing to match by.
+ */
+async function sameRouteQuery(
+  db: SqlDatabase,
+  id: number,
+  preferredRange: PreferredRange,
+): Promise<{ filters: DriveFilters; match: NonNullable<SameRouteDto["match"]> } | { match: null } | null> {
+  const row = await db
+    .prepare(
+      `SELECT d.car_id, d.start_geofence_id, d.end_geofence_id,
+              sp.latitude AS start_lat, sp.longitude AS start_lon, ep.latitude AS end_lat, ep.longitude AS end_lon
+       FROM drives d
+       LEFT JOIN positions sp ON sp.id = d.start_position_id
+       LEFT JOIN positions ep ON ep.id = d.end_position_id
+       WHERE d.id = ?`,
+    )
+    .bind(id)
+    .first<{
+      car_id: number;
+      start_geofence_id: number | null;
+      end_geofence_id: number | null;
+      start_lat: number | null;
+      start_lon: number | null;
+      end_lat: number | null;
+      end_lon: number | null;
+    }>();
+  if (!row) return null;
+  const start = placeMatch(row.start_geofence_id, row.start_lat, row.start_lon);
+  const end = placeMatch(row.end_geofence_id, row.end_lat, row.end_lon);
+  if (!start || !end) return { match: null };
+  return {
+    match: { start: start.match, end: end.match },
+    filters: {
+      carId: row.car_id,
+      startGeofenceId: start.geofenceId,
+      endGeofenceId: end.geofenceId,
+      startNear: start.box,
+      endNear: end.box,
+      // A drive nobody saw has a distance and little else: it would only thin
+      // every average out with a figure it does not have.
+      recorded: "live",
+      sort: "date",
+      dir: "desc",
+      limit: 50,
+      offset: 0,
+      preferredRange,
+    },
+  };
+}
+
+/** What a drive is held up against the others by: its figures, each defined once for both. */
+function sameRouteMetrics(preferred: PreferredRange): PeerMetric<SameRouteFigure>[] {
+  const energy = energyExpr(preferred);
+  const metered = METERED_DISTANCE(energy);
+  const timed = "d.duration_min > 0 AND d.distance IS NOT NULL";
+  return [
+    { key: "distanceKm", row: "d.distance" },
+    { key: "durationMin", row: "d.duration_min" },
+    {
+      key: "consumptionKwhPer100km",
+      row: consumptionExpr(preferred),
+      // As the list's totals have it: all the energy over the distance it was measured across.
+      average: `CASE WHEN ${metered} >= ${MIN_CONSUMPTION_DISTANCE_KM} THEN SUM(${energy}) / ${metered} * 100 END`,
+    },
+    { key: "energyUsedKwh", row: energy },
+    {
+      key: "avgSpeedKmh",
+      row: `CASE WHEN ${timed} THEN d.distance * 60.0 / d.duration_min END`,
+      average: `SUM(CASE WHEN ${timed} THEN d.distance END) * 60.0 / SUM(CASE WHEN ${timed} THEN d.duration_min END)`,
+    },
+    { key: "outsideTempAvg", row: "d.outside_temp_avg" },
+  ];
+}
+
+/**
+ * This drive against the car's other drives from the same start to the same
+ * destination. Null when the drive does not exist.
+ */
+export async function sameRoute(
+  db: SqlDatabase,
+  id: number,
+  preferredRange: PreferredRange,
+): Promise<SameRouteDto | null> {
+  const query = await sameRouteQuery(db, id, preferredRange);
+  if (!query || !query.match) return query;
+  const summary = await compareFigures(db, {
+    from: `drives d ${JOINS}`,
+    idColumn: "d.id",
+    dateColumn: "d.start_date_at",
+    id,
+    where: buildWhere({ ...query.filters, excludeId: id }),
+    metrics: sameRouteMetrics(preferredRange),
+  });
+  return { match: query.match, ...summary };
+}
+
+/**
+ * The drives along the same route themselves, this one among them, newest
+ * first — for comparing by eye. Null when the drive does not exist; an empty
+ * list when the route cannot be matched.
+ */
+export async function sameRouteDrives(
+  db: SqlDatabase,
+  id: number,
+  preferredRange: PreferredRange,
+  limit: number,
+): Promise<SameRouteDrivesDto | null> {
+  const query = await sameRouteQuery(db, id, preferredRange);
+  if (!query) return null;
+  if (!query.match) return { drives: [], total: 0, limit };
+  const filters = { ...query.filters, limit };
+  const where = buildWhere(filters);
+  const [drives, counted] = await Promise.all([
+    selectDrives(db, filters),
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM drives d ${JOINS} WHERE ${where.sql}`)
+      .bind(...where.params)
+      .first<{ n: number }>(),
+  ]);
+  return { drives, total: counted?.n ?? 0, limit };
 }

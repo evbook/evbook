@@ -2,7 +2,15 @@ import { Hono } from "hono";
 import type { AppEnv } from "../platform/env";
 import { z } from "zod";
 import { queryNumber, routeId } from "./query";
-import { getCharge, getChargeSamplesForExport, listChargeMapPoints, listCharges } from "../db/queries/charges";
+import {
+  getCharge,
+  getChargeSamplesForExport,
+  listChargeMapPoints,
+  listCharges,
+  samePlace,
+  samePlaceCharges,
+} from "../db/queries/charges";
+import { PEER_LIST_LIMIT } from "../db/queries/peers";
 import { toCsv } from "./csv";
 import { readGlobalSettings } from "./settings";
 import { repriceCharge } from "../db/pricing";
@@ -25,6 +33,11 @@ const Filters = z.object({
   dir: z.enum(["asc", "desc"]).default("desc"),
   limit: queryNumber(z.number().int().min(1).max(200)).default(50),
   offset: queryNumber(z.number().int().min(0)).default(0),
+});
+
+/** How many of the same place's sessions the comparison table asks for. */
+const PeerList = z.object({
+  limit: queryNumber(z.number().int().min(1).max(PEER_LIST_LIMIT)).default(PEER_LIST_LIMIT),
 });
 
 /** The map rolls every matching session up by place, so it neither sorts nor pages. */
@@ -66,6 +79,29 @@ export const chargeRoutes = new Hono<{ Bindings: AppEnv }>()
     const settings = await readGlobalSettings(c.env.DB);
     const charge = await getCharge(c.env.DB, id, settings.preferredRange);
     return charge ? c.json(charge) : c.json({ error: "not_found" }, 404);
+  })
+
+  /**
+   * This session against the car's other sessions at the same place: its
+   * figures beside their averages. The sessions themselves are a separate
+   * request, made only when the page's table is opened.
+   */
+  .get("/charges/:id/same-place", async (c) => {
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
+    const settings = await readGlobalSettings(c.env.DB);
+    const result = await samePlace(c.env.DB, id, settings.preferredRange);
+    return result ? c.json(result) : c.json({ error: "not_found" }, 404);
+  })
+
+  .get("/charges/:id/same-place/charges", async (c) => {
+    const id = routeId(c.req.param("id"));
+    if (id === null) return c.json({ error: "invalid_id" }, 400);
+    const parsed = PeerList.safeParse(c.req.query());
+    if (!parsed.success) return c.json({ error: "invalid_request", message: parsed.error.message }, 400);
+    const settings = await readGlobalSettings(c.env.DB);
+    const result = await samePlaceCharges(c.env.DB, id, settings.preferredRange, parsed.data.limit);
+    return result ? c.json(result) : c.json({ error: "not_found" }, 404);
   })
 
   /**

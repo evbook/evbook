@@ -939,6 +939,77 @@ export interface ChargeListDto {
 }
 
 /**
+ * How one figure of a drive or charge stands against the same figure of the
+ * others along the same route or at the same place — the comparison on the
+ * detail pages. Every number is in the API's own units (km, min, kWh, cents).
+ */
+export interface PeerFigureDto {
+  /** This event's own figure, worked out exactly as the others' are. */
+  value: number | null;
+  /**
+   * The others': the mean, or for a rate (consumption, speed, power, price per
+   * kWh) the total of one side over the total of the other.
+   */
+  average: number | null;
+  min: number | null;
+  max: number | null;
+  /** How many of the others have the figure at all. */
+  count: number;
+  /**
+   * How many of those are below (above) `value`; null when this event has no
+   * figure. Ties are in neither, so the two need not add up to `count`.
+   */
+  below: number | null;
+  above: number | null;
+}
+
+/**
+ * What "the same place" was taken to mean for one end: the geo-fence the event
+ * was inside, or anywhere within `radiusM` of where the car stood.
+ */
+export type PlaceMatchDto = { kind: "geofence"; geofenceId: number } | { kind: "nearby"; radiusM: number };
+
+interface PeerSummary<K extends string> {
+  /** The others: this event is never among them, nor a reconstructed one. */
+  count: number;
+  firstAt: number | null;
+  lastAt: number | null;
+  figures: Record<K, PeerFigureDto>;
+}
+
+export type SameRouteFigure =
+  "distanceKm" | "durationMin" | "consumptionKwhPer100km" | "energyUsedKwh" | "avgSpeedKmh" | "outsideTempAvg";
+
+/**
+ * The car's other drives from the same start to the same destination, in that
+ * direction. `match: null` when an end has neither a geo-fence nor a position,
+ * so there is nothing to match it against.
+ */
+export type SameRouteDto =
+  { match: null } | ({ match: { start: PlaceMatchDto; end: PlaceMatchDto } } & PeerSummary<SameRouteFigure>);
+
+/** Those drives themselves, this one included, newest first and at most `limit` of them. */
+export interface SameRouteDrivesDto {
+  drives: DriveDto[];
+  /** All of them, however many `limit` left out. */
+  total: number;
+  limit: number;
+}
+
+export type SamePlaceFigure =
+  "energyKwh" | "durationMin" | "avgPowerKw" | "costCents" | "costPerKwhCents" | "batteryAddedPct" | "outsideTempAvg";
+
+/** The car's other charging sessions at the same place. See SameRouteDto. */
+export type SamePlaceDto = { match: null } | ({ match: PlaceMatchDto } & PeerSummary<SamePlaceFigure>);
+
+/** Those sessions themselves, this one included, newest first and at most `limit` of them. */
+export interface SamePlaceChargesDto {
+  charges: ChargeDto[];
+  total: number;
+  limit: number;
+}
+
+/**
  * One place the car has charged, with every session there rolled into it. A
  * place is a geofence, else an address, else the parking spot rounded to about
  * a hundred metres — so the same driveway is one point however it was logged.
