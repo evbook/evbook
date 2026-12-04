@@ -68,7 +68,8 @@ export function SamePlace({ chargeId }: { chargeId: number }) {
       key: "costCents",
       label: "Cost",
       format: (v) => money(v, units.currency),
-      better: "lower",
+      // A small top-up is cheap without being a good deal: the price per kWh says that.
+      better: null,
       scale: "ratio",
       low: "cheapest",
       high: "most expensive",
