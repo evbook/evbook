@@ -2,6 +2,13 @@
 
 Every EVBook release, newest first. Upgrade steps are under each version's **Upgrading**; see [docs/updating.md](docs/updating.md) for how to update.
 
+## 0.24.0 — 2026-12-04
+
+### New
+
+- **See how a drive compares with the others on its route.** A drive's page now ends with the car's other drives from the same start to the same destination: by geo-fence where there is one, otherwise within 250 m. It shows consumption, duration, speed, energy, distance and outside temperature beside their average, how far apart they are, and where this drive ranks. The drives themselves are one click away, in a table you can sort.
+- **See how a charge compares with the others at its place.** A charging session's page does the same for the other sessions at the same place: price per kWh, cost, average power, energy, duration, battery added and outside temperature.
+
 ## 0.23.1 — 2026-12-03
 
 ### Fixed
