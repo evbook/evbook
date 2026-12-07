@@ -94,13 +94,31 @@ export const JOINS = `
   LEFT JOIN addresses sa ON sa.id = d.start_address_id
   LEFT JOIN addresses ea ON ea.id = d.end_address_id`;
 
+/** The car's last battery reading at or before the drive began: where it was parked. */
+const PARKED_BATTERY = `(SELECT pp.battery_level FROM positions pp
+   WHERE pp.car_id = d.car_id AND pp.date_at <= d.start_date_at AND pp.battery_level IS NOT NULL
+   ORDER BY pp.date_at DESC LIMIT 1)`;
+/** The first battery reading the drive itself logged. */
+const FIRST_DRIVING_BATTERY = `(SELECT fp.battery_level FROM positions fp
+   WHERE fp.drive_id = d.id AND fp.battery_level IS NOT NULL ORDER BY fp.date_at LIMIT 1)`;
+
 /**
- * The state of charge the drive began with. A reconstructed origin is a place,
- * not a reading, so for those it is the first sample that has one.
+ * The state of charge the drive began with.
+ *
+ * A reconstructed origin is the car's last recorded parked position, carried
+ * forward because the poller first saw the car already under way (core/
+ * driveOrigin.ts). It has no reading of its own, so the level it began with is
+ * the one the car was last read at while parked. The first sample inside the
+ * drive is too late: on a car polled as sparsely as a Volvo it can be the end
+ * of a short drive: 16 km logged on 1 % when the car went from 44 % to 39 %,
+ * which made real-world range read 30 % above the car's own figure.
+ *
+ * A parked reading below the first driving one means the car was charged
+ * where nothing saw it, so that one is stale and the first driving one stands.
+ * `max()` with two arguments is SQLite's scalar max, and null if either is.
  */
 export const START_BATTERY = `COALESCE(sp.battery_level, CASE WHEN d.origin_reconstructed = 1 THEN
-  (SELECT fp.battery_level FROM positions fp
-   WHERE fp.drive_id = d.id AND fp.battery_level IS NOT NULL ORDER BY fp.date_at LIMIT 1) END)`;
+  COALESCE(max(${PARKED_BATTERY}, ${FIRST_DRIVING_BATTERY}), ${FIRST_DRIVING_BATTERY}, ${PARKED_BATTERY}) END)`;
 
 /** Prefer a geofence name, then the address, then nothing. */
 export const START_LABEL = `COALESCE(sg.name, ${placeSpot("sa")})`;
