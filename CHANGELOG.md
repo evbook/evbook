@@ -2,6 +2,12 @@
 
 Every EVBook release, newest first. Upgrade steps are under each version's **Upgrading**; see [docs/updating.md](docs/updating.md) for how to update.
 
+## 0.25.1 — 2026-12-07
+
+### Fixed
+
+- **Real-world range for cars polled sparsely, such as a Volvo.** A drive that EVBook first saw already under way now starts at the battery level the car was parked at. It used to start at the drive's first reading, which on a Volvo was often near the end, so range read far too high: an EX30 showed 439 km instead of about 306 km. The start battery % on the drive and trip lists is corrected the same way.
+
 ## 0.25.0 — 2026-12-07
 
 ### New
