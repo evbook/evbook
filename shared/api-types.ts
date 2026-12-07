@@ -1118,6 +1118,15 @@ interface PeriodBucketDto {
   durationMin: number | null;
   energyUsedKwh: number | null;
   consumptionKwhPer100km: number | null;
+  /**
+   * Points of state of charge the drives used, and the distance of those drives —
+   * only the ones with a reading at both ends. Sent raw so a total over several
+   * buckets is worked out from sums rather than averaged from ratios.
+   */
+  socUsedPoints: number | null;
+  socUsedDistanceKm: number | null;
+  /** Real-world range on a full battery; see shared/range.ts. */
+  rangeAtFullKm: number | null;
   chargeCount: number;
   energyChargedKwh: number | null;
   costCents: number | null;

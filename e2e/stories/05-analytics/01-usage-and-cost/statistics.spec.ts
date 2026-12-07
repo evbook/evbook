@@ -87,4 +87,16 @@ test("owner reviews usage and cost by period", async ({ page, story }) => {
     await expect(byCost.getByRole("row")).not.toHaveCount(1);
     await story.shot("locations by spend");
   });
+
+  await step("real-world range against the car's own figure", async () => {
+    await page.getByText("Real-world range").scrollIntoViewIfNeeded();
+    // Measured from the charge the drives used, with the car's figure beside it.
+    await expect(page.getByText("Car's rated range")).toBeVisible();
+    await expect(page.getByText(/\d+ % of rated/)).toBeVisible();
+    await expect(page.getByText("Lowest")).toBeVisible();
+    await page.getByRole("button", { name: "How real-world range is worked out" }).click();
+    await expect(page.getByText(/scaled to a full battery/)).toBeVisible();
+    await story.shot("real-world range");
+    await page.keyboard.press("Escape");
+  });
 });

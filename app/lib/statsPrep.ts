@@ -6,6 +6,7 @@
  */
 import type { ChargingStatsDto, DriveStatsDto, Period, PeriodStatsDto } from "@shared/api-types";
 import { formatDate } from "./datetime";
+import { rangeAtFullKm } from "@shared/range";
 import { sumKnown } from "./format";
 import * as u from "./units";
 
@@ -39,6 +40,29 @@ function roundOrNull(value: number | null): number | null {
  * the band floor is converted rather than relabelled — a "20" tick on a miles
  * chart would otherwise be a 20 km/h band wearing an mph label.
  */
+/**
+ * The real-world range card's figures: one point per bucket, the range over the
+ * whole window, and the best and worst buckets. The window's figure is worked out
+ * from the summed distance and charge, not averaged from the buckets' ranges — a
+ * month of 40 km would otherwise count as much as a month of 4,000.
+ */
+export function rangeSummary(buckets: readonly PeriodBucket[], units: u.Units) {
+  const measured = buckets.filter((b) => b.rangeAtFullKm != null);
+  const byRange = [...measured].sort((a, b) => a.rangeAtFullKm! - b.rangeAtFullKm!);
+  return {
+    points: buckets.map((b) => ({
+      from: b.from,
+      range: b.rangeAtFullKm == null ? null : Math.round(u.distanceValue(b.rangeAtFullKm, units)),
+    })),
+    overallKm: rangeAtFullKm(
+      sumKnown(buckets.map((b) => b.socUsedDistanceKm)),
+      sumKnown(buckets.map((b) => b.socUsedPoints)),
+    ),
+    best: byRange.at(-1) ?? null,
+    worst: byRange.length > 1 ? byRange[0]! : null,
+  };
+}
+
 export function speedBandData(bands: DriveStatsDto["speedBands"], units: u.Units) {
   return bands.map((band) => ({
     from: units.unitOfLength === "mi" ? Math.round(u.distanceValue(band.fromKmh, units)) : band.fromKmh,

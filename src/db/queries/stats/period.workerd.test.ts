@@ -145,6 +145,45 @@ describe("period statistics cost", () => {
     expect(march?.energyChargedKwh).toBeCloseTo(13, 5);
   });
 
+  it("works out real-world range from the charge the drives used, over the drives read at both ends", async () => {
+    const position = async (at: number, level: number) =>
+      (await env.DB.prepare(
+        "INSERT INTO positions (car_id, date_at, battery_level, latitude, longitude) VALUES (?, ?, ?, 52.5, 13.4) RETURNING id",
+      )
+        .bind(CAR_ID, at, level)
+        .first<{ id: number }>())!.id;
+    const drive = async (at: number, distance: number, from: number | null, to: number | null) => {
+      const start = from == null ? null : await position(at, from);
+      const end = to == null ? null : await position(at + 1_800_000, to);
+      await env.DB.prepare(
+        `INSERT INTO drives (car_id, start_date_at, end_date_at, distance, duration_min, start_position_id, end_position_id)
+         VALUES (?, ?, ?, ?, 30, ?, ?)`,
+      )
+        .bind(CAR_ID, at, at + 1_800_000, distance, start, end)
+        .run();
+    };
+
+    // March: 120 km on 30 points of charge is 400 km on a full battery. The third
+    // drive has no reading at its end, so neither its charge nor its distance counts.
+    await drive(zonedTimeToUtc(BERLIN, 2026, 3, 2, 9), 80, 90, 70);
+    await drive(zonedTimeToUtc(BERLIN, 2026, 3, 9, 9), 40, 70, 60);
+    await drive(zonedTimeToUtc(BERLIN, 2026, 3, 16, 9), 500, 60, null);
+    // April: 12 km on 3 points is too thin to divide by.
+    await drive(zonedTimeToUtc(BERLIN, 2026, 4, 2, 9), 12, 50, 47);
+
+    const result = await periodStats(
+      env.DB,
+      options(zonedTimeToUtc(BERLIN, 2026, 3, 1, 0), zonedTimeToUtc(BERLIN, 2026, 5, 1, 0), "month"),
+    );
+    const [march, april] = result.buckets;
+    expect(march?.socUsedPoints).toBe(30);
+    expect(march?.socUsedDistanceKm).toBeCloseTo(120, 5);
+    expect(march?.distanceKm).toBeCloseTo(620, 5);
+    expect(march?.rangeAtFullKm).toBeCloseTo(400, 5);
+    expect(april?.socUsedPoints).toBe(3);
+    expect(april?.rangeAtFullKm).toBeNull();
+  });
+
   it("asks nothing at all when the range is inverted", async () => {
     const counted = counting(env.DB);
     const result = await periodStats(

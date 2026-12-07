@@ -24,6 +24,11 @@ rather than a mean, so one airport run does not move it. Where drives end is the
 natural on-ramp to naming a place: a destination visited forty times deserves a
 geofence and a tariff, which is what makes the cost figures above it accurate.
 
+Real-world range is the figure owners compare against the brochure: the distance
+the drives covered per percent of battery, scaled to a full one, beside the range
+the car itself claims at 100 %. Grouped by month, it shows the winter dip that is
+so often mistaken for a worn battery.
+
 ## Preconditions
 
 - Ten weeks of seeded history, so month grouping has more than one bucket.
@@ -41,6 +46,7 @@ geofence and a tariff, which is what makes the cost figures above it accurate.
 | 7 | Look at AC vs DC and the top locations | Both are filled in from the seeded sessions |
 | 8 | Look at when charging happens and the DC taper | A full seven-day heatmap with real counts in it, and the averaged fast-charge curve |
 | 9 | Look at where the money goes | The same places ranked by spend, with a per-kWh rate beside each |
+| 10 | Look at real-world range | How far the car goes on a full battery per period, from the charge the drives used, against the car's own rated range |
 
 ## Screens
 

@@ -1,7 +1,7 @@
 import { LoadFailed } from "@/components/LoadFailed";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { ChargingStatsDto, DriveStatsDto, Period, PeriodStatsDto } from "@shared/api-types";
+import type { BatteryHealthDto, ChargingStatsDto, DriveStatsDto, Period, PeriodStatsDto } from "@shared/api-types";
 import { hasFeature } from "@shared/capabilities";
 import { statsWindow } from "@shared/timeBuckets";
 import { api } from "@/lib/api";
@@ -18,6 +18,7 @@ import { Select } from "@/components/ui/select";
 import { PageHeader } from "@/components/PageHeader";
 import { PeriodSection } from "@/components/statistics/PeriodSection";
 import { DrivingCard } from "@/components/statistics/DrivingCard";
+import { RangeCard } from "@/components/statistics/RangeCard";
 import {
   AcDcCard,
   ChargeHeatmapCard,
@@ -75,6 +76,13 @@ export function StatisticsPage() {
   const drives = useQuery({
     queryKey: ["stats-drives", rollupQuery],
     queryFn: () => api<DriveStatsDto>(`/api/v1/stats/drives?${rollupQuery}`),
+    enabled: carId !== "",
+  });
+  // The car's own range at 100 %, for the real-world range card to stand against.
+  // The Health page's key, so moving between the two pages asks once.
+  const health = useQuery({
+    queryKey: ["battery-health", carId],
+    queryFn: () => api<BatteryHealthDto>(`/api/v1/stats/battery-health?carId=${carId}`),
     enabled: carId !== "",
   });
 
@@ -144,6 +152,15 @@ export function StatisticsPage() {
       />
 
       <PeriodSection loading={statsLoading} buckets={withData} period={period} units={units} />
+
+      <RangeCard
+        loading={statsLoading}
+        buckets={withData}
+        period={period}
+        units={units}
+        span={span}
+        estimateKm={health.data?.currentRangeAt100Km}
+      />
 
       <DrivingCard data={drivesData} loading={drivesLoading} units={units} span={span} />
 

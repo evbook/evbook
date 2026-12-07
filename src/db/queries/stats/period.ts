@@ -3,6 +3,8 @@ import { consumptionPer100km, METERED_DISTANCE } from "../../../core/derive/cons
 import { buildBuckets, type FirstDay, type Period } from "@shared/timeBuckets";
 import { HAS_ENERGY, PRICED_ENERGY_KWH, SESSION_ENERGY_KWH } from "../charges";
 import { rangeColumns } from "../clauses";
+import { START_BATTERY } from "../drives";
+import { rangeAtFullKm } from "@shared/range";
 import type { SqlDatabase } from "../../../platform/ports";
 
 /**
@@ -59,12 +61,16 @@ export async function periodStats(
          SELECT b.idx AS idx, COUNT(d.id) AS count, SUM(d.distance) AS distance,
                 SUM(d.duration_min) AS duration_min,
                 SUM((${range.start} - ${range.end}) * c.efficiency) AS energy_kwh,
-                ${METERED_DISTANCE(`(${range.start} - ${range.end}) * c.efficiency`)} AS metered_distance
+                ${METERED_DISTANCE(`(${range.start} - ${range.end}) * c.efficiency`)} AS metered_distance,
+                SUM(${START_BATTERY} - ep.battery_level) AS soc_used,
+                SUM(CASE WHEN (${START_BATTERY} - ep.battery_level) IS NOT NULL THEN d.distance END) AS soc_distance
          FROM b
          LEFT JOIN drives d
            ON d.start_date_at >= b.lo AND d.start_date_at < b.hi
               AND d.end_date_at IS NOT NULL${forCar("d")}
          LEFT JOIN cars c ON c.id = d.car_id
+         LEFT JOIN positions sp ON sp.id = d.start_position_id
+         LEFT JOIN positions ep ON ep.id = d.end_position_id
          GROUP BY b.idx`,
       )
       .bind(bounds, ...carParams)
@@ -75,6 +81,8 @@ export async function periodStats(
         duration_min: number | null;
         energy_kwh: number | null;
         metered_distance: number | null;
+        soc_used: number | null;
+        soc_distance: number | null;
       }>(),
     db
       .prepare(
@@ -122,6 +130,9 @@ export async function periodStats(
       durationMin: driven?.duration_min ?? null,
       energyUsedKwh: energyKwh,
       consumptionKwhPer100km: consumptionPer100km(energyKwh, driven?.metered_distance ?? null),
+      socUsedPoints: driven?.soc_used ?? null,
+      socUsedDistanceKm: driven?.soc_distance ?? null,
+      rangeAtFullKm: rangeAtFullKm(driven?.soc_distance ?? null, driven?.soc_used ?? null),
       chargeCount: charge?.count ?? 0,
       energyChargedKwh: chargedKwh,
       costCents,

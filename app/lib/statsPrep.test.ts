@@ -7,6 +7,7 @@ import {
   perKwh,
   periodChartData,
   periodTotals,
+  rangeSummary,
   speedBandData,
   superchargerShare,
   type PeriodBucket,
@@ -30,6 +31,9 @@ const bucket = (over: Partial<PeriodBucket> = {}): PeriodBucket => ({
   durationMin: 60,
   energyUsedKwh: 15,
   consumptionKwhPer100km: 15,
+  socUsedPoints: 25,
+  socUsedDistanceKm: 100,
+  rangeAtFullKm: 400,
   chargeCount: 1,
   energyChargedKwh: 20,
   costCents: 600,
@@ -70,6 +74,25 @@ describe("speedBandData", () => {
   it("moves a band's floor into miles rather than relabelling it", () => {
     expect(speedBandData([{ fromKmh: 20, count: 3 }], MILES)).toEqual([{ from: 12, count: 3 }]);
     expect(speedBandData([{ fromKmh: 20, count: 3 }], DEFAULT_UNITS)).toEqual([{ from: 20, count: 3 }]);
+  });
+});
+
+describe("rangeSummary", () => {
+  it("takes the window's range from the sums, not from an average of the buckets' ranges", () => {
+    const summer = bucket({ from: 1, socUsedPoints: 75, socUsedDistanceKm: 300, rangeAtFullKm: 400 });
+    const winter = bucket({ from: 2, socUsedPoints: 10, socUsedDistanceKm: 25, rangeAtFullKm: 250 });
+    const summary = rangeSummary([summer, winter], DEFAULT_UNITS);
+    // 325 km on 85 points; the mean of the two ranges would say 325 km on a full battery.
+    expect(summary.overallKm).toBeCloseTo(382.35, 1);
+    expect(summary.best).toBe(summer);
+    expect(summary.worst).toBe(winter);
+  });
+
+  it("charts a bucket too thin to measure as a gap, and converts for a miles reader", () => {
+    const summary = rangeSummary([bucket(), bucket({ socUsedPoints: 2, rangeAtFullKm: null })], MILES);
+    expect(summary.points.map((p) => p.range)).toEqual([249, null]);
+    // One measured bucket is the best but not also the worst.
+    expect(summary.worst).toBeNull();
   });
 });
 
