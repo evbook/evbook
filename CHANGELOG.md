@@ -2,6 +2,12 @@
 
 Every EVBook release, newest first. Upgrade steps are under each version's **Upgrading**; see [docs/updating.md](docs/updating.md) for how to update.
 
+## 0.25.0 — 2026-12-07
+
+### New
+
+- **See your car's real-world range.** The Statistics page has a new card showing how far the car actually goes on a full battery in each day, week, month or year. It works this out from the distance you drove and the battery percentage those drives used, so it includes the weather, heating and motorway driving. It sits beside the car's own rated range, and names your best and lowest periods.
+
 ## 0.24.0 — 2026-12-04
 
 ### New
