@@ -101,8 +101,12 @@ events are left out of both the averages and the list: they have little to
 compare. Each figure (`PeerFigureDto`) carries this event's own value, the
 others' average (for a rate such as consumption or price per kWh, the total of
 one side over the total of the other), their lowest and highest, how many have
-the figure, and how many lie below and above this one. `match` is null when
-there is nothing to match by: an end with neither a geo-fence nor a position.
+the figure, and how many lie below and above this one. `peers` is the others
+one by one, oldest first, each with its id, its start and the same figures, for
+drawing a figure's spread or its course over time; it holds at most the 200
+most recent, while the summaries cover them all. `at` is this event's own
+start. `match` is null when there is nothing to match by: an end with neither a
+geo-fence nor a position.
 
 ## Statistics
 

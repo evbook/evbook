@@ -205,6 +205,14 @@ describe("sameRoute", () => {
     // 30 km in 60 minutes.
     expect(avgSpeedKmh.average).toBeCloseTo(30);
 
+    // The others one by one, oldest first, with the figures the summary was made of.
+    expect(result.at).toBe(T + 5 * DAY);
+    expect(result.peers.map((p) => [p.id, p.at, p.figures.durationMin])).toEqual([
+      [a, T, 20],
+      [b, T + DAY, 40],
+    ]);
+    expect(result.peers[0]?.figures.energyUsedKwh).toBeCloseTo(1.5);
+
     const list = await sameRouteDrives(env.DB, current, "rated", 2);
     // This drive is in the table too, newest first, and the cap is reported against the whole.
     expect(list?.drives.map((d) => d.id)).toEqual([current, b]);

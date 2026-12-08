@@ -21,7 +21,16 @@ import {
   TableRowLink,
 } from "@/components/ui/table";
 import { SkeletonRows } from "@/components/TableSkeleton";
-import { CapNote, PeerCard, PeerFigures, PeerListToggle, useSorted, type FigureSpec } from "@/components/Peers";
+import {
+  CapNote,
+  PeerCard,
+  PeerChartSwitch,
+  PeerFigures,
+  PeerListToggle,
+  usePeerChart,
+  useSorted,
+  type FigureSpec,
+} from "@/components/Peers";
 
 /** The session's energy as every figure on the page takes it: the larger of the two the car reported. */
 const energyOf = (c: ChargeDto) =>
@@ -41,6 +50,7 @@ const avgPower = (c: ChargeDto) => {
 export function SamePlace({ chargeId }: { chargeId: number }) {
   const units = useSettings();
   const [open, setOpen] = useState(false);
+  const [chart, setChart] = usePeerChart();
   const summary = useQuery({
     queryKey: ["charge", String(chargeId), "same-place"],
     queryFn: () => api<SamePlaceDto>(`/api/v1/charges/${chargeId}/same-place`),
@@ -140,11 +150,26 @@ export function SamePlace({ chargeId }: { chargeId: number }) {
   ) : null;
 
   return (
-    <PeerCard title="Same place" description={description} loading={summary.isLoading} failed={summary.isError}>
+    <PeerCard
+      title="Same place"
+      description={description}
+      // Nothing is drawn against a single other one, so there is nothing to switch.
+      action={data && data.count > 1 && <PeerChartSwitch value={chart} onChange={setChart} />}
+      loading={summary.isLoading}
+      failed={summary.isError}
+    >
       {data && data.count > 0 && (
         <>
           <CardContent>
-            <PeerFigures specs={specs} figures={data.figures} thisLabel="This session" />
+            <PeerFigures
+              specs={specs}
+              figures={data.figures}
+              peers={data.peers}
+              self={{ id: chargeId, at: data.at }}
+              chart={chart}
+              thisLabel="This session"
+              hrefFor={(id) => `/charges/${id}`}
+            />
           </CardContent>
           <PeerListToggle
             label={open ? "Hide the sessions" : `Show the ${number(data.count + 1, 0)} sessions here`}

@@ -1,4 +1,4 @@
-import type { PeerFigureDto, PlaceMatchDto } from "@shared/api-types";
+import type { PeerFigureDto, PeerPointDto, PlaceMatchDto } from "@shared/api-types";
 import type { SqlDatabase } from "../../platform/ports";
 
 /**
@@ -15,6 +15,13 @@ export const SAME_PLACE_RADIUS_M = 250;
 
 /** The most past events a detail page's comparison table is sent. */
 export const PEER_LIST_LIMIT = 50;
+
+/**
+ * The most past events a comparison is sent one by one, to draw: enough for
+ * years of a weekly trip, and past it the dots of a 250-pixel chart only pile
+ * onto each other.
+ */
+export const PEER_POINT_LIMIT = 200;
 
 /** A latitude/longitude box, the cheap stand-in for a circle that SQL can test. */
 export interface Box {
@@ -98,12 +105,18 @@ export async function compareFigures<K extends string>(
     where: { sql: string; params: (string | number)[] };
     metrics: PeerMetric<K>[];
   },
-): Promise<{ count: number; firstAt: number | null; lastAt: number | null; figures: Record<K, PeerFigureDto> }> {
+): Promise<{
+  count: number;
+  firstAt: number | null;
+  lastAt: number | null;
+  at: number | null;
+  figures: Record<K, PeerFigureDto>;
+  peers: PeerPointDto<K>[];
+}> {
   const { metrics } = opts;
+  const perRow = metrics.map((m, i) => `${m.row} AS m${i}`).join(", ");
   const current = await db
-    .prepare(
-      `SELECT ${metrics.map((m, i) => `${m.row} AS m${i}`).join(", ")} FROM ${opts.from} WHERE ${opts.idColumn} = ?`,
-    )
+    .prepare(`SELECT ${opts.dateColumn} AS at, ${perRow} FROM ${opts.from} WHERE ${opts.idColumn} = ?`)
     .bind(opts.id)
     .first<Record<string, number | null>>();
   const values = metrics.map((_, i) => current?.[`m${i}`] ?? null);
@@ -139,10 +152,31 @@ export async function compareFigures<K extends string>(
       above: value == null ? null : (row?.[`m${i}_above`] ?? 0),
     };
   });
+
+  // The others themselves, by the same expressions as the summary above, so a
+  // dot can never sit outside the lowest and highest it is drawn between.
+  const rows = await db
+    .prepare(
+      `SELECT ${opts.idColumn} AS id, ${opts.dateColumn} AS at, ${perRow}
+       FROM ${opts.from} WHERE ${opts.where.sql}
+       ORDER BY ${opts.dateColumn} DESC, ${opts.idColumn} DESC LIMIT ?`,
+    )
+    .bind(...opts.where.params, PEER_POINT_LIMIT)
+    .all<Record<string, number | null>>();
+  const peers = rows.results
+    .map((peer) => {
+      const point = {} as Record<K, number | null>;
+      metrics.forEach((m, i) => (point[m.key] = peer[`m${i}`] ?? null));
+      return { id: peer.id!, at: peer.at!, figures: point };
+    })
+    .reverse();
+
   return {
     count: row?.count ?? 0,
     firstAt: row?.first_at ?? null,
     lastAt: row?.last_at ?? null,
+    at: current?.at ?? null,
     figures,
+    peers,
   };
 }

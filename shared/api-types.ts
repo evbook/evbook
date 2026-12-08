@@ -969,12 +969,28 @@ export interface PeerFigureDto {
  */
 export type PlaceMatchDto = { kind: "geofence"; geofenceId: number } | { kind: "nearby"; radiusM: number };
 
+/** One of the others, with each of the comparison's figures as `PeerFigureDto.value` has this event's. */
+export interface PeerPointDto<K extends string> {
+  id: number;
+  /** When it started. */
+  at: number;
+  figures: Record<K, number | null>;
+}
+
 interface PeerSummary<K extends string> {
   /** The others: this event is never among them, nor a reconstructed one. */
   count: number;
   firstAt: number | null;
   lastAt: number | null;
+  /** When this event itself started: where it falls among `peers` in time. */
+  at: number | null;
   figures: Record<K, PeerFigureDto>;
+  /**
+   * The others one by one, oldest first, for drawing each figure's spread and
+   * its course over time. At most 200 of them, the most recent when there are
+   * more; `count` and every figure's summary still cover them all.
+   */
+  peers: PeerPointDto<K>[];
 }
 
 export type SameRouteFigure =
