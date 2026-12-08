@@ -1,4 +1,4 @@
-import type { PeerFigureDto } from "@shared/api-types";
+import type { PeerFigureDto, PeerPointDto } from "@shared/api-types";
 
 /**
  * Reading one figure of a drive or charge against the same figure of the
@@ -108,4 +108,54 @@ export function stripPositions(
   if (high === low) return null;
   const at = (v: number | null) => (v == null ? null : (v - low) / (high - low));
   return { value: at(figure.value), average: at(figure.average), low, high };
+}
+
+/** One event's figure as a chart draws it. */
+export interface ChartPoint {
+  id: number;
+  at: number;
+  value: number;
+  /** The event the page is about, rather than one of the others. */
+  current: boolean;
+}
+
+/**
+ * One figure of every event that has it, oldest first, with this event among
+ * the others where its start puts it — it is the newest on the day it was
+ * driven and somewhere in the middle when the page is opened a year later.
+ */
+export function chartPoints<K extends string>(
+  key: K,
+  peers: PeerPointDto<K>[],
+  current: { id: number; at: number | null; value: number | null },
+): ChartPoint[] {
+  const points: ChartPoint[] = [];
+  for (const peer of peers) {
+    const value = peer.figures[key];
+    if (value != null) points.push({ id: peer.id, at: peer.at, value, current: false });
+  }
+  if (current.value != null && current.at != null) {
+    const at = current.at;
+    const after = points.findIndex((point) => point.at > at);
+    points.splice(after === -1 ? points.length : after, 0, { id: current.id, at, value: current.value, current: true });
+  }
+  return points;
+}
+
+/**
+ * Which of the positions is nearest to `at`: the dot a pointer over a chart
+ * means. Of several equally near — dots on top of each other — the last, which
+ * is the most recent event. -1 when there are none.
+ */
+export function nearestIndex(positions: number[], at: number): number {
+  let nearest = -1;
+  let distance = Infinity;
+  positions.forEach((position, index) => {
+    const d = Math.abs(position - at);
+    if (d <= distance) {
+      nearest = index;
+      distance = d;
+    }
+  });
+  return nearest;
 }

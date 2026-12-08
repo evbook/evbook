@@ -1,18 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
-import type { PeerFigureDto } from "@shared/api-types";
-import {
-  difference,
-  signed,
-  signedPercent,
-  standing,
-  stripPositions,
-  verdict,
-  type Better,
-  type Scale,
-} from "@/lib/peers";
+import type { PeerFigureDto, PeerPointDto } from "@shared/api-types";
+import { difference, signed, signedPercent, standing, verdict, type Better, type Scale } from "@/lib/peers";
+import { DEFAULT_PEER_CHART, readPeerChart, savePeerChart, type PeerChartKind } from "@/lib/peerChartStore";
 import { cn } from "@/lib/utils";
+import { PeerChart } from "@/components/PeerChart";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -40,18 +34,69 @@ export interface FigureSpec<K extends string> {
   high: string;
 }
 
-/** The figures, one row each: this one, the others' average, how far apart, and where in the spread. */
+const PEER_CHART_OPTIONS = [
+  { value: "spread", label: "Spread", title: "Every one as a dot, from the lowest to the highest" },
+  { value: "time", label: "Over time", title: "One after the other, from the oldest to the newest" },
+] as const;
+
+/**
+ * How the comparison's figures are drawn, as last chosen on any drive or
+ * charge: restored once at mount, and saved with every change.
+ */
+export function usePeerChart(): [PeerChartKind, (kind: PeerChartKind) => void] {
+  const [kind, setKind] = useState(() => readPeerChart() ?? DEFAULT_PEER_CHART);
+  return [
+    kind,
+    (next) => {
+      savePeerChart(next);
+      setKind(next);
+    },
+  ];
+}
+
+/** The switch between the two drawings, for the card's top right corner. Gone where the drawings are. */
+export function PeerChartSwitch({
+  value,
+  onChange,
+}: {
+  value: PeerChartKind;
+  onChange: (kind: PeerChartKind) => void;
+}) {
+  return (
+    <Segmented
+      label="Draw each figure as"
+      className="hidden gap-0 md:inline-flex"
+      value={value}
+      options={PEER_CHART_OPTIONS}
+      onChange={onChange}
+    />
+  );
+}
+
+/** The figures, one row each: this one, the others' average, how far apart, and all of them drawn. */
 export function PeerFigures<K extends string>({
   specs,
   figures,
+  peers,
+  self,
+  chart,
   thisLabel,
+  hrefFor,
 }: {
   specs: FigureSpec<K>[];
   figures: Record<K, PeerFigureDto>;
+  /** The others one by one, and this event's id and start, for the drawing. */
+  peers: PeerPointDto<K>[];
+  self: { id: number; at: number | null };
+  chart: PeerChartKind;
   thisLabel: string;
+  /** The page of one of the others, which a click on its dot opens. */
+  hrefFor: (id: number) => string;
 }) {
   // A figure neither side has is a row of dashes; leave it out.
   const shown = specs.filter((spec) => figures[spec.key].value != null || figures[spec.key].average != null);
+  const own = {} as Record<K, number | null>;
+  for (const spec of specs) own[spec.key] = figures[spec.key].value;
   return (
     <Table label="This one against the others' average">
       <TableHeader>
@@ -63,7 +108,11 @@ export function PeerFigures<K extends string>({
           <TableHead className="hidden text-right sm:table-cell">Average</TableHead>
           <TableHead>Difference</TableHead>
           <TableHead className="hidden md:table-cell last:pr-0">
-            <span className="sr-only">Where it falls between the lowest and the highest</span>
+            <span className="sr-only">
+              {chart === "spread"
+                ? "Where it falls between the lowest and the highest"
+                : "How it went, oldest to newest"}
+            </span>
           </TableHead>
         </TableRow>
       </TableHeader>
@@ -121,7 +170,18 @@ export function PeerFigures<K extends string>({
                 {rank && <span className="block text-xs text-muted-foreground">{rank}</span>}
               </TableCell>
               <TableCell className="hidden w-0 md:table-cell last:pr-0">
-                <Strip figure={figure} format={spec.format} />
+                <PeerChart
+                  kind={chart}
+                  spec={spec}
+                  specs={specs}
+                  figure={figure}
+                  call={call}
+                  peers={peers}
+                  self={self}
+                  own={own}
+                  thisLabel={thisLabel}
+                  hrefFor={hrefFor}
+                />
               </TableCell>
             </TableRow>
           );
@@ -131,43 +191,19 @@ export function PeerFigures<K extends string>({
   );
 }
 
-/** The spread of the others, lowest to highest, with the average as a tick and this one as a dot. */
-function Strip({ figure, format }: { figure: PeerFigureDto; format: (value: number) => string }) {
-  const at = stripPositions(figure);
-  if (!at) return null;
-  const pct = (fraction: number) => `${(fraction * 100).toFixed(1)}%`;
-  return (
-    <div
-      className="relative mx-1.5 h-1.5 w-28 rounded-full bg-muted"
-      title={`Lowest ${format(at.low)}, highest ${format(at.high)}`}
-      aria-hidden
-    >
-      {at.average != null && (
-        <span
-          className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-muted-foreground/60"
-          style={{ left: pct(at.average) }}
-        />
-      )}
-      {at.value != null && (
-        <span
-          className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand ring-2 ring-card"
-          style={{ left: pct(at.value) }}
-        />
-      )}
-    </div>
-  );
-}
-
 /** The card the comparison sits in, while it loads and once it has. */
 export function PeerCard({
   title,
   description,
+  action,
   loading,
   failed,
   children,
 }: {
   title: string;
   description?: ReactNode;
+  /** A control for the card's top right corner, beside the title. */
+  action?: ReactNode;
   loading: boolean;
   failed: boolean;
   children?: ReactNode;
@@ -175,7 +211,11 @@ export function PeerCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
+        {/* The control is taller than the title; the negative margin keeps the header the height it has without one. */}
+        <div className="flex items-center justify-between gap-3">
+          <CardTitle className="text-base">{title}</CardTitle>
+          {action && <div className="-my-1.5">{action}</div>}
+        </div>
         {loading ? (
           <Skeleton className="h-4 w-80 max-w-full" />
         ) : failed ? (

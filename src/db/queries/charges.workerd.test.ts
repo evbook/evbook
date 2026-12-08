@@ -98,6 +98,12 @@ describe("samePlace", () => {
     expect(f.costPerKwhCents.average).toBeCloseTo(20);
     expect(f.costCents).toMatchObject({ value: 900, average: 400, count: 1, below: 1 });
     expect(f.batteryAddedPct).toMatchObject({ value: 40, average: 40 });
+    // The others one by one, oldest first; an unpriced session has no price to draw.
+    expect(result.at).toBe(T + 3 * DAY);
+    expect(result.peers.map((p) => [p.id, p.figures.energyKwh, p.figures.costPerKwhCents])).toEqual([
+      [a, 20, 20],
+      [b, 10, null],
+    ]);
 
     const list = await samePlaceCharges(env.DB, current, "rated", 50);
     expect(list?.charges.map((c) => c.id)).toEqual([current, b, a]);

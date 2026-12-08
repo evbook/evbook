@@ -21,7 +21,16 @@ import {
   TableRowLink,
 } from "@/components/ui/table";
 import { SkeletonRows } from "@/components/TableSkeleton";
-import { CapNote, PeerCard, PeerFigures, PeerListToggle, useSorted, type FigureSpec } from "@/components/Peers";
+import {
+  CapNote,
+  PeerCard,
+  PeerChartSwitch,
+  PeerFigures,
+  PeerListToggle,
+  usePeerChart,
+  useSorted,
+  type FigureSpec,
+} from "@/components/Peers";
 
 /** A drive's average speed, from its distance and duration as the server works it out. */
 const avgSpeed = (d: DriveDto) =>
@@ -45,6 +54,7 @@ function matchText(match: { start: PlaceMatchDto; end: PlaceMatchDto }, radius: 
 export function SameRoute({ driveId }: { driveId: number }) {
   const units = useSettings();
   const [open, setOpen] = useState(false);
+  const [chart, setChart] = usePeerChart();
   const summary = useQuery({
     queryKey: ["drive", String(driveId), "same-route"],
     queryFn: () => api<SameRouteDto>(`/api/v1/drives/${driveId}/same-route`),
@@ -130,11 +140,26 @@ export function SameRoute({ driveId }: { driveId: number }) {
   ) : null;
 
   return (
-    <PeerCard title="Same route" description={description} loading={summary.isLoading} failed={summary.isError}>
+    <PeerCard
+      title="Same route"
+      description={description}
+      // Nothing is drawn against a single other one, so there is nothing to switch.
+      action={data && data.count > 1 && <PeerChartSwitch value={chart} onChange={setChart} />}
+      loading={summary.isLoading}
+      failed={summary.isError}
+    >
       {data && data.count > 0 && (
         <>
           <CardContent>
-            <PeerFigures specs={specs} figures={data.figures} thisLabel="This drive" />
+            <PeerFigures
+              specs={specs}
+              figures={data.figures}
+              peers={data.peers}
+              self={{ id: driveId, at: data.at }}
+              chart={chart}
+              thisLabel="This drive"
+              hrefFor={(id) => `/drives/${id}`}
+            />
           </CardContent>
           <PeerListToggle
             label={open ? "Hide the drives" : `Show the ${number(data.count + 1, 0)} drives on this route`}

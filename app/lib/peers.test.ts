@@ -1,6 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import type { PeerFigureDto } from "@shared/api-types";
-import { difference, ordinal, signed, signedPercent, standing, stripPositions, verdict } from "./peers";
+import {
+  chartPoints,
+  difference,
+  nearestIndex,
+  ordinal,
+  signed,
+  signedPercent,
+  standing,
+  stripPositions,
+  verdict,
+} from "./peers";
 
 const figure = (overrides: Partial<PeerFigureDto>): PeerFigureDto => ({
   value: 10,
@@ -113,5 +123,34 @@ describe("stripPositions", () => {
   it("draws nothing without a spread", () => {
     expect(stripPositions(figure({ count: 1 }))).toBeNull();
     expect(stripPositions(figure({ value: 5, min: 5, max: 5 }))).toBeNull();
+  });
+});
+
+describe("chartPoints", () => {
+  const peers = [
+    { id: 1, at: 100, figures: { km: 10 } },
+    { id: 2, at: 200, figures: { km: null } },
+    { id: 3, at: 300, figures: { km: 30 } },
+  ];
+
+  it("puts this event among the others by its start, and leaves out those without the figure", () => {
+    expect(chartPoints("km", peers, { id: 9, at: 250, value: 20 })).toEqual([
+      { id: 1, at: 100, value: 10, current: false },
+      { id: 9, at: 250, value: 20, current: true },
+      { id: 3, at: 300, value: 30, current: false },
+    ]);
+    expect(chartPoints("km", peers, { id: 9, at: 400, value: 20 }).map((p) => p.id)).toEqual([1, 3, 9]);
+  });
+
+  it("draws only the others when this event has no figure of its own", () => {
+    expect(chartPoints("km", peers, { id: 9, at: 250, value: null }).map((p) => p.id)).toEqual([1, 3]);
+  });
+});
+
+describe("nearestIndex", () => {
+  it("picks the nearest position, and the later of two on top of each other", () => {
+    expect(nearestIndex([0, 0.5, 1], 0.6)).toBe(1);
+    expect(nearestIndex([0.2, 0.2, 0.9], 0.1)).toBe(1);
+    expect(nearestIndex([], 0.5)).toBe(-1);
   });
 });
