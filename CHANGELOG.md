@@ -2,6 +2,14 @@
 
 Every EVBook release, newest first. Upgrade steps are under each version's **Upgrading**; see [docs/updating.md](docs/updating.md) for how to update.
 
+## 0.26.0 — 2026-12-08
+
+### New
+
+- **See every drive on a route, not only their average.** On a wide screen, the Same route card on a drive's page and the Same place card on a charge's now draw each figure as a line of dots, one for each of the other drives or sessions (the 200 most recent). Where many fall on the same value the colour deepens, so the usual figure shows as the darkest stretch and this drive stands out against it.
+- **Or see how a figure has changed over time.** Switch the card to **Over time** at its top right to follow each figure from the oldest drive to the newest. EVBook remembers which view you chose.
+- **Point at a dot to see which drive it was.** A popup gives its date and all of its figures, and a click opens it.
+
 ## 0.25.1 — 2026-12-07
 
 ### Fixed
