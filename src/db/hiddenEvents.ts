@@ -41,7 +41,7 @@ export async function reconstructHiddenEvents(db: SqlDatabase, now = Date.now())
   let recorded = 0;
   let reached = to;
   for (const car of cars.results) {
-    const readings = await readingsFor(db, car.id, from - MAX_HIDDEN_SPAN_MS, to);
+    const readings = await readingsFor(db, car.id, await lookBackFrom(db, car.id, from), to);
     const hidden = findHiddenEvents(readings).filter((e) => e.to.at > from && e.to.at <= to);
     let lastTo: number | null = null;
     for (const event of hidden) {
@@ -76,6 +76,29 @@ async function earliestReading(db: SqlDatabase): Promise<number | null> {
 }
 
 /**
+ * Where a car's readings must start for this run to see every gap that ends
+ * after `from`: the last parked position at or before it. The reading a gap
+ * opens on is no later than that one, or is a recorded event's end, itself no
+ * earlier; and a parked row that sits inside an event drags its event in, whose
+ * own ends say what happened. Never further back than a hidden event can span.
+ *
+ * Reading the full span every time instead cost a week of a car's history per
+ * car every ten minutes, though a caught-up sweep looks at ten minutes of it.
+ */
+async function lookBackFrom(db: SqlDatabase, carId: number, from: number): Promise<number> {
+  const floor = from - MAX_HIDDEN_SPAN_MS;
+  const last = await db
+    .prepare(
+      `SELECT date_at FROM positions
+       WHERE car_id = ?1 AND drive_id IS NULL AND date_at <= ?2 AND date_at >= ?3
+       ORDER BY date_at DESC LIMIT 1`,
+    )
+    .bind(carId, from, floor)
+    .first<{ date_at: number }>();
+  return last?.date_at ?? floor;
+}
+
+/**
  * Every reading of one car in a window, in time order: both ends of each drive
  * and charge, and the parked positions between them. A parked row inside an
  * event's span is the event's own (the wake row a drive opens on, a session's
@@ -94,7 +117,7 @@ async function readingsFor(db: SqlDatabase, carId: number, from: number, to: num
        FROM drives d
        LEFT JOIN positions sp ON sp.id = d.start_position_id
        LEFT JOIN positions ep ON ep.id = d.end_position_id
-       WHERE d.car_id = ?1 AND d.end_date_at IS NOT NULL AND d.end_date_at >= ?2 AND d.start_date_at <= ?3`,
+       WHERE d.car_id = ?1 AND d.end_date_at >= ?2 AND +d.start_date_at <= ?3`,
     )
     .bind(carId, from, to)
     .all<{
@@ -115,7 +138,7 @@ async function readingsFor(db: SqlDatabase, carId: number, from: number, to: num
       `SELECT cp.id, cp.start_date_at, cp.end_date_at, cp.start_battery_level, cp.end_battery_level,
               cp.position_id, p.odometer
        FROM charging_processes cp LEFT JOIN positions p ON p.id = cp.position_id
-       WHERE cp.car_id = ?1 AND cp.end_date_at IS NOT NULL AND cp.end_date_at >= ?2 AND cp.start_date_at <= ?3`,
+       WHERE cp.car_id = ?1 AND cp.end_date_at >= ?2 AND +cp.start_date_at <= ?3`,
     )
     .bind(carId, from, to)
     .all<{
@@ -135,7 +158,12 @@ async function readingsFor(db: SqlDatabase, carId: number, from: number, to: num
        ORDER BY date_at`,
     )
     .bind(carId, from, to)
-    .all<{ id: number; date_at: number; odometer: number | null; battery_level: number | null }>();
+    .all<{
+      id: number;
+      date_at: number;
+      odometer: number | null;
+      battery_level: number | null;
+    }>();
 
   const readings: Reading[] = [];
   const spans: [number, number][] = [];
@@ -181,7 +209,12 @@ async function readingsFor(db: SqlDatabase, carId: number, from: number, to: num
   }
   for (const p of parked.results) {
     if (spans.some(([start, end]) => p.date_at >= start && p.date_at <= end)) continue;
-    readings.push({ at: p.date_at, km: p.odometer, soc: p.battery_level, positionId: p.id });
+    readings.push({
+      at: p.date_at,
+      km: p.odometer,
+      soc: p.battery_level,
+      positionId: p.id,
+    });
   }
 
   // Ends before starts at the same instant, so a zero-length gap between two

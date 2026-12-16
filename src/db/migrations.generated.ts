@@ -255,5 +255,12 @@ export const MIGRATIONS: readonly BundledMigration[] = [
     "statements": [
       "ALTER TABLE settings ADD COLUMN mcp_enabled INTEGER NOT NULL DEFAULT 0"
     ]
+  },
+  {
+    "name": "0023_event_end_indexes.sql",
+    "statements": [
+      "CREATE INDEX IF NOT EXISTS drives_car_id_end_date_at ON drives (car_id, end_date_at)",
+      "CREATE INDEX IF NOT EXISTS charging_processes_car_id_end_date_at ON charging_processes (car_id, end_date_at)"
+    ]
   }
 ];
