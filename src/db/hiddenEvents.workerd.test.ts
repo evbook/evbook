@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { countingDatabase } from "../../test/counting";
 import { reconstructHiddenEvents } from "./hiddenEvents";
 
 /**
@@ -180,5 +181,76 @@ describe("hidden-event sweep", () => {
     // An hour ago: the poller may still be closing it.
     await position(NOW - HOUR, 1020, 75);
     expect(await sweep()).toBe(0);
+  });
+
+  it("finds the same gaps run by run as in one pass, though a gap opens before the last run", async () => {
+    const history = async () => {
+      await drive(T0, 1000, 10, 80);
+      await position(T0 + 2 * HOUR, 1010, 78);
+      // Asleep for two days, then parked further on: a drive nobody saw.
+      await position(T0 + 50 * HOUR, 1043, 70, null, 52.9);
+      // A charge that spans the parked rows written during it.
+      await env.DB.prepare(
+        "INSERT INTO charging_processes (car_id, start_date_at, end_date_at, start_battery_level, end_battery_level) " +
+          "VALUES (?, ?, ?, 70, 90)",
+      )
+        .bind(CAR_ID, T0 + 51 * HOUR, T0 + 60 * HOUR)
+        .run();
+      await position(T0 + 55 * HOUR, 1043, 80);
+      await position(T0 + 61 * HOUR, 1043, 90);
+      // A recorded drive with an odd parked row inside it, then a gap that
+      // both drove and charged.
+      await drive(T0 + 70 * HOUR, 1043, 8, 88);
+      await position(T0 + 70 * HOUR + 60_000, 1045, 87);
+      await position(T0 + 71 * HOUR, 1051, 86);
+      await position(T0 + 120 * HOUR, 1090, 95, null, 52.7);
+    };
+    const events = async () =>
+      [...(await reconstructed("drives")), ...(await reconstructed("charging_processes"))].map((r) => [
+        r.start_date_at,
+        r.end_date_at,
+        r.distance ?? r.end_battery_level,
+      ]);
+
+    await history();
+    expect(await sweep()).toBe(3);
+    const inOnePass = await events();
+
+    await reset();
+    await history();
+    // The cron's way: a run every hour, each finding only what ended since the last.
+    for (let now = T0; now <= NOW; now += HOUR) await reconstructHiddenEvents(env.DB, now);
+    expect(await events()).toEqual(inOnePass);
+  }, 60_000);
+
+  it("reads the stretch since the last run, not the week before it", async () => {
+    // Six days parked, a reading every five minutes, then caught up.
+    await env.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1727)
+       INSERT INTO positions (car_id, date_at, latitude, longitude, odometer, battery_level)
+       SELECT ?1, ?2 + i * 300000, 52.5, 13.4, 1000, 80 FROM n`,
+    )
+      .bind(CAR_ID, NOW - 6 * 24 * HOUR)
+      .run();
+    await sweep();
+
+    const counted = countingDatabase(env.DB);
+    await reconstructHiddenEvents(counted.db, NOW + 10 * 60_000);
+    expect(counted.count.read).toBeLessThan(100);
+  });
+
+  it("finds each car's ended events through the end-date indexes", async () => {
+    const plan = async (sql: string) =>
+      (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(CAR_ID, 0, 1).all<{ detail: string }>()).results
+        .map((r) => r.detail)
+        .join("\n");
+    expect(
+      await plan("SELECT d.id FROM drives d WHERE d.car_id = ?1 AND d.end_date_at >= ?2 AND +d.start_date_at <= ?3"),
+    ).toContain("drives_car_id_end_date_at");
+    expect(
+      await plan(
+        "SELECT cp.id FROM charging_processes cp WHERE cp.car_id = ?1 AND cp.end_date_at >= ?2 AND +cp.start_date_at <= ?3",
+      ),
+    ).toContain("charging_processes_car_id_end_date_at");
   });
 });
