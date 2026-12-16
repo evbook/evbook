@@ -2,6 +2,17 @@
 
 Every EVBook release, newest first. Upgrade steps are under each version's **Upgrading**; see [docs/updating.md](docs/updating.md) for how to update.
 
+## 0.26.1 — 2026-12-16
+
+### Fixed
+
+- **Far fewer database reads in the background.** The check that fills in drives and charges EVBook didn't see now looks only at what's new since it last ran, ten minutes before. It used to reread a week of each car's history every time, which made up most of an idle install's database reads. That matters on Cloudflare's free plan, which allows 5 million rows read a day.
+
+### Upgrading
+
+- One new migration, `0023_event_end_indexes`, adds two indexes. It applies on the first request.
+- The migration only adds, so the previous release still runs on the upgraded database if you need to go back.
+
 ## 0.26.0 — 2026-12-08
 
 ### New
