@@ -20,8 +20,7 @@ together.**
 
 `wrangler.jsonc` stays because:
 
-- `@cloudflare/vitest-pool-workers` reads a wrangler config (`vitest.config.ts`
-  derives `wrangler.vitest.jsonc` from it).
+- `@cloudflare/vitest-plugin` reads a wrangler config.
 - `cf` cannot yet stream logs (`wrangler tail`).
 - Forks run *their own* copy of the deploy workflow, which may predate `cf`
   and runs `wrangler deploy` against whatever tag it installs.

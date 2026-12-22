@@ -4,6 +4,7 @@ import type { AppEnv } from "../platform/env";
 import { FAKE_PLEOS_CLIENT_ID, FAKE_PLEOS_SECRET, FakePleos } from "../../test/fake-pleos";
 import { PleosAuthActor } from "./pleosAuth";
 import { memoryStorage } from "../../test/memory-storage";
+import { until } from "../../test/until";
 
 const KEY = "test-encryption-key";
 const ACCOUNT = "pleos-test";
@@ -34,17 +35,19 @@ describe("PleosAuthActor", () => {
   it("leaves a key replaced while a token request was out alone, and hands out the new token", async () => {
     const fake = new FakePleos();
     let release!: () => void;
+    let reached = false;
     const held = new Promise<void>((resolve) => (release = resolve));
     const writes: string[] = [];
     const env = { ENCRYPTION_KEY: KEY, DB: await keyDb(writes) } as unknown as AppEnv;
     const actor = new PleosAuthActor(memoryStorage(), env, (async (input: RequestInfo | URL, init?: RequestInit) => {
+      reached = true;
       await held;
       return fake.fetch(input, init);
     }) as typeof fetch);
 
     const asked = actor.token(ACCOUNT);
     // While Pleos is answering, the owner pastes the key again: the old one is revoked, the new token adopted.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await until(() => reached);
     fake.revoke();
     await actor.adopt("adopted-token", Date.now() + 3_600_000);
     release();

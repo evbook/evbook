@@ -4,7 +4,7 @@
 # Debian rather than Alpine: the build installs native packages (tailwind's
 # oxide, workerd) that ship glibc binaries.
 
-FROM oven/bun:1.4.4-slim AS build
+FROM oven/bun:1.5.0-slim AS build
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 RUN bun install --frozen-lockfile
@@ -16,7 +16,7 @@ ARG BUILD_REVISION=""
 ARG BUILD_COMMITTED_AT=""
 RUN bun run build:app && bun run build:server
 
-FROM oven/bun:1.4.4-slim
+FROM oven/bun:1.5.0-slim
 # Links the GHCR package to the repository, so the image page shows the README
 # and the package can follow the repo's visibility.
 LABEL org.opencontainers.image.source="https://github.com/evbook/evbook"

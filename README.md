@@ -164,7 +164,7 @@ two cars and three years of generated history — no sign-up, nothing to install
 ### On Cloudflare
 
 You need a Cloudflare account (the free plan is enough), [Bun](https://bun.com)
-1.4 or newer, and Node 22.18 or newer — the Cloudflare CLI runs on it.
+1.5 or newer, and Node 22.18 or newer — the Cloudflare CLI runs on it.
 
 ```bash
 git clone https://github.com/evbook/evbook.git && cd evbook

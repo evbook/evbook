@@ -3,6 +3,7 @@ import { encryptString } from "../core/crypto";
 import type { AppEnv } from "../platform/env";
 import { AuthActor } from "./auth";
 import { memoryStorage } from "../../test/memory-storage";
+import { until } from "../../test/until";
 
 const KEY = "test-encryption-key";
 
@@ -121,14 +122,16 @@ describe("AuthActor refresh", () => {
     };
     // Tesla answers only once the owner has acted.
     let answer: () => void = () => {};
+    let asked = 0;
     const actor = new AuthActor(storage, actorEnv(), (async () => {
+      asked++;
       await new Promise<void>((resolve) => (answer = resolve));
       return Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 28_800 });
     }) as typeof fetch);
 
     await storage.put("auth", stale);
     const refreshed = actor.forceRefresh();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await until(() => asked === 1);
     await actor.signOut();
     answer();
     expect(await refreshed).toBe(false);
@@ -138,7 +141,7 @@ describe("AuthActor refresh", () => {
     // And a sign-in that lands meanwhile keeps its own pair.
     await storage.put("auth", stale);
     const again = actor.forceRefresh();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await until(() => asked === 2);
     const signedIn = { ...stale, refreshEnc: await encryptString(KEY, "refresh-new"), lastRefreshAt: 1 };
     await storage.put("auth", signedIn);
     answer();

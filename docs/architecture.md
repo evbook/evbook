@@ -61,7 +61,7 @@ aggregated by identical rules. [import.md](./import.md) has that pipeline.
 | Data fetching | TanStack Query | Polling for live summaries |
 | Maps | Leaflet + OSM raster tiles | Another provider with `MAP_TILE_URL` (§8.6) |
 | Validation | Zod | Tesla API payloads, API inputs, settings |
-| Testing | `bun test`, Vitest on `@cloudflare/vitest-pool-workers` for what needs workerd, Playwright | See [testing.md](./testing.md) |
+| Testing | `bun test`, Vitest on `@cloudflare/vitest-plugin` for what needs workerd, Playwright | See [testing.md](./testing.md) |
 | Deploy | `cf`, the Cloudflare CLI (`cloudflare.config.ts`; wrangler and `wrangler.jsonc` kept in step), or Docker / a Node process | See [cloudflare-cli.md](./cloudflare-cli.md), [vps.md](./vps.md) and [updating.md](./updating.md) |
 
 On Cloudflare, Durable Objects (SQLite-backed), D1, R2 and cron triggers are
@@ -928,7 +928,7 @@ is what lets an import replay another service's rows by the same rules.
 - **Pure and Node runtime specs** under `bun test`: the logic above, plus the
   server assembly, actor runtime, blob store and migrations.
 - **Worker integration tests** (`*.workerd.test.ts`) on
-  `@cloudflare/vitest-pool-workers` with real D1 and migrations, including the
+  `@cloudflare/vitest-plugin` with real D1 and migrations, including the
   Durable Object shells with controlled alarms.
 - **Browser stories** (`e2e/`, Playwright) against the Node runtime with a mock
   Tesla, geocoder and terrain server; `scripts/fake-tesla.mjs` serves the same

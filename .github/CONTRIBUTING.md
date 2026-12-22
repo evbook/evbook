@@ -23,7 +23,7 @@ Security problems go through [SECURITY.md](./SECURITY.md), not the issue tracker
 
 ## Setup
 
-[Bun](https://bun.com) 1.4 or newer, and Node 22.18 or newer for wrangler and
+[Bun](https://bun.com) 1.5 or newer, and Node 22.18 or newer for wrangler and
 `cf` (they do not run on Bun).
 
 ```bash

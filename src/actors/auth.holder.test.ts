@@ -4,6 +4,7 @@ import type { AppEnv } from "../platform/env";
 import { AuthActor, DEAD_AFTER_REFUSALS, RETRY_AFTER_MS, type StoredAuth } from "./auth";
 import { memoryStorage, type MemoryStorage } from "../../test/memory-storage";
 import { CHINA_HOST, CHINA_ISSUER, FakeTesla, GLOBAL_HOST, GLOBAL_ISSUER, fakeJwt } from "../../test/fake-tesla";
+import { until } from "../../test/until";
 
 /**
  * The Tesla token holder against a fake Tesla (test/fake-tesla.ts): the edge
@@ -313,7 +314,7 @@ describe("token context", () => {
     await plant(storage, fake);
     const release = fake.holdNext("/token");
     const forced = actor.forceRefresh();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await until(() => fake.tokenCalls().length === 1);
     const others = Promise.all([actor.getAccessContext(), actor.alarm(), actor.forceRefresh()]);
     release();
     const [context, , again] = await others;
@@ -328,7 +329,7 @@ describe("token context", () => {
     await plant(storage, fake, { expiresAt: Date.now() });
     const release = fake.holdNext("/token");
     const first = actor.getAccessContext();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await until(() => fake.tokenCalls().length === 1);
     const second = actor.getAccessContext();
     release();
     await Promise.all([first, second]);
@@ -344,7 +345,7 @@ describe("refresh while the owner acts (R26)", () => {
     await plant(storage, fake, { expiresAt: Date.now() });
     const release = fake.holdNext("/token");
     const forced = actor.forceRefresh();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await until(() => fake.tokenCalls().length === 1);
     await actor.signOut();
     release();
     expect(await forced).toBe(false);
@@ -358,7 +359,7 @@ describe("refresh while the owner acts (R26)", () => {
     fake.failNext("/token", 401);
     const release = fake.holdNext("/token");
     const forced = actor.forceRefresh();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await until(() => fake.tokenCalls().length === 1);
     await actor.signOut();
     release();
     expect(await forced).toBe(false);
@@ -371,7 +372,7 @@ describe("refresh while the owner acts (R26)", () => {
     await plant(storage, fake, { expiresAt: Date.now() });
     const release = fake.holdNext("/token");
     const forced = actor.forceRefresh();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await until(() => fake.tokenCalls().length === 1);
     expect((await actor.signIn(GLOBAL_JWT, "refresh-pasted")).ok).toBe(true);
     const signedIn = structuredClone(stored(storage));
     const alarm = await storage.getAlarm();
