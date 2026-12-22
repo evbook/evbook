@@ -4,7 +4,7 @@ import type { GlobalSettingsDto, TyrePressureDto, TyreRange, TyreStateDto } from
 import { TYRE_LABELS, TYRE_STATUS_LABELS, TYRE_THRESHOLDS, needsAttention, type TyreStatus } from "@shared/tyres";
 import * as u from "@/lib/units";
 
-import { CHART_COLORS, SeriesChart } from "@/components/SeriesChart";
+import { CHART_COLORS, SeriesChart, type Series } from "@/components/SeriesChart";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -142,9 +142,63 @@ const RANGES: readonly { value: TyreRange; label: string }[] = [
   { value: "12m", label: "12 months" },
 ];
 
+/** Clear of the green, amber and red the tile above uses for a tyre's status. */
+const TYRE_LINES = [
+  { key: "fl", color: CHART_COLORS.blue },
+  { key: "fr", color: CHART_COLORS.violet },
+  { key: "rl", color: CHART_COLORS.teal },
+  { key: "rr", color: CHART_COLORS.bronze },
+] as const;
+
 /**
- * Pressures over time, one chart per axle: left and right as lines, the car's
- * recommendation for that axle dashed. The data comes in even buckets with
+ * The dashed lines to hold the tyres against: one when the car recommends the
+ * same pressure all round, one per axle when it does not. The two are drawn
+ * alike, so the legend tells them apart by their latest value.
+ */
+function recommendedSeries(points: Record<string, number | null>[], units: GlobalSettingsDto): Series[] {
+  const line = (key: string, label: string): Series => ({
+    key,
+    label,
+    color: "var(--muted-foreground)",
+    unit: units.unitOfPressure,
+    dashed: true,
+  });
+  const has = (key: string) => points.some((p) => p[key] != null);
+  if (has("recommendedFront") && points.every((p) => p.recommendedFront === p.recommendedRear)) {
+    return [line("recommendedFront", "Recommended")];
+  }
+  return [line("recommendedFront", "Recommended front"), line("recommendedRear", "Recommended rear")].filter((s) =>
+    has(s.key),
+  );
+}
+
+function TyreLegend({ series, points }: { series: Series[]; points: Record<string, number | null>[] }) {
+  return (
+    <ul
+      aria-label="Lines on the chart"
+      className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums"
+    >
+      {series.map((s) => {
+        const latest = s.dashed ? points.flatMap((p) => p[s.key] ?? []).at(-1) : null;
+        return (
+          <li key={s.key} className="flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              className={cn("w-4 border-t-2", s.dashed && "border-dashed")}
+              style={{ borderColor: s.color }}
+            />
+            {s.label}
+            {latest != null && ` ${latest} ${s.unit}`}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * Pressures over time, all four tyres on one chart, with the car's
+ * recommendation dashed. The data comes in even buckets with
  * nulls where nothing was read, and the lines break there rather than drawing a
  * reading nobody took.
  */
@@ -164,11 +218,20 @@ export function TyreHistory({
   defaultOpen: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const unit = units.unitOfPressure;
-  const axles = [
-    { title: "Front axle", left: "fl", right: "fr", recommended: "recommendedFront" },
-    { title: "Rear axle", left: "rl", right: "rr", recommended: "recommendedRear" },
-  ] as const;
+  const points = (data?.points ?? []).map((p) => ({
+    at: p.at,
+    fl: u.pressureValue(p.fl, units),
+    fr: u.pressureValue(p.fr, units),
+    rl: u.pressureValue(p.rl, units),
+    rr: u.pressureValue(p.rr, units),
+    recommendedFront: u.pressureValue(p.recommendedFront, units),
+    recommendedRear: u.pressureValue(p.recommendedRear, units),
+  }));
+  const empty = points.every((p) => TYRE_LINES.every(({ key }) => p[key] == null));
+  const series: Series[] = [
+    ...TYRE_LINES.map(({ key, color }) => ({ key, label: TYRE_LABELS[key], color, unit: units.unitOfPressure })),
+    ...recommendedSeries(points, units),
+  ];
   const domain: [number, number] | undefined = data ? [data.from, data.to - data.bucketMs] : undefined;
   const format = (value: number) => formatDate(value, range === "12m" ? "monthYear" : "date", units.timezone);
 
@@ -192,48 +255,27 @@ export function TyreHistory({
         {open && <Segmented label="Pressure history range" value={range} options={RANGES} onChange={onRange} />}
       </CardHeader>
       {open && (
-        <CardContent className="space-y-6">
-          {axles.map((axle) => {
-            const points = (data?.points ?? []).map((p) => ({
-              at: p.at,
-              left: u.pressureValue(p[axle.left], units),
-              right: u.pressureValue(p[axle.right], units),
-              recommended: u.pressureValue(p[axle.recommended], units),
-            }));
-            const empty = points.every((p) => p.left == null && p.right == null);
-            return (
-              <section key={axle.title} aria-label={axle.title} className="space-y-2">
-                <h3 className="text-sm font-medium">{axle.title}</h3>
-                {loading ? (
-                  <Skeleton className="h-[200px]" />
-                ) : empty ? (
-                  <p className="py-8 text-center text-sm text-muted-foreground">
-                    No pressures read in this range — the car was not awake to report them.
-                  </p>
-                ) : (
-                  <SeriesChart
-                    data={points}
-                    xKey="at"
-                    xDomain={domain}
-                    xFormatter={format}
-                    breakGaps
-                    height={200}
-                    series={[
-                      { key: "left", label: "Left", color: CHART_COLORS.blue, unit },
-                      { key: "right", label: "Right", color: CHART_COLORS.violet, unit },
-                      {
-                        key: "recommended",
-                        label: "Recommended",
-                        color: "var(--muted-foreground)",
-                        unit,
-                        dashed: true,
-                      },
-                    ]}
-                  />
-                )}
-              </section>
-            );
-          })}
+        <CardContent className="space-y-4">
+          {loading ? (
+            <Skeleton className="h-[300px]" />
+          ) : empty ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              No pressures read in this range — the car was not awake to report them.
+            </p>
+          ) : (
+            <>
+              <TyreLegend series={series} points={points} />
+              <SeriesChart
+                data={points}
+                xKey="at"
+                xDomain={domain}
+                xFormatter={format}
+                breakGaps
+                height={280}
+                series={series}
+              />
+            </>
+          )}
           <p className="text-xs text-muted-foreground">
             Each point is the average of what was read in that{" "}
             {range === "7d" ? "six hours" : range === "30d" ? "day" : "week"}. A break in a line is a stretch with no

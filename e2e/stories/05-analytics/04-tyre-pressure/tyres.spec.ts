@@ -64,13 +64,19 @@ test("owner spots a slow leak from the tyre history", async ({ page, story }) =>
   await step("pressures over time", async () => {
     // Open from the start: a tyre is warning, and the slope is what to look at.
     await expect(history.getByRole("button", { name: "Pressures over time" })).toHaveAttribute("aria-expanded", "true");
-    await expect(history.getByRole("region", { name: "Front axle" })).toBeVisible();
-    await expect(history.getByRole("region", { name: "Rear axle" })).toBeVisible();
-    // Left, right and the dashed recommendation on each axle.
-    await expect(history.locator(".recharts-line-curve")).toHaveCount(6);
-    await expect(history.locator(".recharts-line-curve[stroke-dasharray]")).toHaveCount(2);
+    // Four tyres and one dashed recommendation: this car's is the same on both axles.
+    const legend = history.getByRole("list", { name: "Lines on the chart" });
+    await expect(legend.getByRole("listitem")).toHaveText([
+      "Front left",
+      "Front right",
+      "Rear left",
+      "Rear right",
+      "Recommended 2.9 bar",
+    ]);
+    await expect(history.locator(".recharts-line-curve")).toHaveCount(5);
+    await expect(history.locator(".recharts-line-curve[stroke-dasharray]")).toHaveCount(1);
     await page.mouse.move(0, 0);
-    await history.getByRole("region", { name: "Rear axle" }).scrollIntoViewIfNeeded();
+    await history.locator(".recharts-surface").first().scrollIntoViewIfNeeded();
     await story.shot("pressures over thirty days");
   });
 
@@ -78,14 +84,14 @@ test("owner spots a slow leak from the tyre history", async ({ page, story }) =>
     await history.getByRole("button", { name: "12 months" }).click();
     await expect(history.getByRole("button", { name: "12 months" })).toHaveAttribute("aria-pressed", "true");
     await expect(history.getByText(/average of what was read in that week/)).toBeVisible();
-    await expect(history.locator(".recharts-line-curve")).toHaveCount(6);
+    await expect(history.locator(".recharts-line-curve")).toHaveCount(5);
     await page.mouse.move(0, 0);
     await story.shot("pressures over twelve months");
   });
 
   await step("collapse the history", async () => {
     await history.getByRole("button", { name: "Pressures over time" }).click();
-    await expect(history.getByRole("region", { name: "Front axle" })).toHaveCount(0);
+    await expect(history.locator(".recharts-line-curve")).toHaveCount(0);
     await story.shot("history collapsed");
   });
 });
