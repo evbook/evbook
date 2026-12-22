@@ -2,6 +2,8 @@ import { expect, step, test } from "../../../harness/story";
 
 /** See story.md. */
 test("owner spots a slow leak from the tyre history", async ({ page, story }) => {
+  // The car then stands still in its resting pose instead of turning into it.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await step("the dot on the navigation, from any page", async () => {
     await story.goto("/drives");
     // Desktop shows it on the Insights menu in the header, a phone on the
@@ -30,6 +32,20 @@ test("owner spots a slow leak from the tyre history", async ({ page, story }) =>
     for (const corner of ["fl", "fr", "rr"]) {
       await expect(tile.getByTestId(`tyre-${corner}`)).toHaveAttribute("data-status", "ok");
     }
+    // The drawing: four wheels, and a sideways drag turns the car.
+    const car = tile.getByTestId("tyre-car");
+    await expect(car.locator("[data-corner]")).toHaveCount(4);
+    await car.scrollIntoViewIfNeeded();
+    const hub = car.locator('[data-corner="rl"] circle');
+    const before = await hub.getAttribute("cx");
+    const box = (await car.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 - 60, box.y + box.height / 2);
+    await page.mouse.up();
+    await expect(hub).not.toHaveAttribute("cx", before!);
+    await car.dblclick();
+    await expect(hub).toHaveAttribute("cx", before!);
     await page.mouse.move(0, 0);
     // The low tyre, framed: on a phone the tile is taller than the screen.
     await tile.getByTestId("tyre-rl").evaluate((el) => el.scrollIntoView({ block: "center" }));

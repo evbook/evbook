@@ -29,7 +29,7 @@ A tyre the car did not report is shown as not reported, never as fine.
 |---|------|----------|
 | 1 | Open Drives | The Insights entry in the navigation carries an amber dot |
 | 2 | Open the Insights menu | Health carries the dot, named for a screen reader as a tyre needing attention |
-| 3 | Open Health and look at the tyre tile | Four wheels laid out as on the car; rear left reads 2.40 bar against 2.90 recommended, marked Low; the rest OK |
+| 3 | Open Health and look at the tyre tile | A car in 3D outline, each tyre in its status's colour with a line to its reading; rear left reads 2.40 bar against 2.90 recommended, marked Low; the rest OK |
 | 4 | Read how the status is decided | The car's warnings first, then 10 % under / 25 % under / 20 % over the recommendation |
 | 5 | Look at pressures over time | Opened already, because a tyre warns: a front and a rear axle chart, left and right lines and the recommendation dashed; the rear left slopes down |
 | 6 | Switch to 12 months | The same charts over the year, by week |

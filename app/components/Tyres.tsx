@@ -8,6 +8,7 @@ import { CHART_COLORS, SeriesChart } from "@/components/SeriesChart";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TyreCar } from "@/components/TyreCar";
 import { InfoTip } from "@/components/InfoTip";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/datetime";
@@ -83,7 +84,7 @@ function Wheel({ tyre, units }: { tyre: TyreStateDto; units: GlobalSettingsDto }
 
 /**
  * The four tyres where they sit on the car: front pair on top, rear pair
- * below, the body between them. Each shows its pressure against its axle's
+ * below, the car itself between them (`TyreCar`). Each shows its pressure against its axle's
  * recommendation and the status `shared/tyres.ts` gives it.
  */
 export function TyreTile({
@@ -102,6 +103,8 @@ export function TyreTile({
     return loading || !tyre ? <Skeleton className="h-[108px] rounded-xl" /> : <Wheel tyre={tyre} units={units} />;
   };
 
+  const status = (corner: TyreStateDto["corner"]) => byCorner(corner)?.status ?? "unknown";
+
   return (
     <Card data-testid="tyre-tile">
       <CardHeader>
@@ -118,18 +121,15 @@ export function TyreTile({
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="mx-auto grid max-w-xl grid-cols-[minmax(0,1fr)_3.5rem_minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,1fr)_5rem_minmax(0,1fr)]">
+        <div className="mx-auto grid max-w-3xl grid-cols-2 gap-x-3 sm:grid-cols-[11rem_minmax(0,1fr)_11rem] sm:gap-x-0 sm:gap-y-3 [&>*]:self-center">
           {cell("fl")}
-          <div
-            aria-hidden="true"
-            className="row-span-2 flex flex-col items-center justify-between rounded-[2rem] border-2 border-dashed border-border py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
-          >
-            <span>Front</span>
-            <span>Rear</span>
-          </div>
+          <TyreCar
+            statuses={{ fl: status("fl"), fr: status("fr"), rl: status("rl"), rr: status("rr") }}
+            className="order-1 col-span-2 sm:order-none sm:col-span-1 sm:row-span-2"
+          />
           {cell("fr")}
-          {cell("rl")}
-          {cell("rr")}
+          <div className="order-2 sm:order-none">{cell("rl")}</div>
+          <div className="order-2 sm:order-none">{cell("rr")}</div>
         </div>
       </CardContent>
     </Card>
