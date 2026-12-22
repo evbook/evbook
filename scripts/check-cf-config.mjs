@@ -10,13 +10,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import ts from "typescript";
 
 const root = resolve(import.meta.dirname, "..");
 
-const parsed = ts.parseConfigFileTextToJson("wrangler.jsonc", readFileSync(resolve(root, "wrangler.jsonc"), "utf8"));
-if (parsed.error) throw new Error(`wrangler.jsonc: ${ts.flattenDiagnosticMessageText(parsed.error.messageText, "\n")}`);
-const w = parsed.config;
+const w = Bun.JSONC.parse(readFileSync(resolve(root, "wrangler.jsonc"), "utf8"));
 
 // UPDATE_REPO is read at deploy time, from the environment or from what the
 // checkout remembers (`git config evbook.updateRepo`); compare the default.

@@ -70,7 +70,10 @@ describe("the MQTT connection", () => {
     });
     const errors: string[] = [];
     connection.onError((message) => errors.push(message));
-    await until(() => connection!.connected);
+    // Not `connected`, which is true before the status has reached the broker.
+    let connects = 0;
+    connection.onConnect(() => connects++);
+    await until(() => connects === 1);
     expect(errors).toEqual(["Connection refused: Not authorized"]);
     expect(broker.retained.get("evbook/status")).toBe("online");
   });

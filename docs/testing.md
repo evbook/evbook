@@ -6,20 +6,21 @@ which runner owns a spec.
 | Layer | Runner | Lives | Command |
 |---|---|---|---|
 | Unit + Node runtime integration | `bun test` — pure logic, the app's stores, and the Node runtime's server assembly, actor runtime and migrations (`node:sqlite`) | **next to the code it covers**, `*.test.ts` | `bun test` |
-| Worker integration | Vitest on `@cloudflare/vitest-pool-workers` — real workerd, real D1, real migrations, Durable Objects | **next to the code it covers**, `*.workerd.test.ts` | `bun run test:workerd` |
+| Worker integration | Vitest on `@cloudflare/vitest-plugin` — real workerd, real D1, real migrations, Durable Objects | **next to the code it covers**, `*.workerd.test.ts` | `bun run test:workerd` |
 | User stories in a browser | Playwright against the whole local stack, the Node runtime's server running on Bun | `e2e/stories/<category>/<story>/`, `*.spec.ts` | `bun run e2e` |
 
 ```bash
 bun run test           # layout, names, Worker-config and migration checks, bun test, then the workerd suite
-bun test               # just the bun half — about a second
+bun run test:bun       # just the bun half, one worker per core — a few seconds
+bun test <file>        # one spec, or --watch while working on it
 bun run test:workerd   # just the workerd half
-bun run lint           # correctness rules (no style rules); see eslint.config.js
+bun run lint           # correctness rules (no style rules); see [lint] in bunfig.toml
 bun run format         # bun fmt; `format:check` is what CI runs
 bun run test:layout    # just the layout rule below
 bun run test:names     # no file names a project EVBook must not name (scripts/check-names.mjs)
 bun run test:cf-config # cloudflare.config.ts and wrangler.jsonc agree (docs/cloudflare-cli.md)
 bun run test:npm-compat # package-lock.json agrees with bun.lock (docs/development.md#dependencies)
-bun run typecheck      # app, worker, node runtime, e2e and tooling sources
+bun run typecheck      # bun check: app, worker, node runtime, e2e and tooling sources
 bun run e2e            # the user stories, both viewports
 ```
 
@@ -35,7 +36,7 @@ and imports from `vitest`. Everything else is `<module>.test.ts` and imports fro
 `bun:test`. bunfig.toml keeps `bun test` off the workerd specs, and
 vitest.config.ts collects nothing else.
 
-Prefer a bun spec: the whole bun half runs in about a second, the workerd half
+Prefer a bun spec: the whole bun half runs in a few seconds, the workerd half
 in over a minute. Reach for workerd when the behaviour lives in SQL, routing or a
 Durable Object, not to test a pure function that happens to be called from one.
 
@@ -43,7 +44,7 @@ Durable Object, not to test a pure function that happens to be called from one.
 
 Vitest is a test-only devDependency, and it has exactly one job. The only way to
 run specs inside workerd, the Cloudflare Workers runtime, is
-`@cloudflare/vitest-pool-workers`, and that pool is built on Vitest. `bun test`
+`@cloudflare/vitest-plugin`, and that pool is built on Vitest. `bun test`
 cannot run inside workerd. The Cloudflare-specific behaviour therefore stays on
 Vitest: real D1 with the real migrations, Durable Object storage and alarms, R2,
 and the Worker's bindings as `wrangler.jsonc` defines them.
@@ -51,7 +52,7 @@ and the Worker's bindings as `wrangler.jsonc` defines them.
 The suite runs at production's compatibility date, the one in `wrangler.jsonc`.
 `vitest.config.ts` refuses to start when the pool's runtime is older than that
 date, rather than lowering it. Moving the date forward can therefore mean
-updating `@cloudflare/vitest-pool-workers` in the same change.
+updating `@cloudflare/vitest-plugin` in the same change.
 
 Nothing else needs Vitest. The app, the Worker, the Node runtime and the
 `bun test` half never import it. The Docker build stage installs it along with
@@ -129,6 +130,9 @@ timers). There is no `vi.stubGlobal`: stub a global with
 `vi.restoreAllMocks()` in `afterEach`. Each spec file is typechecked by the
 project of the code it covers (`test/bun-test.d.ts` brings in `bun:test` alone,
 not Bun's globals).
+
+Spec files run at the same time, several to a core, so a fixed sleep is a race:
+wait for the thing itself, with `until()` from `test/until.ts`.
 
 ## Writing a worker spec
 

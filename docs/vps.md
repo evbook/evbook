@@ -35,7 +35,7 @@ vice versa.
 
 ## Without Docker
 
-Bun 1.4 is what the image runs. The server bundle is built with `--target=node`
+Bun 1.5 is what the image runs. The server bundle is built with `--target=node`
 and needs nothing but `node:` built-ins, so Node 22.13 or newer (the unflagged
 `node:sqlite`) runs the same `dist/server/main.js`.
 

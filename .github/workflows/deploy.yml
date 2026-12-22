@@ -60,7 +60,7 @@ jobs:
       # Bun installs and builds; Node stays because wrangler and cf run on it.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
       - uses: actions/setup-node@v4
         with:
           node-version: 24

@@ -3,6 +3,7 @@ import type { AppEnv } from "../platform/env";
 import { FAKE_API_HOST, FAKE_CLIENT, FAKE_ISSUER, FAKE_LINK_URL, FakeVolvo } from "../../test/fake-volvo";
 import { VolvoAuthActor, describeToken, keepAliveAt } from "./volvoAuth";
 import { memoryStorage } from "../../test/memory-storage";
+import { until } from "../../test/until";
 
 function jwt(claims: Record<string, unknown>): string {
   const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -90,15 +91,19 @@ describe("VolvoAuthActor", () => {
   it("keeps a grant from a consent completed while the old one was being revoked", async () => {
     const actor = await connected();
     let release!: () => void;
+    let revoking = false;
     const held = new Promise<void>((resolve) => (release = resolve));
     const passOn = fake.fetch as typeof fetch;
     send = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input instanceof Request ? input.url : input).endsWith("/revoke")) await held;
+      if (String(input instanceof Request ? input.url : input).endsWith("/revoke")) {
+        revoking = true;
+        await held;
+      }
       return passOn(input, init);
     }) as typeof fetch;
 
     const disconnected = actor.disconnect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await until(() => revoking);
     // The owner connects again in another tab while Volvo answers the revoke.
     const begun = await actor.beginAuthorization("https://x/api/v1/auth/volvo/callback");
     if (!begun.ok) throw new Error(begun.error);

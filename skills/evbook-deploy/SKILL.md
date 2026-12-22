@@ -45,7 +45,7 @@ bunx cf --version
 bunx cf auth whoami
 ```
 
-- Bun must be 1.4 or newer (it installs and runs the project's scripts), and
+- Bun must be 1.5 or newer (it installs and runs the project's scripts), and
   Node 22.18 or newer (`cf` requires it). If either is missing or older, stop and ask
   the user to upgrade.
 - `cf auth whoami` failing means they are not signed in to `cf`. Ask them to

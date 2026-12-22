@@ -124,14 +124,15 @@ and cannot give us, how collisions are resolved, and how to add a vendor.
 ```bash
 bun run test         # bun test, then the workerd suite (vitest, test-only; see testing.md)
 bun run format       # bun fmt (format:check in CI)
-bun run typecheck    # app, worker, Node runtime, e2e and tooling sources
+bun run typecheck    # bun check: app, worker, Node runtime, e2e and tooling sources
 bun run lint         # correctness rules, including the React Compiler ones
 bun run e2e          # user stories in a browser, both viewports
 ```
 
-Lint is [ESLint](../eslint.config.js) and carries no style rules — nothing in it
-reformats code or argues about naming. It is there for the React Compiler rules in
-`eslint-plugin-react-hooks`, which catch impure renders, refs written during
+Lint is `bun lint`, set up in the `[lint]` section of
+[`bunfig.toml`](../bunfig.toml), and carries no style rules — nothing in it
+reformats code or argues about naming. It is there for the React Compiler rules
+(`react-hooks/*`), which catch impure renders, refs written during
 render and state set inside effects, plus the react-query rule that checks a query
 key covers what its query function reads. Those are the mistakes this codebase has
 actually made. Note the reach of `react-hooks/purity`: it is intra-procedural, so
