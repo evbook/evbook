@@ -2,6 +2,21 @@
 
 Every EVBook release, newest first. Upgrade steps are under each version's **Upgrading**; see [docs/updating.md](docs/updating.md) for how to update.
 
+## 0.27.0 — 2026-12-22
+
+### New
+
+- **See your tyres on a 3D car.** The Tyres tile on Health now draws the car in outline, with each tyre in the colour of its status and a line to its reading. Drag to turn it and double-click to put it back. If your device asks for reduced motion, it stands still until you drag it.
+
+### Changes
+
+- **The Docker image now runs on Bun 1.5.** Nothing to change on your side.
+
+### Upgrading
+
+- No new migrations and no manual steps. You can go back to 0.26.1 at any time.
+- If you deploy from a checkout, the docs now ask for Bun 1.5 or newer (`bun upgrade`). Updates from Settings and Docker need nothing.
+
 ## 0.26.1 — 2026-12-16
 
 ### Fixed
