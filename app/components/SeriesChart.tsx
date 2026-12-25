@@ -543,7 +543,7 @@ function isolatedDot(data: ChartRow[], key: string, color: string) {
 }
 
 /** The popup's look, shared by the chart and anything that shows its popup elsewhere. */
-export const TOOLTIP_STYLE = {
+const TOOLTIP_STYLE = {
   contentStyle: {
     background: "color-mix(in oklch, var(--popover) 92%, transparent)",
     backdropFilter: "blur(8px)",
@@ -576,7 +576,8 @@ export function SeriesTooltip({
   label,
 }: {
   series: Series[];
-  row: Record<string, number | null>;
+  /** Numeric readings, or a pre-formatted string for a row like a camera pass. */
+  row: Record<string, string | number | null>;
   label: string;
 }) {
   const payload = series

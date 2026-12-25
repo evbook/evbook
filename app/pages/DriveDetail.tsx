@@ -24,7 +24,6 @@ import {
   CHART_COLORS,
   SeriesChart,
   SeriesTooltip,
-  TOOLTIP_STYLE,
   type ChartHighlightHandle,
   type Series,
 } from "@/components/SeriesChart";
@@ -267,23 +266,24 @@ export function DriveDetailPage() {
           const row = chartData[index];
           if (!row) return null;
           const x = chart.xAxis === "time" ? row.at : row.distance;
+          // A camera pass at this sample rides in the same popup as one more
+          // row — name left, speed/limit right — instead of a second box.
+          const passes = cameraByIndex.get(index) ?? [];
+          const series = [
+            ...compositeSeries,
+            ...passes.map((pass, i) => ({
+              key: `camera-${i}`,
+              label: pass.name,
+              color: pass.exceeded ? "#dc2626" : "#6b7280",
+            })),
+          ];
+          const popupRow: Record<string, string | number | null> = { ...row };
+          passes.forEach((pass, i) => {
+            popupRow[`camera-${i}`] =
+              `${u.speed(pass.speedKmh, units)}` + (pass.limitKmh != null ? ` / ${u.speed(pass.limitKmh, units)}` : "");
+          });
           return (
-            <>
-              <SeriesTooltip
-                series={compositeSeries}
-                row={row}
-                label={x != null ? xFormatter(x) : formatTime(row.at)}
-              />
-              {(cameraByIndex.get(index) ?? []).map((pass) => (
-                <div key={`${pass.cameraId}-${pass.at}`} className="mt-1 max-w-64" style={TOOLTIP_STYLE.contentStyle}>
-                  <span className="font-medium">{pass.name}</span>{" "}
-                  <span className={cn("tabular-nums", pass.exceeded && "font-medium text-red-600")}>
-                    {u.speed(pass.speedKmh, units)}
-                    {pass.limitKmh != null ? ` / ${u.speed(pass.limitKmh, units)}` : ""}
-                  </span>
-                </div>
-              ))}
-            </>
+            <SeriesTooltip series={series} row={popupRow} label={x != null ? xFormatter(x) : formatTime(row.at)} />
           );
         };
 
