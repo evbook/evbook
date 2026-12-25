@@ -543,7 +543,7 @@ function isolatedDot(data: ChartRow[], key: string, color: string) {
 }
 
 /** The popup's look, shared by the chart and anything that shows its popup elsewhere. */
-const TOOLTIP_STYLE = {
+export const TOOLTIP_STYLE = {
   contentStyle: {
     background: "color-mix(in oklch, var(--popover) 92%, transparent)",
     backdropFilter: "blur(8px)",

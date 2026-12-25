@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { ArrowLeft, Download, Plus } from "lucide-react";
-import type { DriveDetailDto } from "@shared/api-types";
+import type { CameraPassDto, DriveDetailDto } from "@shared/api-types";
 import { api } from "@/lib/api";
 import { newPlaceHref } from "@/lib/placeLinks";
 import * as u from "@/lib/units";
@@ -24,6 +24,7 @@ import {
   CHART_COLORS,
   SeriesChart,
   SeriesTooltip,
+  TOOLTIP_STYLE,
   type ChartHighlightHandle,
   type Series,
 } from "@/components/SeriesChart";
@@ -240,6 +241,22 @@ export function DriveDetailPage() {
   const xFormatter =
     chart.xAxis === "time" ? formatTime : (value: number) => `${number(value, 1)} ${units.unitOfLength}`;
 
+  // A camera pass belongs to the sample nearest its interpolated time, so the
+  // route popup can carry it alongside that sample's own readings.
+  const cameraByIndex = new Map<number, CameraPassDto[]>();
+  for (const pass of d.cameraPasses) {
+    let best = -1;
+    let bestDelta = Infinity;
+    d.positions.forEach((pos, i) => {
+      const delta = Math.abs(pos.at - pass.at);
+      if (delta < bestDelta) {
+        bestDelta = delta;
+        best = i;
+      }
+    });
+    if (best >= 0) cameraByIndex.set(best, [...(cameraByIndex.get(best) ?? []), pass]);
+  }
+
   // Hovering the route shows the chart's own popup for that sample. Positions and
   // time rows share an index; the label is the chart's x-axis reading where the
   // sample has one, and its time where it does not (no odometer that moment).
@@ -251,7 +268,22 @@ export function DriveDetailPage() {
           if (!row) return null;
           const x = chart.xAxis === "time" ? row.at : row.distance;
           return (
-            <SeriesTooltip series={compositeSeries} row={row} label={x != null ? xFormatter(x) : formatTime(row.at)} />
+            <>
+              <SeriesTooltip
+                series={compositeSeries}
+                row={row}
+                label={x != null ? xFormatter(x) : formatTime(row.at)}
+              />
+              {(cameraByIndex.get(index) ?? []).map((pass) => (
+                <div key={`${pass.cameraId}-${pass.at}`} className="mt-1 max-w-64" style={TOOLTIP_STYLE.contentStyle}>
+                  <span className="font-medium">{pass.name}</span>{" "}
+                  <span className={cn("tabular-nums", pass.exceeded && "font-medium text-red-600")}>
+                    {u.speed(pass.speedKmh, units)}
+                    {pass.limitKmh != null ? ` / ${u.speed(pass.limitKmh, units)}` : ""}
+                  </span>
+                </div>
+              ))}
+            </>
           );
         };
 
@@ -380,6 +412,11 @@ export function DriveDetailPage() {
           speedScale={units.unitOfLength}
           popup={routePopup}
           onHover={(index) => chartHighlight.current?.(index == null ? null : (chartData[index] ?? null))}
+          cameraPasses={d.cameraPasses.map((p) => ({
+            latitude: p.latitude,
+            longitude: p.longitude,
+            exceeded: p.exceeded,
+          }))}
         />
         {/* A reconstructed drive says the same above, in its own words. */}
         {!d.reconstructed && coverage !== "full" && (
@@ -407,6 +444,37 @@ export function DriveDetailPage() {
           </div>
         )}
       </Card>
+
+      {d.cameraPasses.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              Speed cameras · {d.cameraPasses.length} passed
+              {d.cameraPasses.some((p) => p.exceeded) &&
+                ` · ${d.cameraPasses.filter((p) => p.exceeded).length} over the limit`}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {d.cameraPasses.map((p) => (
+              <div key={`${p.cameraId}-${p.at}`} className="flex items-baseline justify-between gap-3 text-sm">
+                <span>
+                  <span className="tabular-nums">{formatTime(p.at)}</span> {p.name}
+                  {p.city && <span className="text-muted-foreground"> · {p.city}</span>}
+                </span>
+                <span className={cn("shrink-0 tabular-nums", p.exceeded && "font-medium text-red-600")}>
+                  {u.speed(p.speedKmh, units)}
+                  {p.limitKmh != null ? ` / ${u.speed(p.limitKmh, units)}` : ""}
+                </span>
+              </div>
+            ))}
+            <p className="pt-1 text-xs text-muted-foreground">
+              Camera locations: CyNAP (CC BY 4.0), OpenStreetMap contributors (ODbL). Speed at a camera is interpolated
+              from 2.5 s samples. “Over” means past the Cyprus police tolerance (urban 10% + 2 km/h, interurban 20%),
+              not just past the posted limit.
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       {!d.reconstructed && (
         <Card>

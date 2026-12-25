@@ -41,6 +41,11 @@ interface RouteMapProps {
   popup?: (index: number) => ReactNode;
   /** Told the index into `points` the route hover is on, and null when it leaves. */
   onHover?: (index: number | null) => void;
+  /**
+   * Fixed-camera passes on this route: red when over the camera's limit, grey
+   * within it. Markers only — the pass details ride in the route popup.
+   */
+  cameraPasses?: readonly { latitude: number; longitude: number; exceeded: boolean }[];
 }
 
 /**
@@ -63,6 +68,15 @@ const cursorIcon = () =>
   // className replaces leaflet-div-icon, whose default white box would frame the arrow.
   L.divIcon({ className: "route-cursor", html: CURSOR_HTML, iconSize: [22, 22], iconAnchor: [11, 11] });
 
+/** Camera badge for a pass: the lucide camera glyph in a disc — red when over, grey within. */
+const cameraIcon = (exceeded: boolean) =>
+  L.divIcon({
+    className: "route-camera",
+    html: `<div style="width:24px;height:24px;border-radius:9999px;background:${exceeded ? "#dc2626" : "#6b7280"};border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></div>`,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+  });
+
 /** How close to the line, in screen pixels, the pointer counts as over it. */
 const HOVER_HIT_PX = 14;
 
@@ -83,7 +97,7 @@ function stretchesOf(located: Located[]): { recorded: boolean; points: Located[]
 }
 
 /** Draws a drive's route and fits the map to it. */
-export function RouteMap({ points, className, cursorRef, speedScale, popup, onHover }: RouteMapProps) {
+export function RouteMap({ points, className, cursorRef, speedScale, popup, onHover, cameraPasses }: RouteMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
@@ -101,6 +115,7 @@ export function RouteMap({ points, className, cursorRef, speedScale, popup, onHo
   useEffect(() => {
     reportHover.current = onHover;
   });
+
   const bySpeed = speedScale != null && points.some((p) => p.speedKmh != null);
 
   useEffect(() => {
@@ -172,8 +187,16 @@ export function RouteMap({ points, className, cursorRef, speedScale, popup, onHo
     L.circleMarker(last, { radius: 6, color: "#fff", weight: 2, fillColor: "#e03131", fillOpacity: 1 })
       .bindTooltip("End")
       .addTo(group);
+    for (const pass of cameraPasses ?? []) {
+      L.marker([pass.latitude, pass.longitude], {
+        icon: cameraIcon(pass.exceeded),
+        interactive: false,
+        keyboard: false,
+        zIndexOffset: 500,
+      }).addTo(group);
+    }
     instance.fitBounds(L.latLngBounds(coords), { padding: [24, 24] });
-  }, [points, bySpeed]);
+  }, [points, bySpeed, cameraPasses]);
 
   useEffect(() => {
     placeCursor.current = (index) => {

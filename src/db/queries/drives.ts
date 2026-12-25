@@ -12,6 +12,8 @@ import type {
   SameRouteFigure,
 } from "@shared/api-types";
 import { encodePolyline, type LatLng } from "@shared/polyline";
+import { cameraPasses, camerasBbox, type CameraPoint, type SpeedCamera } from "@shared/cameras";
+import camerasCyJson from "@shared/cameras-cy.json";
 import {
   consumptionPer100km,
   consumptionSql,
@@ -25,6 +27,9 @@ import { uncertainty, uncertaintyColumns, type UncertaintyRow } from "./uncertai
 import type { SqlDatabase } from "../../platform/ports";
 
 /** Read queries for drives. Distances are km, energies kWh. */
+
+/** All camera datasets merged; add a country's JSON to this list as it lands. */
+const CAMERAS: SpeedCamera[] = [...(camerasCyJson as SpeedCamera[])];
 
 type DriveSort = "date" | "distance" | "duration" | "speed" | "consumption" | "energy" | "battery";
 
@@ -279,6 +284,47 @@ async function selectDrives(db: SqlDatabase, filters: DriveFilters): Promise<Dri
 export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promise<DriveListDto> {
   const where = buildWhere(filters);
   const drives = await selectDrives(db, filters);
+
+  // Camera counts for the page's drives, from one batched read of their
+  // positions inside the camera dataset's region (plus a degree of margin
+  // for segment endpoints). Outside it the count is 0.
+  const bbox = camerasBbox(CAMERAS);
+  if (drives.length > 0 && bbox !== null) {
+    const ids = drives.map((d) => d.id);
+    const tracks = await db
+      .prepare(
+        `SELECT drive_id, date_at, latitude, longitude, speed, odometer FROM positions
+         WHERE drive_id IN (${ids.map(() => "?").join(",")})
+           AND latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?
+         ORDER BY drive_id, date_at`,
+      )
+      .bind(...ids, bbox.minLat - 1, bbox.maxLat + 1, bbox.minLon - 1, bbox.maxLon + 1)
+      .all<{
+        drive_id: number;
+        date_at: number;
+        latitude: number;
+        longitude: number;
+        speed: number | null;
+        odometer: number | null;
+      }>();
+    const byDrive = new Map<number, CameraPoint[]>();
+    for (const p of tracks.results) {
+      const list = byDrive.get(p.drive_id) ?? [];
+      list.push({
+        at: p.date_at,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        speedKmh: p.speed,
+        odometerKm: p.odometer,
+      });
+      byDrive.set(p.drive_id, list);
+    }
+    for (const drive of drives) {
+      const passes = cameraPasses(byDrive.get(drive.id) ?? [], CAMERAS);
+      drive.cameraPassCount = passes.length;
+      drive.cameraExceededCount = passes.filter((p) => p.exceeded).length;
+    }
+  }
 
   const totals = await db
     .prepare(
@@ -567,8 +613,35 @@ export async function getDrive(
       rated_battery_range_km: number | null;
     }>();
 
+  // Full-resolution track for camera passes: the downsampled chart points
+  // above are too sparse to interpolate speed at a camera.
+  const track = await db
+    .prepare(
+      `SELECT date_at, latitude, longitude, speed, odometer FROM positions
+       WHERE drive_id = ? AND latitude IS NOT NULL AND longitude IS NOT NULL
+       ORDER BY date_at`,
+    )
+    .bind(id)
+    .all<{
+      date_at: number;
+      latitude: number;
+      longitude: number;
+      speed: number | null;
+      odometer: number | null;
+    }>();
+
   return {
     ...toDto(row),
+    cameraPasses: cameraPasses(
+      track.results.map((p) => ({
+        at: p.date_at,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        speedKmh: p.speed,
+        odometerKm: p.odometer,
+      })),
+      CAMERAS,
+    ),
     startLatitude: row.start_latitude,
     startLongitude: row.start_longitude,
     endLatitude: row.end_latitude,

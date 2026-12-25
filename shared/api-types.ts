@@ -715,6 +715,12 @@ export interface DriveDto {
   reconstructed: boolean;
   /** Its first position is where the car was parked, not a sample. */
   originReconstructed: boolean;
+  /**
+   * Fixed-camera passes counted by the drives list only (Cyprus dataset);
+   * absent on other DriveDto responses where nobody counted.
+   */
+  cameraPassCount?: number;
+  cameraExceededCount?: number;
 }
 
 interface DrivePointDto {
@@ -732,9 +738,24 @@ interface DrivePointDto {
   rangeKm: number | null;
 }
 
+/** One fixed-camera pass on a drive, speed interpolated at the camera. Speeds are km/h. */
+export interface CameraPassDto {
+  cameraId: string;
+  name: string;
+  city: string;
+  at: number;
+  latitude: number;
+  longitude: number;
+  speedKmh: number;
+  limitKmh: number | null;
+  exceeded: boolean;
+}
+
 export interface DriveDetailDto extends DriveDto {
   positionCount: number;
   positions: DrivePointDto[];
+  /** Fixed-camera passes (Cyprus dataset), in drive order. */
+  cameraPasses: CameraPassDto[];
   /**
    * Where each end of the drive actually is, plus whether it already fell inside
    * a geo-fence — what the "add a geo-fence here" links need: the true endpoint
