@@ -716,8 +716,10 @@ export interface DriveDto {
   /** Its first position is where the car was parked, not a sample. */
   originReconstructed: boolean;
   /**
-   * Fixed-camera passes counted by the drives list only (Cyprus dataset);
-   * absent on other DriveDto responses where nobody counted.
+   * Fixed-camera passes counted by the drives list, only for drives with
+   * positions inside a camera dataset's region; absent elsewhere (other
+   * DriveDto responses, and drives in countries without camera data) —
+   * the UI hides the column when no row on the page carries a count.
    */
   cameraPassCount?: number;
   cameraExceededCount?: number;

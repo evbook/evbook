@@ -320,7 +320,11 @@ export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promis
       byDrive.set(p.drive_id, list);
     }
     for (const drive of drives) {
-      const passes = cameraPasses(byDrive.get(drive.id) ?? [], CAMERAS);
+      // No positions in the dataset's region: leave the counts absent so
+      // the UI can hide the column entirely for unsupported countries.
+      const points = byDrive.get(drive.id);
+      if (!points) continue;
+      const passes = cameraPasses(points, CAMERAS);
       drive.cameraPassCount = passes.length;
       drive.cameraExceededCount = passes.filter((p) => p.exceeded).length;
     }

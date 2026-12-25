@@ -133,6 +133,8 @@ export function DrivesPage() {
   const bounds = ready ? drives.data?.bounds : undefined;
   const rows = (ready && drives.data?.drives) || [];
   const loadingRows = !ready || drives.isLoading;
+  // No camera dataset covers these drives: the column would be all dashes.
+  const showCameras = rows.some((d) => d.cameraPassCount != null);
 
   /*
     Divided by every drive in the selection, including any whose own figure is
@@ -334,12 +336,12 @@ export function DrivesPage() {
                       <SortHeader label="Energy" column="energy" state={filters} onChange={setFilters} align="right" />
                     </span>
                   </TableHead>
-                  <TableHead className="text-right">Cameras</TableHead>
+                  {showCameras && <TableHead className="text-right">Cameras</TableHead>}
                   <TableHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {loadingRows && <SkeletonRows columns={8} />}
+                {loadingRows && <SkeletonRows columns={showCameras ? 8 : 7} />}
                 {rows.map((drive) => (
                   <TableRowLink key={drive.id} to={`/drives/${drive.id}`}>
                     {/* The day leads and the times sit under it, so a column of rows
@@ -381,12 +383,16 @@ export function DrivesPage() {
                       {u.consumption(drive.consumptionKwhPer100km, units)}
                       <span className="block text-xs text-muted-foreground">{energyCell(drive.energyUsedKwh)}</span>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {drive.cameraPassCount ?? "–"}
-                      {(drive.cameraExceededCount ?? 0) > 0 && (
-                        <span className="block text-xs font-medium text-red-600">{drive.cameraExceededCount} over</span>
-                      )}
-                    </TableCell>
+                    {showCameras && (
+                      <TableCell className="text-right tabular-nums">
+                        {drive.cameraPassCount ?? "–"}
+                        {(drive.cameraExceededCount ?? 0) > 0 && (
+                          <span className="block text-xs font-medium text-red-600">
+                            {drive.cameraExceededCount} over
+                          </span>
+                        )}
+                      </TableCell>
+                    )}
                     <TableCell className="w-0 text-right">
                       <RowChevron to={`/drives/${drive.id}`} />
                     </TableCell>
