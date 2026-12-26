@@ -281,24 +281,33 @@ async function selectDrives(db: SqlDatabase, filters: DriveFilters): Promise<Dri
   return rows.results.map(toDto);
 }
 
-export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promise<DriveListDto> {
-  const where = buildWhere(filters);
-  const drives = await selectDrives(db, filters);
+export interface CameraCounts {
+  passed: number;
+  exceeded: number;
+}
 
-  // Camera counts for the page's drives, from one batched read of their
-  // positions inside the camera dataset's region (plus a degree of margin
-  // for segment endpoints). Outside it the count is 0.
+/**
+ * Camera pass counts per drive, from batched reads of the drives' positions
+ * inside the camera dataset's region (plus a degree of margin for segment
+ * endpoints), chunked so a long window reads in bounded batches. Drives
+ * with no positions in the region are absent from the map: no dataset
+ * covers them, which callers surface by omitting the counts entirely.
+ */
+export async function cameraCountsByDrive(db: SqlDatabase, ids: readonly number[]): Promise<Map<number, CameraCounts>> {
+  const counts = new Map<number, CameraCounts>();
   const bbox = camerasBbox(CAMERAS);
-  if (drives.length > 0 && bbox !== null) {
-    const ids = drives.map((d) => d.id);
+  if (bbox === null || ids.length === 0) return counts;
+
+  for (let start = 0; start < ids.length; start += 50) {
+    const chunk = ids.slice(start, start + 50);
     const tracks = await db
       .prepare(
         `SELECT drive_id, date_at, latitude, longitude, speed, odometer FROM positions
-         WHERE drive_id IN (${ids.map(() => "?").join(",")})
+         WHERE drive_id IN (${chunk.map(() => "?").join(",")})
            AND latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?
          ORDER BY drive_id, date_at`,
       )
-      .bind(...ids, bbox.minLat - 1, bbox.maxLat + 1, bbox.minLon - 1, bbox.maxLon + 1)
+      .bind(...chunk, bbox.minLat - 1, bbox.maxLat + 1, bbox.minLon - 1, bbox.maxLon + 1)
       .all<{
         drive_id: number;
         date_at: number;
@@ -319,14 +328,30 @@ export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promis
       });
       byDrive.set(p.drive_id, list);
     }
-    for (const drive of drives) {
-      // No positions in the dataset's region: leave the counts absent so
-      // the UI can hide the column entirely for unsupported countries.
-      const points = byDrive.get(drive.id);
-      if (!points) continue;
+    for (const [driveId, points] of byDrive) {
       const passes = cameraPasses(points, CAMERAS);
-      drive.cameraPassCount = passes.length;
-      drive.cameraExceededCount = passes.filter((p) => p.exceeded).length;
+      counts.set(driveId, {
+        passed: passes.length,
+        exceeded: passes.filter((p) => p.exceeded).length,
+      });
+    }
+  }
+  return counts;
+}
+
+export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promise<DriveListDto> {
+  const where = buildWhere(filters);
+  const drives = await selectDrives(db, filters);
+
+  const counts = await cameraCountsByDrive(
+    db,
+    drives.map((d) => d.id),
+  );
+  for (const drive of drives) {
+    const c = counts.get(drive.id);
+    if (c) {
+      drive.cameraPassCount = c.passed;
+      drive.cameraExceededCount = c.exceeded;
     }
   }
 

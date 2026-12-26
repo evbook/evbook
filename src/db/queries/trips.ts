@@ -10,6 +10,7 @@ import {
   type TripRun,
 } from "../../core/trips";
 import {
+  cameraCountsByDrive,
   END_LABEL as DRIVE_END_LABEL,
   END_REGION as DRIVE_END_REGION,
   JOINS as DRIVE_JOINS,
@@ -17,6 +18,7 @@ import {
   START_BATTERY,
   START_REGION as DRIVE_START_REGION,
   energyExpr,
+  type CameraCounts,
 } from "./drives";
 import { HAS_ENERGY, SESSION_ENERGY_KWH } from "./charges";
 import type { SqlDatabase } from "../../platform/ports";
@@ -220,7 +222,13 @@ function destinationOf(
   return { destinationLabel: best?.stop.label ?? null, destinationRegion: best?.stop.region ?? null };
 }
 
-function toDto(run: TripRun, allCharges: ChargeRow[], now: number, truncated: boolean): TripDto {
+function toDto(
+  run: TripRun,
+  allCharges: ChargeRow[],
+  now: number,
+  truncated: boolean,
+  cameraCounts: ReadonlyMap<number, CameraCounts>,
+): TripDto {
   const drives = run.drives;
   const first = drives[0]!;
   const last = drives[drives.length - 1]!;
@@ -246,6 +254,18 @@ function toDto(run: TripRun, allCharges: ChargeRow[], now: number, truncated: bo
     durationMin: drive.durationMin,
   }));
 
+  // Summed over the trip's covered drives; absent when none of them has
+  // positions inside a camera dataset's region.
+  let cameraPassCount: number | undefined;
+  let cameraExceededCount: number | undefined;
+  for (const drive of drives) {
+    const c = cameraCounts.get(drive.id);
+    if (c) {
+      cameraPassCount = (cameraPassCount ?? 0) + c.passed;
+      cameraExceededCount = (cameraExceededCount ?? 0) + c.exceeded;
+    }
+  }
+
   return {
     startAt: first.startAt,
     endAt,
@@ -268,6 +288,8 @@ function toDto(run: TripRun, allCharges: ChargeRow[], now: number, truncated: bo
     chargeCount: total(stops.map((stop) => stop.chargeCount)) ?? 0,
     chargedKwh: total(stops.map((stop) => stop.energyKwh)),
     costCents: total(stops.map((stop) => stop.costCents)),
+    cameraPassCount,
+    cameraExceededCount,
     startBatteryLevel: first.startBatteryLevel,
     endBatteryLevel: last.endBatteryLevel,
     // The charges' starting levels count too: the pack's low point of a long day is
@@ -347,6 +369,10 @@ export async function listTrips(db: SqlDatabase, filters: TripFilters): Promise<
   // the recorder's split segments would count against "everyday driving".
   const cleaned = normalizeTripDrives(input);
   const runs = detectTrips(cleaned, { ...TRIP_DEFAULTS, now });
+  const cameraCounts = await cameraCountsByDrive(
+    db,
+    runs.flatMap((run) => run.drives.map((drive) => drive.id)),
+  );
 
   /*
     Trips are grouped over a wider span than the window asked for, and only the ones
@@ -362,7 +388,7 @@ export async function listTrips(db: SqlDatabase, filters: TripFilters): Promise<
       const first = run.drives[0]!;
       const last = run.drives[run.drives.length - 1]!;
       const truncated = first.startAt <= readFrom || last.endAt >= readTo;
-      return toDto(run, charges.results, now, truncated);
+      return toDto(run, charges.results, now, truncated, cameraCounts);
     })
     .filter((trip) => trip.endAt > filters.from && trip.startAt < filters.to)
     .reverse();

@@ -59,6 +59,9 @@ describe("listTrips", () => {
       endLabel: "Home",
       destinationLabel: "Coast",
     });
+    // Berlin tracks are outside every camera dataset: no counts at all.
+    expect(trip.cameraPassCount).toBeUndefined();
+    expect(trip.cameraExceededCount).toBeUndefined();
     expect(trip.legs).toHaveLength(2);
     expect(trip.stops).toHaveLength(1);
     expect(trip.stops[0]).toMatchObject({ label: "Coast", geofenceId: coast, stayedMin: 120 });
@@ -81,6 +84,49 @@ describe("listTrips", () => {
     const trip = (await listTrips(env.DB, window)).trips[0]!;
     expect(trip.stops[0]).toMatchObject({ chargeCount: 2, energyKwh: 31, costCents: 900 });
     expect(trip).toMatchObject({ chargeCount: 2, chargedKwh: 31, costCents: 900 });
+  });
+
+  /** Replace a seeded drive's track with a straight Cyprus run through a camera at a fixed speed. */
+  async function cyprusTrack(driveId: number, at: number, speed: number) {
+    await env.DB.prepare("DELETE FROM positions WHERE drive_id = ?").bind(driveId).run();
+    let firstId = 0;
+    let lastId = 0;
+    for (let i = 0; i < 16; i++) {
+      const row = await env.DB.prepare(
+        "INSERT INTO positions (car_id, drive_id, date_at, latitude, longitude, speed, odometer, battery_level) " +
+          "VALUES (?, ?, ?, 34.66297, ?, ?, ?, 80) RETURNING id",
+      )
+        .bind(CAR_ID, driveId, at + i * 2500, 33.01 + i * 0.001, speed, 1000 + i * 0.0175)
+        .first<{ id: number }>();
+      if (i === 0) firstId = row!.id;
+      lastId = row!.id;
+    }
+    await env.DB.prepare("UPDATE drives SET start_position_id = ?, end_position_id = ? WHERE id = ?")
+      .bind(firstId, lastId, driveId)
+      .run();
+  }
+
+  it("sums camera passes and exceedances over the trip's drives", async () => {
+    const out = await seedDrive(CAR_ID, {
+      startAt: T,
+      distance: 50,
+      startGeofenceId: home,
+      endGeofenceId: coast,
+    });
+    await cyprusTrack(out, T, 63);
+    const back = await seedDrive(CAR_ID, {
+      startAt: T + 3 * 60_000 + 2 * HOUR,
+      distance: 50,
+      startGeofenceId: coast,
+      endGeofenceId: home,
+    });
+    await cyprusTrack(back, T + 3 * 60_000 + 2 * HOUR, 40);
+
+    const trip = (await listTrips(env.DB, window)).trips[0]!;
+    // One camera crossing per drive; only the 63 km/h leg is past the
+    // 57 km/h enforcement threshold at that camera's 50 limit.
+    expect(trip.cameraPassCount).toBe(2);
+    expect(trip.cameraExceededCount).toBe(1);
   });
 
   it("does not make a trip of everyday driving that stays short", async () => {

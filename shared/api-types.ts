@@ -1523,6 +1523,13 @@ export interface TripDto {
   chargeCount: number;
   chargedKwh: number | null;
   costCents: number | null;
+  /**
+   * Fixed-camera passes over the trip's drives, as on DriveDto: present
+   * only when at least one drive has positions inside a camera dataset's
+   * region, summed over the covered drives.
+   */
+  cameraPassCount?: number;
+  cameraExceededCount?: number;
   startBatteryLevel: number | null;
   endBatteryLevel: number | null;
   /** The lowest the pack got, which is the nerve of a long drive. */
