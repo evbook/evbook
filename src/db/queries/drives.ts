@@ -12,6 +12,8 @@ import type {
   SameRouteFigure,
 } from "@shared/api-types";
 import { encodePolyline, type LatLng } from "@shared/polyline";
+import { cameraPasses, camerasBbox, type CameraPoint, type SpeedCamera } from "@shared/cameras";
+import camerasCyJson from "@shared/cameras-cy.json";
 import {
   consumptionPer100km,
   consumptionSql,
@@ -25,6 +27,9 @@ import { uncertainty, uncertaintyColumns, type UncertaintyRow } from "./uncertai
 import type { SqlDatabase } from "../../platform/ports";
 
 /** Read queries for drives. Distances are km, energies kWh. */
+
+/** All camera datasets merged; add a country's JSON to this list as it lands. */
+const CAMERAS: SpeedCamera[] = [...(camerasCyJson as SpeedCamera[])];
 
 type DriveSort = "date" | "distance" | "duration" | "speed" | "consumption" | "energy" | "battery";
 
@@ -276,9 +281,79 @@ async function selectDrives(db: SqlDatabase, filters: DriveFilters): Promise<Dri
   return rows.results.map(toDto);
 }
 
+export interface CameraCounts {
+  passed: number;
+  exceeded: number;
+}
+
+/**
+ * Camera pass counts per drive, from batched reads of the drives' positions
+ * inside the camera dataset's region (plus a degree of margin for segment
+ * endpoints), chunked so a long window reads in bounded batches. Drives
+ * with no positions in the region are absent from the map: no dataset
+ * covers them, which callers surface by omitting the counts entirely.
+ */
+export async function cameraCountsByDrive(db: SqlDatabase, ids: readonly number[]): Promise<Map<number, CameraCounts>> {
+  const counts = new Map<number, CameraCounts>();
+  const bbox = camerasBbox(CAMERAS);
+  if (bbox === null || ids.length === 0) return counts;
+
+  for (let start = 0; start < ids.length; start += 50) {
+    const chunk = ids.slice(start, start + 50);
+    const tracks = await db
+      .prepare(
+        `SELECT drive_id, date_at, latitude, longitude, speed, odometer FROM positions
+         WHERE drive_id IN (${chunk.map(() => "?").join(",")})
+           AND latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?
+         ORDER BY drive_id, date_at`,
+      )
+      .bind(...chunk, bbox.minLat - 1, bbox.maxLat + 1, bbox.minLon - 1, bbox.maxLon + 1)
+      .all<{
+        drive_id: number;
+        date_at: number;
+        latitude: number;
+        longitude: number;
+        speed: number | null;
+        odometer: number | null;
+      }>();
+    const byDrive = new Map<number, CameraPoint[]>();
+    for (const p of tracks.results) {
+      const list = byDrive.get(p.drive_id) ?? [];
+      list.push({
+        at: p.date_at,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        speedKmh: p.speed,
+        odometerKm: p.odometer,
+      });
+      byDrive.set(p.drive_id, list);
+    }
+    for (const [driveId, points] of byDrive) {
+      const passes = cameraPasses(points, CAMERAS);
+      counts.set(driveId, {
+        passed: passes.length,
+        exceeded: passes.filter((p) => p.exceeded).length,
+      });
+    }
+  }
+  return counts;
+}
+
 export async function listDrives(db: SqlDatabase, filters: DriveFilters): Promise<DriveListDto> {
   const where = buildWhere(filters);
   const drives = await selectDrives(db, filters);
+
+  const counts = await cameraCountsByDrive(
+    db,
+    drives.map((d) => d.id),
+  );
+  for (const drive of drives) {
+    const c = counts.get(drive.id);
+    if (c) {
+      drive.cameraPassCount = c.passed;
+      drive.cameraExceededCount = c.exceeded;
+    }
+  }
 
   const totals = await db
     .prepare(
@@ -567,8 +642,35 @@ export async function getDrive(
       rated_battery_range_km: number | null;
     }>();
 
+  // Full-resolution track for camera passes: the downsampled chart points
+  // above are too sparse to interpolate speed at a camera.
+  const track = await db
+    .prepare(
+      `SELECT date_at, latitude, longitude, speed, odometer FROM positions
+       WHERE drive_id = ? AND latitude IS NOT NULL AND longitude IS NOT NULL
+       ORDER BY date_at`,
+    )
+    .bind(id)
+    .all<{
+      date_at: number;
+      latitude: number;
+      longitude: number;
+      speed: number | null;
+      odometer: number | null;
+    }>();
+
   return {
     ...toDto(row),
+    cameraPasses: cameraPasses(
+      track.results.map((p) => ({
+        at: p.date_at,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        speedKmh: p.speed,
+        odometerKm: p.odometer,
+      })),
+      CAMERAS,
+    ),
     startLatitude: row.start_latitude,
     startLongitude: row.start_longitude,
     endLatitude: row.end_latitude,

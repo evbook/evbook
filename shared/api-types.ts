@@ -715,6 +715,14 @@ export interface DriveDto {
   reconstructed: boolean;
   /** Its first position is where the car was parked, not a sample. */
   originReconstructed: boolean;
+  /**
+   * Fixed-camera passes counted by the drives list, only for drives with
+   * positions inside a camera dataset's region; absent elsewhere (other
+   * DriveDto responses, and drives in countries without camera data) —
+   * the UI hides the column when no row on the page carries a count.
+   */
+  cameraPassCount?: number;
+  cameraExceededCount?: number;
 }
 
 interface DrivePointDto {
@@ -732,9 +740,24 @@ interface DrivePointDto {
   rangeKm: number | null;
 }
 
+/** One fixed-camera pass on a drive, speed interpolated at the camera. Speeds are km/h. */
+export interface CameraPassDto {
+  cameraId: string;
+  name: string;
+  city: string;
+  at: number;
+  latitude: number;
+  longitude: number;
+  speedKmh: number;
+  limitKmh: number | null;
+  exceeded: boolean;
+}
+
 export interface DriveDetailDto extends DriveDto {
   positionCount: number;
   positions: DrivePointDto[];
+  /** Fixed-camera passes (Cyprus dataset), in drive order. */
+  cameraPasses: CameraPassDto[];
   /**
    * Where each end of the drive actually is, plus whether it already fell inside
    * a geo-fence — what the "add a geo-fence here" links need: the true endpoint
@@ -1500,6 +1523,13 @@ export interface TripDto {
   chargeCount: number;
   chargedKwh: number | null;
   costCents: number | null;
+  /**
+   * Fixed-camera passes over the trip's drives, as on DriveDto: present
+   * only when at least one drive has positions inside a camera dataset's
+   * region, summed over the covered drives.
+   */
+  cameraPassCount?: number;
+  cameraExceededCount?: number;
   startBatteryLevel: number | null;
   endBatteryLevel: number | null;
   /** The lowest the pack got, which is the nerve of a long drive. */

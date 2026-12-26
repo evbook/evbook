@@ -263,6 +263,14 @@ function TripCard({
     ["Charges", String(trip.chargeCount)],
     ["Cost", cost(trip.costCents, units.currency)],
   ];
+  if (trip.cameraPassCount != null) {
+    figures.push([
+      "Cameras",
+      trip.cameraExceededCount
+        ? `${trip.cameraPassCount} · ${trip.cameraExceededCount} over`
+        : String(trip.cameraPassCount),
+    ]);
+  }
 
   return (
     <Card>
@@ -329,7 +337,12 @@ function TripCard({
           fixed widths from sm on so the figures line up down the list — content-sized
           columns put every card's numbers somewhere slightly different.
         */}
-        <dl className="flex shrink-0 flex-wrap gap-x-6 gap-y-1 pl-7 text-xs sm:grid sm:grid-cols-[repeat(4,5.5rem)] sm:gap-x-3 sm:pl-0 sm:text-right sm:text-sm">
+        <dl
+          className={cn(
+            "flex shrink-0 flex-wrap gap-x-6 gap-y-1 pl-7 text-xs sm:grid sm:gap-x-3 sm:pl-0 sm:text-right sm:text-sm",
+            figures.length === 5 ? "sm:grid-cols-[repeat(5,5.5rem)]" : "sm:grid-cols-[repeat(4,5.5rem)]",
+          )}
+        >
           {figures.map(([label, value]) => (
             <div key={label} className="flex gap-1.5 sm:block">
               <dt className="text-muted-foreground sm:text-xs">{label}</dt>
@@ -402,6 +415,14 @@ function TripDetail({
   */
   if (route.data?.minElevationM != null && route.data.maxElevationM != null) {
     figures.push(["Elevation", `${number(route.data.minElevationM, 0)} – ${number(route.data.maxElevationM, 0)} m`]);
+  }
+  if (trip.cameraPassCount != null) {
+    figures.push([
+      "Cameras",
+      trip.cameraExceededCount
+        ? `${trip.cameraPassCount} · ${trip.cameraExceededCount} over`
+        : String(trip.cameraPassCount),
+    ]);
   }
 
   return (

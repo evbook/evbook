@@ -1,0 +1,803 @@
+[
+  {
+    "id": "71",
+    "name": "21424 - Franklin Roosvelt & Omonoias FC3",
+    "city": "Lemesos",
+    "lat": 34.662749999999996,
+    "lon": 33.01691,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "70",
+    "name": "21412 - Franklin Roosvelt & Omonoias FC2",
+    "city": "Lemesos",
+    "lat": 34.66282,
+    "lon": 33.01728,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "69",
+    "name": "21401 - Franklin Roosvelt & Omonoias FC1",
+    "city": "Lemesos",
+    "lat": 34.66297000000001,
+    "lon": 33.01673,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "72",
+    "name": "21433 - Franklin Roosvelt & Omonoias FC4",
+    "city": "Lemesos",
+    "lat": 34.66309,
+    "lon": 33.01705,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "73",
+    "name": "21341 - Vertical Road Kato Polemidia FC1",
+    "city": "Lemesos",
+    "lat": 34.67417,
+    "lon": 32.9888,
+    "limitKmh": 65,
+    "fineFromKmh": 73.5
+  },
+  {
+    "id": "74",
+    "name": "21352 - Vertical Road Kato Polemidia FC2",
+    "city": "Lemesos",
+    "lat": 34.67421000000001,
+    "lon": 32.98882,
+    "limitKmh": 65,
+    "fineFromKmh": 73.5
+  },
+  {
+    "id": "52",
+    "name": "21022 - Makarios Ave SB@N.Pattichi Ave&Arch.Leontios Ave - SB",
+    "city": "Lemesos",
+    "lat": 34.683141,
+    "lon": 33.030307,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "57",
+    "name": "21033 - N.Pattichi Avenue EB @ Makarios Avenue - EB",
+    "city": "Lemesos",
+    "lat": 34.683292,
+    "lon": 33.030572,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "61",
+    "name": "21044 - Arch.Leontios Avenue WB @ Makarios Avenue - WB",
+    "city": "Lemesos",
+    "lat": 34.683403,
+    "lon": 33.030141,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "62",
+    "name": "21011 - Makarios Ave NB@N.Pattichi Ave&Arch.Leontios Ave - NB",
+    "city": "Lemesos",
+    "lat": 34.683592000000004,
+    "lon": 33.030537,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "79",
+    "name": "21274 - Makarios III Avenue and 28th of October (Enaerios) FC2",
+    "city": "Lemesos",
+    "lat": 34.684151,
+    "lon": 33.05988,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "78",
+    "name": "21263 - Makarios III Avenue and 28th of October (Enaerios) FC1",
+    "city": "Lemesos",
+    "lat": 34.68451399999999,
+    "lon": 33.060179,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "49",
+    "name": "21154 - 28th October Avenue SWB @ 28th October Avenue",
+    "city": "Lemesos",
+    "lat": 34.68733700000001,
+    "lon": 33.066298,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "59",
+    "name": "21232 - Agias Zonis Ave SB @ Archbishop Makarios III Ave",
+    "city": "Lemesos",
+    "lat": 34.687637,
+    "lon": 33.044534,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "64",
+    "name": "21254 - Archbishop Makarios III WB @ Agias Zonis Ave",
+    "city": "Lemesos",
+    "lat": 34.687661999999996,
+    "lon": 33.044226,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "47",
+    "name": "21143 - 28th October Avenue NEB @ 28th October Avenue",
+    "city": "Lemesos",
+    "lat": 34.68771,
+    "lon": 33.06671,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "58",
+    "name": "21221 - Agias Zonis Ave NB @ Archbishop Makarios III Ave",
+    "city": "Lemesos",
+    "lat": 34.68786299999999,
+    "lon": 33.044334,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "60",
+    "name": "21243 - Archbishop Makarios III EB @ Agias Zonis Ave",
+    "city": "Lemesos",
+    "lat": 34.687878,
+    "lon": 33.044665,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "66",
+    "name": "21124 - N. Pattihi Avenue and Spyros Kyprianou Avenue FC2",
+    "city": "Lemesos",
+    "lat": 34.689429999999994,
+    "lon": 33.01791,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "68",
+    "name": "21102 - N. Pattihi Avenue and Spyros Kyprianou Avenue FC4",
+    "city": "Lemesos",
+    "lat": 34.689479999999996,
+    "lon": 33.01828,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "67",
+    "name": "21091 - N. Pattihi Avenue and Spyros Kyprianou Avenue FC3",
+    "city": "Lemesos",
+    "lat": 34.689719999999994,
+    "lon": 33.0178,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "65",
+    "name": "21113 - N. Pattihi Avenue and Spyros Kyprianou Avenue FC1",
+    "city": "Lemesos",
+    "lat": 34.689789999999995,
+    "lon": 33.01817,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "76",
+    "name": "21214 - King George A’ Avenue&Christaki Kranou FC2",
+    "city": "Lemesos",
+    "lat": 34.69595999999999,
+    "lon": 33.088518,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "77",
+    "name": "21192 - King George A’ Avenue&Christaki Kranou FC3",
+    "city": "Lemesos",
+    "lat": 34.695986,
+    "lon": 33.088773,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "75",
+    "name": "21203 - King George A’ Avenue&Christaki Kranou FC1",
+    "city": "Lemesos",
+    "lat": 34.696228999999995,
+    "lon": 33.088903,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "86",
+    "name": "21444 - Agias Phylaxeos &  Spyrou Kyprianou FC1",
+    "city": "Lemesos",
+    "lat": 34.696819000000005,
+    "lon": 33.033159,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "88",
+    "name": "21463 - Agias Phylaxeos &  Spyrou Kyprianou FC1",
+    "city": "Lemesos",
+    "lat": 34.696856000000004,
+    "lon": 33.033438,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "87",
+    "name": "21453 - Agias Phylaxeos &  Spyrou Kyprianou FC1",
+    "city": "Lemesos",
+    "lat": 34.697132,
+    "lon": 33.033416,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "1",
+    "name": "21314 - Amathountos Avenue WB @ Georgiou A’ Avenue",
+    "city": "Lemesos",
+    "lat": 34.702346999999996,
+    "lon": 33.106556,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "0",
+    "name": "21303 - Georgiou A’ Avenue EB @ Amathountos Avenue",
+    "city": "Lemesos",
+    "lat": 34.702615,
+    "lon": 33.106928,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "33",
+    "name": "21482 - Yiannou Kranidioti Avenue SB",
+    "city": "Lemesos",
+    "lat": 34.704612999999995,
+    "lon": 33.003543,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "32",
+    "name": "21471 - Yiannou Kranidioti Avenue NB",
+    "city": "Lemesos",
+    "lat": 34.70505,
+    "lon": 33.003184,
+    "limitKmh": 65,
+    "fineFromKmh": 73.5
+  },
+  {
+    "id": "40",
+    "name": "21334 - Amathountos Avenue WB @ Amathountos Avenue",
+    "city": "Lemesos",
+    "lat": 34.706247,
+    "lon": 33.117764,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "39",
+    "name": "21323 - Amathountos Avenue EB @ Amathountos Avenue",
+    "city": "Lemesos",
+    "lat": 34.706453,
+    "lon": 33.118206,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "15",
+    "name": "41022 - Evropis Avenue SWB @ Evropis Avenue",
+    "city": "Pafos",
+    "lat": 34.761353,
+    "lon": 32.437467,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "16",
+    "name": "41033 - Yiannou Kranidioti Avenue SEB @ Egnantias Avenue",
+    "city": "Pafos",
+    "lat": 34.761431,
+    "lon": 32.437723,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "17",
+    "name": "41044 - Egnantias Avenue NWB @ Yiannou Kranidioti Avenue",
+    "city": "Pafos",
+    "lat": 34.76153899999999,
+    "lon": 32.437271,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "14",
+    "name": "41011 - Evropis Avenue NEB @ Evropis Avenue",
+    "city": "Pafos",
+    "lat": 34.76168500000001,
+    "lon": 32.437659,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "25",
+    "name": "41122 - Agapinoros Avenue SB @ Agapinoros Avenue",
+    "city": "Pafos",
+    "lat": 34.762185,
+    "lon": 32.417834,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "27",
+    "name": "41144 - Spyrou Kyprianou Avenue WB @ Agion Anargiron Avenue",
+    "city": "Pafos",
+    "lat": 34.762335,
+    "lon": 32.417505,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "26",
+    "name": "41133 - Agion Anargyron Avenue EB @ Spyrou Kyprianou Avenue",
+    "city": "Pafos",
+    "lat": 34.762387000000004,
+    "lon": 32.418065,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "24",
+    "name": "41111 - Agapinoros Avenue NB @ Agapinoros Avenue",
+    "city": "Pafos",
+    "lat": 34.76253299999999,
+    "lon": 32.417812,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "22",
+    "name": "41093 - Athinon Ave SEB @ Christodoulou Sozou Ave",
+    "city": "Pafos",
+    "lat": 34.77053900000001,
+    "lon": 32.433311,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "23",
+    "name": "41104 - Athinon Ave NWB @ Christodoulou Sozou Ave",
+    "city": "Pafos",
+    "lat": 34.770586999999985,
+    "lon": 32.433138,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "19",
+    "name": "41062 - Mesogis Avenue SB @ Ellados Avenue",
+    "city": "Pafos",
+    "lat": 34.792088,
+    "lon": 32.435637,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "20",
+    "name": "41073 - A. Michaelide Avenue EB @ Tassos Papadopoulos Avenue",
+    "city": "Pafos",
+    "lat": 34.792284,
+    "lon": 32.436058,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "21",
+    "name": "41084 - Tassos Papadopoulos Avenue WB @ A. Michaelide Avenue",
+    "city": "Pafos",
+    "lat": 34.792509,
+    "lon": 32.435326,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "18",
+    "name": "41051 - Ellados Avenue NB @ Mesogis Avenue",
+    "city": "Pafos",
+    "lat": 34.792662,
+    "lon": 32.435762,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "29",
+    "name": "41162 - Chlorakas Ave SB @ Grive Digeni Ave & Agiou Georgiou Street",
+    "city": "Pafos",
+    "lat": 34.80422,
+    "lon": 32.397732,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "28",
+    "name": "41151 - Chlorakas Ave NB @ Grive Digeni Ave & Agiou Georgiou Street",
+    "city": "Pafos",
+    "lat": 34.804508,
+    "lon": 32.397427,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "36",
+    "name": "31155 - Coastal Road Between Larnaca and Dekelia (B3) (3rd to 6th kilometre) Jumbo_FC1_to LCA",
+    "city": "Larnaka",
+    "lat": 34.81350799999999,
+    "lon": 33.52373600000001,
+    "limitKmh": 80,
+    "fineFromKmh": 96
+  },
+  {
+    "id": "41",
+    "name": "31203 - Larnaca Mazotos to Kiti E405 Road EB",
+    "city": "Larnaka",
+    "lat": 34.81350799999999,
+    "lon": 33.52373600000001,
+    "limitKmh": 80,
+    "fineFromKmh": 96
+  },
+  {
+    "id": "37",
+    "name": "31166 - Coastal Road Between Larnaca and Dekelia (B3) (3rd to 6th kilometre) Jumbo_FC2_to Dekelia",
+    "city": "Larnaka",
+    "lat": 34.81352400000001,
+    "lon": 33.523753,
+    "limitKmh": 80,
+    "fineFromKmh": 96
+  },
+  {
+    "id": "42",
+    "name": "31214 - Larnaca Mazotos to Kiti E405 Road WB",
+    "city": "Larnaka",
+    "lat": 34.81352400000001,
+    "lon": 33.523753,
+    "limitKmh": 80,
+    "fineFromKmh": 96
+  },
+  {
+    "id": "7",
+    "name": "31082 - Artemidos Ave SB @ Faneromenis Ave",
+    "city": "Larnaka",
+    "lat": 34.91107,
+    "lon": 33.629117,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "9",
+    "name": "31104 - Faneromenis Ave WB @ Artemidos Ave",
+    "city": "Larnaka",
+    "lat": 34.91113,
+    "lon": 33.628769,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "8",
+    "name": "31093 - Faneromenis Ave EB @ Artemidos Ave",
+    "city": "Larnaka",
+    "lat": 34.911293,
+    "lon": 33.629134,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "6",
+    "name": "31071 - Artemidos Ave NB @ Faneromenis Ave",
+    "city": "Larnaka",
+    "lat": 34.911366,
+    "lon": 33.628721,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "34",
+    "name": "31050 - Makarios Avenue SB @ Arch. Kyprianos Avenue & Glafkou Alithersi Str.",
+    "city": "Larnaka",
+    "lat": 34.92468699999998,
+    "lon": 33.636988,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "35",
+    "name": "31049 - Makarios Avenue NB @ Arch. Kyprianos Avenue & Glafkou Alithersi Str.",
+    "city": "Larnaka",
+    "lat": 34.92507600000001,
+    "lon": 33.636798,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "11",
+    "name": "31122 - Martin Luther King Avenue SB @ Spyrou Kyprianou Avenue_FC2",
+    "city": "Larnaka",
+    "lat": 34.930169,
+    "lon": 33.632909,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "12",
+    "name": "31133 - Spyrou Kyprianou Avenue EB @ Martin Luther King Avenue_FC4",
+    "city": "Larnaka",
+    "lat": 34.930276000000006,
+    "lon": 33.632567,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "3",
+    "name": "31022 - Alexandros Panagoulis Ave SB @ Spyrou Kyprianou Ave",
+    "city": "Larnaka",
+    "lat": 34.930310000000006,
+    "lon": 33.627508,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "5",
+    "name": "31044 - Spyrou Kyprianou Ave WB @ Alexandros Panagoulis Ave",
+    "city": "Larnaka",
+    "lat": 34.930370999999994,
+    "lon": 33.62714,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "13",
+    "name": "31144 - Spyrou Kyprianou Avenue WB @ Pavlou Valdaseridi Avenue_FC3",
+    "city": "Larnaka",
+    "lat": 34.930476,
+    "lon": 33.632953,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "10",
+    "name": "31111 - Pavlou Valdaseridi Avenue NB @ Spyrou Kyprianou Avenue",
+    "city": "Larnaka",
+    "lat": 34.93050199999999,
+    "lon": 33.632543,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "4",
+    "name": "31033 - Spyrou Kyprianou Ave EB @ Alexandros Panagoulis Ave",
+    "city": "Larnaka",
+    "lat": 34.930584999999994,
+    "lon": 33.627573,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "2",
+    "name": "31011 - Alexandros Panagoulis Ave NB @ Spyrou Kyprianou Ave",
+    "city": "Larnaka",
+    "lat": 34.93063699999999,
+    "lon": 33.627208,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "38",
+    "name": "31188 - Coastal Road Between Larnaca and Dekelia (B3) (6th to 9th kilometre) Bowling_WB to dekhelia",
+    "city": "Larnaka",
+    "lat": 34.977567,
+    "lon": 33.686665,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "31",
+    "name": "11212 - Strovolou Ave SB @ Machaira St",
+    "city": "Lefkosia",
+    "lat": 35.133861,
+    "lon": 33.329943,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "30",
+    "name": "11201 - Strovolou Ave NB @ Machaira St",
+    "city": "Lefkosia",
+    "lat": 35.13400000000001,
+    "lon": 33.32992,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "83",
+    "name": "11292 - Athalassas and Iosif Hadjiosif and Akropoleos FC4",
+    "city": "Lefkosia",
+    "lat": 35.145365000000005,
+    "lon": 33.3599,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "81",
+    "name": "11274 - Athalassas and Iosif Hadjiosif and Akropoleos FC2",
+    "city": "Lefkosia",
+    "lat": 35.14553000000001,
+    "lon": 33.35971000000001,
+    "limitKmh": 40,
+    "fineFromKmh": 46
+  },
+  {
+    "id": "80",
+    "name": "11263 - Athalassas and Iosif Hadjiosif and Akropoleos FC1",
+    "city": "Lefkosia",
+    "lat": 35.14555,
+    "lon": 33.36011,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "82",
+    "name": "11281 - Athalassas and Iosif Hadjiosif and Akropoleos FC3",
+    "city": "Lefkosia",
+    "lat": 35.14575500000001,
+    "lon": 33.359865,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "85",
+    "name": "11292 - Archangel Michael Avenue",
+    "city": "Lefkosia",
+    "lat": 35.149996,
+    "lon": 33.327254,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "44",
+    "name": "11022 - Dimostheni Severi Ave SB @ Griva Digeni Ave",
+    "city": "Lefkosia",
+    "lat": 35.15,
+    "lon": 33.37,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "54",
+    "name": "11044 - Griva Digeni Ave WB @ Dimostheni Severi Ave",
+    "city": "Lefkosia",
+    "lat": 35.15,
+    "lon": 33.37,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "84",
+    "name": "11281 - Archangel Michael Avenue",
+    "city": "Lefkosia",
+    "lat": 35.150064,
+    "lon": 33.327018,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "48",
+    "name": "11151 - Limassol Ave NB @ Armenias St",
+    "city": "Lefkosia",
+    "lat": 35.151731,
+    "lon": 33.374573,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "63",
+    "name": "11162 - Limassol Ave SB @ Armenias St",
+    "city": "Lefkosia",
+    "lat": 35.15225000000001,
+    "lon": 33.374567,
+    "limitKmh": 50,
+    "fineFromKmh": 57
+  },
+  {
+    "id": "55",
+    "name": "11011 - Dimostheni Severi Ave NB @ Griva Digeni Ave",
+    "city": "Lefkosia",
+    "lat": 35.16,
+    "lon": 33.35,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "56",
+    "name": "11033 - Griva Digeni Ave EB @ Dimostheni Severi Ave",
+    "city": "Lefkosia",
+    "lat": 35.16,
+    "lon": 33.35,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "50",
+    "name": "11144 - Griva Digeni Ave WB @ Prodromou Ave",
+    "city": "Lefkosia",
+    "lat": 35.16415799999999,
+    "lon": 33.348919,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "43",
+    "name": "11122 - Prodromou Ave SB @ Griva Digeni Ave",
+    "city": "Lefkosia",
+    "lat": 35.16416199999999,
+    "lon": 33.3493,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "53",
+    "name": "11133 - Griva Digeni Ave EB @ Prodromou Ave",
+    "city": "Lefkosia",
+    "lat": 35.164343,
+    "lon": 33.349509,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "45",
+    "name": "11111 - Prodromou Ave NB @ Griva Digeni Ave",
+    "city": "Lefkosia",
+    "lat": 35.16449600000001,
+    "lon": 33.34916,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "51",
+    "name": "11093 - Spyrou Kyprianou Ave EB @ Archbishop Makarios III Ave",
+    "city": "Lefkosia",
+    "lat": 35.164535,
+    "lon": 33.364063,
+    "limitKmh": null,
+    "fineFromKmh": null
+  },
+  {
+    "id": "46",
+    "name": "11104 - Digeni Akrita WB @ Archbishop Makarios III Ave",
+    "city": "Lefkosia",
+    "lat": 35.16485399999999,
+    "lon": 33.363763,
+    "limitKmh": null,
+    "fineFromKmh": null
+  }
+]

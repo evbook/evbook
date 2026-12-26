@@ -576,7 +576,8 @@ export function SeriesTooltip({
   label,
 }: {
   series: Series[];
-  row: Record<string, number | null>;
+  /** Numeric readings, or a pre-formatted string for a row like a camera pass. */
+  row: Record<string, string | number | null>;
   label: string;
 }) {
   const payload = series
